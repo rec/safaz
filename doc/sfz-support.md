@@ -18,6 +18,7 @@ Pitch bend requires an explicit MIDI binding and `pitch_bend_response="sfizz_sym
 Export with the MIDI binding preserves the verified bend curve.
 `pitch_cc_response="portable_ramp"` accepts `pitch_onccN` with the shared MIDI binding, predefined curves 0–6, and integer smoothing times in milliseconds. It also resolves sparse `<curve>` tables for pitch CCs. Positive depths support CC steps through a held-value lookup table.
 `volume_cc_response="portable_ramp"` maps `volume_onccN` to dB gain with the same curves and portable controller ramp.
+`filter_cc_response="portable_ramp"` maps live CCs to cutoff and Q on both supported filters, subject to the combined modulation bounds.
 
 `set_ccN` imports under `<control>` as a named-control default, including sustain for CC 64. It remains classified as `controller_binding`: without an explicit MIDI binding request or a shared channel range, the default is retained with a diagnostic. Conflicting initial values remain diagnosed. Export with a MIDI binding preserves exact 7-bit defaults.
 
@@ -105,11 +106,11 @@ Static stereo `width` and `position` use the mathematical sfizz pan law. Input p
 | Opcode | `comp_threshold` | SFZ v2 | new_model |
 | Opcode | `count` | SFZ v1 | supported |
 | Opcode | `cutoff` | SFZ v1 | ambiguous |
-| Opcode | `cutoff_curveccN` | SFZ v2 | new_model |
-| Opcode | `cutoff_onccN` | SFZ v2 | new_model |
+| Opcode | `cutoff_curveccN` | SFZ v2 | controller_binding |
+| Opcode | `cutoff_onccN` | SFZ v2 | controller_binding |
 | Opcode | `cutoff_random` | SFZ v2 | new_model |
-| Opcode | `cutoff_smoothccN` | SFZ v2 | new_model |
-| Opcode | `cutoff_stepccN` | SFZ v2 | new_model |
+| Opcode | `cutoff_smoothccN` | SFZ v2 | controller_binding |
+| Opcode | `cutoff_stepccN` | SFZ v2 | controller_binding |
 | Opcode | `cutoff2` | SFZ v2 | ambiguous |
 | Opcode | `decim` | SFZ v2 | new_model |
 | Opcode | `default_path` | SFZ v2 | supported |
@@ -405,12 +406,12 @@ Static stereo `width` and `position` use the mathematical sfizz pan law. Input p
 | Opcode | `position` | SFZ v1 | supported |
 | Opcode | `release_key` | SFZ v2 | new_model |
 | Opcode | `resonance` | SFZ v1 | ambiguous |
-| Opcode | `resonance_curveccN` | SFZ v2 | new_model |
-| Opcode | `resonance_onccN` | SFZ v2 | new_model |
-| Opcode | `resonance_smoothccN` | SFZ v2 | new_model |
-| Opcode | `resonance_stepccN` | SFZ v2 | new_model |
+| Opcode | `resonance_curveccN` | SFZ v2 | controller_binding |
+| Opcode | `resonance_onccN` | SFZ v2 | controller_binding |
+| Opcode | `resonance_smoothccN` | SFZ v2 | controller_binding |
+| Opcode | `resonance_stepccN` | SFZ v2 | controller_binding |
 | Opcode | `resonance2` | SFZ v2 | ambiguous |
-| Opcode | `resonance2_ccN` | SFZ v2 | new_model |
+| Opcode | `resonance2_ccN` | SFZ v2 | controller_binding |
 | Opcode | `reverb_damp` | SFZ v2 | new_model |
 | Opcode | `reverb_dry` | SFZ v2 | new_model |
 | Opcode | `reverb_input` | SFZ v2 | new_model |

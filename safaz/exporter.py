@@ -35,6 +35,8 @@ from .model import (
     _channel_routes,
 )
 from .modulators import (
+    CONTROLLER_DEPTHS,
+    CONTROLLER_RATIOS,
     CcCrossfadeResponse,
     additive_parameter,
     amplitude_parameter,
@@ -287,7 +289,7 @@ def _region(
     path = f'body.slots[{index}]'
     control = _control_trigger_export(document, slot, controllers, path, issues)
     if slot.control_trigger is not None and not control:
-        _filter_opcodes(document, slot, path, issues)
+        _filter_opcodes(document, slot, path, issues, controllers, {})
         _slot_issues(slot, path, issues)
         return None
     sample_slice = next(s for s in document.body.slices if s.name == slot.slice)
@@ -395,7 +397,9 @@ def _region(
     opcodes.extend(_processing_opcodes(document, slot, path, issues, seeded_variation))
     envelopes, envelope_routes = _envelope_opcodes(document, slot, path, issues)
     opcodes.extend(envelopes)
-    filters, filter_routes, generators = _filter_opcodes(document, slot, path, issues)
+    filters, filter_routes, generators = _filter_opcodes(
+        document, slot, path, issues, controllers, curves
+    )
     opcodes.extend(filters)
     opcodes.extend(_eq_opcodes(document, slot, path, issues))
     opcodes.extend(
@@ -452,7 +456,9 @@ def _diagnose_omitted_slot(
         )
     _eq_opcodes(document, slot, path, issues)
     _, envelope_routes = _envelope_opcodes(document, slot, path, issues)
-    _, filter_routes, generators = _filter_opcodes(document, slot, path, issues)
+    _, filter_routes, generators = _filter_opcodes(
+        document, slot, path, issues, controllers, {}
+    )
     _modulation_opcodes(
         document,
         slot,
@@ -624,7 +630,16 @@ def _midi_export(
             and any(
                 isinstance(b, processing.ControlBinding)
                 and b.name
-                in ('pitch-cc-10', 'volume-cc-10', 'cc-xfin-10', 'cc-xfout-10')
+                in (
+                    'pitch-cc-10',
+                    'volume-cc-10',
+                    'cc-xfin-10',
+                    'cc-xfout-10',
+                    'cutoff-cc-10',
+                    'cutoff2-cc-10',
+                    'resonance-cc-10',
+                    'resonance2-cc-10',
+                )
                 and b.control == name
                 for s in document.body.slots
                 for b in s.bindings
@@ -1377,6 +1392,8 @@ def _filter_opcodes(
     slot: SampleSlot,
     path: str,
     issues: list[UnimplementedFeature],
+    controllers: dict[str, int],
+    curves: dict[tuple[float, ...], int],
 ) -> tuple[list[Opcode], list[modulation.Route], set[str]]:
     local = slot.processing
     common = document.body.settings.processing
@@ -1444,6 +1461,8 @@ def _filter_opcodes(
                     filter,
                     prefix,
                     output_rate,
+                    controllers,
+                    curves,
                     resonance=resonance,
                 )
                 values.update(tracking)
@@ -1461,6 +1480,8 @@ def _filter_modulation_opcodes(
     filter: processing.ResonantFilter,
     prefix: str,
     output_rate: float,
+    controllers: dict[str, int],
+    curves: dict[tuple[float, ...], int],
     *,
     resonance: bool,
 ) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
@@ -1472,10 +1493,14 @@ def _filter_modulation_opcodes(
         return {}, [], set()
     generators: set[str] = set()
     values: dict[str, str] = {}
+    pending_curves = curves.copy()
     bounds: dict[str, tuple[float, float]] = {}
     base = filter.q if resonance else filter.cutoff_hz
     low = high = base
     floor, upper = (0.001, 1000) if resonance else (1, cutoff_limit(output_rate))
+    destination = ('resonance' if resonance else 'cutoff') + (
+        '2' if prefix == 'fil2' else ''
+    )
     for route in routes:
         minimum = min(p.amount for p in route.points)
         maximum = max(p.amount for p in route.points)
@@ -1487,11 +1512,6 @@ def _filter_modulation_opcodes(
             values[f'{prefix}_keycenter'] = str(center)
             kind = 'key'
         elif route.source.startswith('numbered-lfo-'):
-            destination = (
-                ('resonance' if prefix == 'fil' else 'resonance2')
-                if resonance
-                else ('cutoff' if prefix == 'fil' else 'cutoff2')
-            )
             if (
                 lfo := _numbered_lfo_export(
                     slot, route, output_rate, filter_destination=destination
@@ -1501,6 +1521,13 @@ def _filter_modulation_opcodes(
             opcodes, reference = lfo
             values.update(opcodes)
             generators.add(reference)
+            kind = route.source
+        elif cc := _continuous_cc_export(
+            slot, route, controllers, pending_curves, destination
+        ):
+            if values.keys() & cc.keys():
+                return {}, [], set()
+            values.update(cc)
             kind = route.source
         elif resonance:
             return {}, [], set()
@@ -1538,6 +1565,7 @@ def _filter_modulation_opcodes(
         'envelope',
         'lfo',
         *(k for k in bounds if k.startswith('numbered-lfo-')),
+        *(k for k in bounds if k.startswith(f'{destination}-cc-')),
     ):
         if kind in bounds:
             minimum, maximum = bounds[kind]
@@ -1555,6 +1583,7 @@ def _filter_modulation_opcodes(
     )
     if parameter not in slot.modulation.parameters:
         return {}, [], set()
+    curves.update(pending_curves)
     return values, routes, generators
 
 
@@ -2014,22 +2043,27 @@ def _continuous_cc_export(
     route: modulation.Route,
     controllers: dict[str, int],
     curves: dict[tuple[float, ...], int],
-    target: Literal['pitch', 'volume'],
+    target: str,
 ) -> dict[str, str] | None:
-    volume = target == 'volume'
+    ratio = CONTROLLER_RATIOS.get(target)
+    low, high, _, limit = CONTROLLER_DEPTHS[target]
     binding = next((b for b in slot.bindings if b.name == route.source), None)
     if (
         not isinstance(binding, processing.ControlBinding)
         or (number := controllers.get(binding.control)) is None
+        or (
+            target not in ('pitch', 'volume')
+            and route.source != f'{target}-cc-{number}'
+        )
         or route.interpolation
         != (
             modulation.Interpolation.exponential
-            if volume
+            if ratio
             else modulation.Interpolation.linear
         )
         or route.operation
-        != (modulation.Operation.multiply if volume else modulation.Operation.add)
-        or route.unit != (modulation.Unit.ratio if volume else modulation.Unit.cents)
+        != (modulation.Operation.multiply if ratio else modulation.Operation.add)
+        or route.unit != (modulation.Unit.ratio if ratio else modulation.Unit.cents)
         or modulation.Source(name=route.source, scope='part', minimum=0, maximum=1)
         not in slot.modulation.sources
     ):
@@ -2040,15 +2074,14 @@ def _continuous_cc_export(
     candidates = range(4) if len(route.points) == 2 else range(4, 7)
     for curve in candidates:
         amount = route.points[0 if curve in (2, 3, 6) else -1].amount
-        depths = _gain_db_candidates(amount) if volume else [amount]
-        low, high = (-144, 48) if volume else (-12000, 12000)
+        depths = _ratio_amount_candidates(amount, *ratio) if ratio else [amount]
         depth = next(
             (
                 d
                 for d in depths
                 if d
                 and low <= d <= high
-                and controller_points(d, curve, volume=volume) == route.points
+                and controller_points(d, curve, ratio=ratio) == route.points
             ),
             None,
         )
@@ -2059,24 +2092,25 @@ def _continuous_cc_export(
             p.input != i / 127 for i, p in enumerate(route.points)
         ):
             return None
-        if volume:
-            db: list[float] = []
+        if ratio:
+            base, scale = ratio
+            amounts: list[float] = []
             for point in route.points:
                 value = next(
                     (
                         d
-                        for d in _gain_db_candidates(point.amount)
-                        if abs(d) <= 6000 and 10 ** (d / 20) == point.amount
+                        for d in _ratio_amount_candidates(point.amount, base, scale)
+                        if abs(d) <= limit and base ** (d / scale) == point.amount
                     ),
                     None,
                 )
                 if value is None:
                     return None
-                db.append(value)
-            levels = tuple(db)
+                amounts.append(value)
+            levels = tuple(amounts)
         else:
             levels = tuple(p.amount for p in route.points)
-            if any(abs(v) > 120000 for v in levels):
+            if any(abs(v) > limit for v in levels):
                 return None
         curve = curves.get(levels, len(curves) + 7)
         if curve > 255:
@@ -2091,10 +2125,11 @@ def _continuous_cc_export(
     return values
 
 
-def _gain_db_candidates(gain: float) -> list[float]:
+def _ratio_amount_candidates(gain: float, base: int, scale: int) -> list[float]:
     if gain <= 0:
         return []
-    estimate = 20 * math.log10(gain)
+    logarithm = math.log10 if base == 10 else math.log2
+    estimate = scale * logarithm(gain)
     return [estimate] + [
         math.nextafter(estimate, direction, steps=distance)
         for distance in range(1, 5)

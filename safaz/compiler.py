@@ -44,6 +44,8 @@ from .model import (
     _channel_routes,
 )
 from .modulators import (
+    CONTROLLER_DEPTHS,
+    CONTROLLER_RATIOS,
     CcCrossfadeResponse,
     FilterLfoResponse,
     LfoResponse,
@@ -70,6 +72,7 @@ from .polyphony import oversized_batch
 from .registry import (
     AMP_VELOCITY_CURVE,
     CONTINUOUS_CC,
+    CONTINUOUS_CC_ALIASES,
     CONTROLLER_CONDITION,
     CONTROLLER_CROSSFADE,
     CONTROLLER_TRIGGER,
@@ -104,6 +107,7 @@ def compile_instrument(
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     volume_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     midi_binding: SfzMidiBindingRequest | None = None,
 ) -> SfzCompileResult:
     """Build a native document from parsed text and caller-supplied asset facts."""
@@ -153,6 +157,8 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ pitch CC response: {pitch_cc_response}')
     if volume_cc_response not in ('diagnose', 'portable_ramp'):
         raise ValueError(f'Unknown SFZ volume CC response: {volume_cc_response}')
+    if filter_cc_response not in ('diagnose', 'portable_ramp'):
+        raise ValueError(f'Unknown SFZ filter CC response: {filter_cc_response}')
     paths = sample_paths(source)
     if missing := [p for p in paths if p not in assets]:
         raise ValueError(f'Missing audio metadata for SFZ samples: {missing}')
@@ -202,7 +208,14 @@ def compile_instrument(
         )
     }
     controller_numbers.update(controller_defaults)
-    live_cc_responses = {'pitch': pitch_cc_response, 'volume': volume_cc_response}
+    live_cc_responses = {
+        'pitch': pitch_cc_response,
+        'volume': volume_cc_response,
+        'cutoff': filter_cc_response,
+        'cutoff2': filter_cc_response,
+        'resonance': filter_cc_response,
+        'resonance2': filter_cc_response,
+    }
     sfizz_cc_numbers = {
         int(m[3])
         for r in source.regions
@@ -210,8 +223,7 @@ def compile_instrument(
         if (m := CONTINUOUS_CC.fullmatch(d.opcode))
         and m[2] in ('cc', 'oncc')
         and int(m[3]) <= 127
-        and live_cc_responses['pitch' if m[1] in ('pitch', 'tune') else 'volume']
-        == 'portable_ramp'
+        and live_cc_responses[CONTINUOUS_CC_ALIASES.get(m[1], m[1])] == 'portable_ramp'
     }
     controller_numbers.update(sfizz_cc_numbers)
     if cc_crossfade_response == 'sfizz_endpoints':
@@ -1121,6 +1133,19 @@ def _slot(
                     ],
                 ),
             )
+    controller_routes = _continuous_cc(
+        region.opcodes,
+        midi_available,
+        live_cc_responses,
+        custom_curves,
+        {f.name for f in filters},
+        unimplemented,
+    )
+    filter_modulators = numbered_filters | {
+        r.name: (d, r)
+        for d, r, _ in controller_routes
+        if r.target.name.startswith('filter-')
+    }
     filter_parameters, filter_routes = _filter_tracking_modulation(
         values,
         declarations,
@@ -1131,7 +1156,7 @@ def _slot(
         filter_lfo_response,
         filter_wave,
         envelope,
-        numbered_filters,
+        filter_modulators,
         unimplemented,
     )
     parameters.extend(filter_parameters)
@@ -1179,9 +1204,11 @@ def _slot(
             )
             bindings.append(processing.EventBinding(name='velocity', kind='velocity'))
         routes.extend(velocity_routes)
-    retained_numbered_filters = [r for r in filter_routes if r.name in numbered_filters]
-    routes.extend(retained_numbered_filters)
-    filter_sources = {r.source for r in retained_numbered_filters}
+    retained_filter_modulators = [
+        r for r in filter_routes if r.name in filter_modulators
+    ]
+    routes.extend(retained_filter_modulators)
+    filter_sources = {r.source for r in retained_filter_modulators}
     if key_routes:
         sources.append(
             modulation.Source(name='key', scope='voice', minimum=0, maximum=127)
@@ -1362,23 +1389,31 @@ def _slot(
             )
         )
         routes.append(route)
-    for route, binding in _continuous_cc(
-        region.opcodes,
-        midi_available,
-        live_cc_responses,
-        custom_curves,
-        prod(
-            max(1.0, *(p.amount for p in r.points))
-            for r in routes
-            if r.target.parameter == 'amplitude'
-        ),
-        unimplemented,
-    ):
+    gain_ceiling = prod(
+        max(1.0, *(p.amount for p in r.points))
+        for r in routes
+        if r.target.parameter == 'amplitude'
+    )
+    for declaration, route, binding in controller_routes:
+        if route.target.name.startswith('filter-'):
+            if route.source not in filter_sources:
+                continue
+        else:
+            if route.target.parameter == 'amplitude':
+                ceiling = gain_ceiling * max(1.0, *(p.amount for p in route.points))
+                if ceiling > 1e300:
+                    _add_unimplemented(
+                        unimplemented,
+                        declaration,
+                        'Combined SFZ volume modulators exceed the native gain range',
+                    )
+                    continue
+                gain_ceiling = ceiling
+                gain_modulated = True
+            routes.append(route)
         sources.append(
             modulation.Source(name=route.source, scope='part', minimum=0, maximum=1)
         )
-        gain_modulated |= route.target.parameter == 'amplitude'
-        routes.append(route)
         bindings.append(binding)
     pitch_routes = [r for r in routes if r.target.parameter == 'tuning_cents']
     if pitch_routes:
@@ -1858,7 +1893,7 @@ def _filter_tracking_modulation(
     filter_lfo_response: FilterLfoResponse,
     filter_wave: int | None,
     envelope: envelfo.Envelope | None,
-    numbered_filters: dict[str, tuple[ParsedOpcode, modulation.Route]],
+    filter_modulators: dict[str, tuple[ParsedOpcode, modulation.Route]],
     unimplemented: list[UnimplementedFeature],
 ) -> tuple[list[modulation.Parameter], list[modulation.Route]]:
     parameters: list[modulation.Parameter] = []
@@ -1990,13 +2025,13 @@ def _filter_tracking_modulation(
                 candidates.append(lfo_route)
         if filter is None:
             continue
-        numbered = [
+        extra = [
             r
-            for _, r in numbered_filters.values()
+            for _, r in filter_modulators.values()
             if r.target.name == f'filter-{filter.name}'
         ]
-        candidates.extend(r for r in numbered if r.target.parameter == 'cutoff_hz')
-        resonance = [r for r in numbered if r.target.parameter == 'q']
+        candidates.extend(r for r in extra if r.target.parameter == 'cutoff_hz')
+        resonance = [r for r in extra if r.target.parameter == 'q']
         for group, base, floor, ceiling, unit, label in (
             (candidates, filter.cutoff_hz, 1, upper, modulation.Unit.hz, 'cutoff'),
             (resonance, filter.q, 0.001, 1000, modulation.Unit.ratio, 'resonance'),
@@ -2019,8 +2054,8 @@ def _filter_tracking_modulation(
                         else 'fillfo_depth'
                     )
                     declaration = (
-                        numbered_filters[route.name][0]
-                        if route.name in numbered_filters
+                        filter_modulators[route.name][0]
+                        if route.name in filter_modulators
                         else declarations[name]
                     )
                     _add_unimplemented(
@@ -2292,21 +2327,26 @@ def _continuous_cc(
     midi_available: bool,
     responses: dict[str, Literal['diagnose', 'portable_ramp']],
     custom_curves: dict[int, list[float] | None],
-    gain_ceiling: float,
+    filters: set[str],
     unimplemented: list[UnimplementedFeature],
-) -> list[tuple[modulation.Route, processing.ControlBinding]]:
+) -> list[tuple[ParsedOpcode, modulation.Route, processing.ControlBinding]]:
     groups: dict[tuple[str, int], dict[str, ParsedOpcode]] = {}
     for declaration in declarations:
         if match := CONTINUOUS_CC.fullmatch(declaration.opcode):
             target, field, number = match.groups()
-            target = 'pitch' if target in ('pitch', 'tune') else 'volume'
+            target = CONTINUOUS_CC_ALIASES.get(target, target)
             groups.setdefault((target, int(number)), {})[
                 'oncc' if field == 'cc' else field
             ] = declaration
-    result: list[tuple[modulation.Route, processing.ControlBinding]] = []
+    result: list[tuple[ParsedOpcode, modulation.Route, processing.ControlBinding]] = []
     for (target, number), group in sorted(groups.items()):
-        volume = target == 'volume'
-        low, high, unit = (-144, 48, 'dB') if volume else (-12000, 12000, 'cents')
+        ratio = CONTROLLER_RATIOS.get(target)
+        low, high, unit, limit = CONTROLLER_DEPTHS[target]
+        filter_name = (
+            f'sfz-filter-{2 if target.endswith("2") else 1}'
+            if target.startswith(('cutoff', 'resonance'))
+            else None
+        )
         values = {n: d.value for n, d in group.items()}
         depth = _number(values.get('oncc', '0'), f'{target}_oncc{number}')
         step = _number(values.get('stepcc', '0'), f'{target}_stepcc{number}')
@@ -2317,11 +2357,14 @@ def _continuous_cc(
             curve = smooth = -1
         reason = None
         if responses[target] == 'diagnose':
-            reason = f'SFZ {target} CC requires {target}_cc_response="portable_ramp"'
+            profile = 'filter' if filter_name else target
+            reason = f'SFZ {target} CC requires {profile}_cc_response="portable_ramp"'
         elif not midi_available:
             reason = f'SFZ {target} CC requires a shared MIDI channel binding request'
         elif not 0 <= number <= 127:
             reason = f'SFZ {target} CC requires a standard 7-bit MIDI controller'
+        elif filter_name is not None and filter_name not in filters:
+            reason = f'SFZ {target} CC requires a supported static filter'
         elif not low <= depth <= high:
             reason = f'SFZ {target} CC depth must be between {low} and {high} {unit}'
         elif not 0 <= curve <= 255 or (
@@ -2333,8 +2376,7 @@ def _continuous_cc(
         elif not isfinite(step) or step < 0:
             reason = f'SFZ {target} CC step must be finite and nonnegative'
         elif any(
-            abs(depth * level) > (6000 if volume else 120000)
-            for level in custom_curves.get(curve) or []
+            abs(depth * level) > limit for level in custom_curves.get(curve) or []
         ):
             reason = f'SFZ {target} CC curve exceeds the native parameter range'
         if reason:
@@ -2347,36 +2389,33 @@ def _continuous_cc(
             depth,
             curve if curve <= 6 else 0,
             custom_curves.get(curve),
-            volume=volume,
+            ratio=ratio,
             step=step,
         )
-        if volume:
-            ceiling = gain_ceiling * max(1.0, *(p.amount for p in points))
-            if ceiling > 1e300:
-                _add_unimplemented(
-                    unimplemented,
-                    group['oncc'],
-                    'Combined SFZ volume modulators exceed the native gain range',
-                )
-                continue
-            gain_ceiling = ceiling
         name = f'{target}-cc-{number}'
+        if filter_name is None:
+            address = modulation.Target(
+                name='processing', parameter='amplitude' if ratio else 'tuning_cents'
+            )
+        else:
+            address = modulation.Target(
+                name=f'filter-{filter_name}',
+                parameter='q' if target.startswith('resonance') else 'cutoff_hz',
+            )
         result.append(
             (
+                group['oncc'],
                 modulation.Route(
                     name=name,
                     source=name,
-                    target=modulation.Target(
-                        name='processing',
-                        parameter='amplitude' if volume else 'tuning_cents',
-                    ),
+                    target=address,
                     operation=modulation.Operation.multiply
-                    if volume
+                    if ratio
                     else modulation.Operation.add,
-                    unit=modulation.Unit.ratio if volume else modulation.Unit.cents,
+                    unit=modulation.Unit.ratio if ratio else modulation.Unit.cents,
                     points=points,
                     interpolation=modulation.Interpolation.exponential
-                    if volume
+                    if ratio
                     else modulation.Interpolation.linear,
                 ),
                 processing.ControlBinding(

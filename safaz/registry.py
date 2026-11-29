@@ -27,15 +27,11 @@ def opcode_support(name: str) -> tuple[Support, str | None, str | None]:
             None,
         )
     version, category = entry if entry is not None else (None, None)
-    continuous_cc = CONTINUOUS_CC.fullmatch(canonical) is not None or canonical in (
-        'pitch_onccN',
-        'pitch_curveccN',
-        'pitch_smoothccN',
-        'pitch_stepccN',
-        'volume_onccN',
-        'volume_curveccN',
-        'volume_smoothccN',
-        'volume_stepccN',
+    continuous_cc = (
+        CONTINUOUS_CC.fullmatch(
+            canonical[:-1] + '0' if canonical.endswith('N') else canonical
+        )
+        is not None
     )
     if (
         canonical in PARSABLE_OPCODES
@@ -251,6 +247,8 @@ def support_table() -> str:
         'lookup table.',
         '`volume_cc_response="portable_ramp"` maps `volume_onccN` to dB gain '
         'with the same curves and portable controller ramp.',
+        '`filter_cc_response="portable_ramp"` maps live CCs to cutoff and Q '
+        'on both supported filters, subject to the combined modulation bounds.',
         '',
         '`set_ccN` imports under `<control>` as a named-control default, '
         'including sustain for CC 64. It remains classified as '
@@ -522,8 +520,15 @@ CONTROLLER_CONDITION = re.compile(r'(lo|hi)cc(\d+)')
 CONTROLLER_TRIGGER = re.compile(r'(on_lo|on_hi)cc(\d+)')
 CONTROLLER_CROSSFADE = re.compile(r'(xf(?:in|out)_(?:lo|hi))cc(\d+)')
 CONTINUOUS_CC = re.compile(
-    r'(pitch|tune|volume|gain)_(oncc|cc|curvecc|smoothcc|stepcc)(\d+)'
+    r'(pitch|tune|volume|gain|cutoff[12]?|resonance[12]?)_'
+    r'(oncc|cc|curvecc|smoothcc|stepcc)(\d+)'
 )
+CONTINUOUS_CC_ALIASES = {
+    'tune': 'pitch',
+    'gain': 'volume',
+    'cutoff1': 'cutoff',
+    'resonance1': 'resonance',
+}
 INITIAL_CONTROLLER = re.compile(r'set_cc(\d+)')
 EQUALIZER_BAND = re.compile(r'eq(\d+|N)_(freq|bw|gain|type)')
 STANDARD_OPCODES: dict[str, tuple[str, str]] = {

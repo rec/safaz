@@ -14,11 +14,9 @@ spans uFor, enveLFO, enge and safaz. See [the design](../doc/filter-envelope-des
 ## Remaining feature priorities
 
 1. Scope richer filter-envelope modifiers.
-2. Richer expressive controls: aftertouch, custom
-   controller curves, numbered SFZ 2 LFOs, and
-   continuous CC modulation
-   beyond the live layer crossfade profiles. Player-specific gain smoothing
-   still needs a verified mapping.
+2. Scope aftertouch, additional LFO and CC destinations, and live modifiers.
+   Player-specific gain smoothing and within-block controller step timing
+   still need verified mappings.
 3. Remaining articulation rules: release-region controller/keyswitch history,
    richer controller-trigger combinations, repeated-note masking and release-tail
    termination. Specify portable rules before importing them.
@@ -58,8 +56,8 @@ claim support.
   consumer must agree on parameter targets, interpolation, release capture
   and snapshot state. The pinned enge MIDI adapter ignores channel and
   polyphonic key pressure. Aftertouch needs an input contract that maps their
-  distinct scopes. Controller curves need verified endpoints, defaults and
-  precedence across inherited sections. The deterministic legacy LFO waveforms
+  distinct scopes. Any additional controller destination needs verified
+  endpoints, defaults and inheritance. The deterministic legacy LFO waveforms
   and seeded random sample-and-hold have explicit profiles. Numbered LFOs
   now support fixed deterministic pitch, volume, and two-filter cutoff and
   resonance modulation, including shared sources and independent phase and timing.
@@ -89,8 +87,10 @@ claim support.
   multiplies the other gain terms. CC steps are verified at held MIDI values
   and use portable interpolation during a ramp. Additional controller
   destinations and sfizz's within-block CC step timing remain open.
-  The shared CC crossfade
-  runtime does not specify those rules for other modulation targets.
+  Live CCs also modulate both cutoffs and resonances through the filter
+  bounds shared with tracking, envelopes, and LFOs. The reference fixtures
+  check held filter values against pinned sfizz and verify portable ramp
+  restore across both enge offline backends.
 - **Articulation history and retirement.** Release-region conditions need
   per-trigger records of the note-on conditions and an explicit choice of
   when to read any live controls. Repeated notes and release tails need

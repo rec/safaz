@@ -474,6 +474,16 @@ interpolates those resolved levels in cents or dB. Export writes the
 effective curve table so re-import preserves both the held levels and the
 portable ramp. Pinned sfizz distributes steps within the render block.
 
+`filter_cc_response="portable_ramp"` maps `cutoff_onccN`,
+`cutoff2_onccN`, `resonance_onccN`, and `resonance2_onccN` with
+`filter_response="sfizz_rbj"`. Cutoff depths range from −12000 to 12000 cents.
+Resonance depths range from 0 to 96 dB and scale the filter's Q. The same
+predefined and custom curves, steps, and smoothing apply. All routes for a
+destination multiply, including any key or velocity tracking, filter
+envelope, or LFO. If their combined range exceeds the verified bounds,
+safaz retains the static setting and diagnoses the affected routes.
+Export preserves the effective CC curve and ramp with a MIDI binding.
+
 ## Live CC layer crossfades
 
 `xfin_loccN`/`xfin_hiccN` and `xfout_loccN`/`xfout_hiccN` can

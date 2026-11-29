@@ -10,7 +10,7 @@ import soundfile
 from enge import sample_instrument
 from filter_oracle import FilterSpec, transfer
 from modulation_oracle import ModulationProfile
-from ufor.events import Trigger
+from ufor.events import ControlChange, Trigger
 from ufor.interface import ScoreReference
 
 from safaz.model import SfzMidiBindingRequest
@@ -18,22 +18,35 @@ from safaz.reader import read
 
 
 @pytest.mark.parametrize('resonance', [False, True], ids=['cutoff', 'cutoff-and-q'])
-def test_numbered_lfo_modulates_both_filters(
+@pytest.mark.parametrize('use_cc', [False, True], ids=['numbered-lfo', 'cc'])
+def test_modulation_of_both_filters_matches_held_sfizz(
     resonance: bool,
     reference_paths: tuple[Path, Path, Path, Path],
+    use_cc: bool,
 ) -> None:
     _, executable, _, output = reference_paths
     rate = harness.RATE
     note = harness.Note(tick=11)
     case = harness.Case(name='unity', notes=[note], end_tick=2500)
-    folder = output / f'numbered-filter-resonance-{resonance}'
+    folder = output / f'filter-resonance-{resonance}-cc-{use_cc}'
     harness.create_inputs(case, folder)
     sfz = folder / 'instrument.sfz'
     base_sfz = sfz.read_text()
-    sfz.write_text(
-        base_sfz + '\ncutoff=900 cutoff2=3600 fil_type=lpf_2p fil2_type=lpf_2p '
-        'lfo1_phase=0.25 lfo1_cutoff=1200 lfo1_cutoff2=-1200\n'
+    fade = (
+        'cutoff_oncc1=1200 cutoff2_oncc1=-1200 cutoff_smoothcc1=8 cutoff2_smoothcc1=8\n'
+        + (
+            'resonance_oncc1=6 resonance2_oncc1=12 '
+            'resonance_smoothcc1=8 resonance2_smoothcc1=8\n'
+            if resonance
+            else ''
+        )
+        + '<control> set_cc1=127\n'
+        if use_cc
+        else 'lfo1_phase=0.25 lfo1_cutoff=1200 lfo1_cutoff2=-1200\n'
         + ('lfo1_resonance=6 lfo1_resonance2=12\n' if resonance else '')
+    )
+    sfz.write_text(
+        base_sfz + '\ncutoff=900 cutoff2=3600 fil_type=lpf_2p fil2_type=lpf_2p ' + fade
     )
     sample = folder / 'a.wav'
     source = np.column_stack(
@@ -44,6 +57,7 @@ def test_numbered_lfo_modulates_both_filters(
         sfz,
         filter_response='sfizz_rbj',
         filter_lfo_response='sfizz_waveforms',
+        filter_cc_response='portable_ramp' if use_cc else 'diagnose',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -54,20 +68,28 @@ def test_numbered_lfo_modulates_both_filters(
     document = result.instrument
     decoded = soundfile.read(sample, always_2d=True)[0]
     definition = sample_instrument.prepare(document, {document.assets[0].name: decoded})
-    actions = sample_instrument.prepare_trace(
-        document.body,
-        [
-            Trigger(
-                tick=note.tick * 25,
-                ordinal=0,
+    events: list[Trigger | ControlChange] = [
+        Trigger(
+            tick=note.tick * 25,
+            ordinal=0,
+            part='main',
+            trigger_id='note',
+            key=note.key,
+            pitch_hz=440 * 2 ** ((note.key - 69) / 12),
+        )
+    ]
+    if use_cc:
+        events.append(
+            ControlChange(
+                tick=16000,
+                ordinal=1,
+                control='cc-1',
                 part='main',
-                trigger_id='note',
-                key=note.key,
-                pitch_hz=440 * 2 ** ((note.key - 69) / 12),
+                scope='part',
+                value=0.0,
             )
-        ],
-        seed=0,
-    ).actions
+        )
+    actions = sample_instrument.prepare_trace(document.body, events, seed=0).actions
     response = np.prod(
         [
             abs(
@@ -93,6 +115,31 @@ def test_numbered_lfo_modulates_both_filters(
         audio = sample_instrument.OfflineSampler(definition, backend).advance(
             actions, 0, rate
         )
+        if use_cc:
+            split = 16107
+            renderer = sample_instrument.OfflineSampler(definition, backend)
+            first = renderer.advance(actions, 0, split)
+            saved = sample_instrument.SamplerSnapshot.model_validate_json(
+                renderer.snapshot().model_dump_json()
+            )
+            renderer = sample_instrument.OfflineSampler(definition, backend)
+            renderer.restore(saved)
+            recovered = np.concatenate([first, renderer.advance([], split, rate)])
+            np.testing.assert_array_equal(recovered, audio)
+            settled = np.prod(
+                [
+                    abs(
+                        transfer(
+                            FilterSpec(response='lpf_2p'), c, np.array([1500]), rate
+                        )[0]
+                    )
+                    for c in (900, 3600)
+                ]
+            )
+            assert np.sqrt(np.mean(audio[20000:23200, 0] ** 2)) == pytest.approx(
+                0.125 / np.sqrt(2) * settled * harness.authored_pan_gains(case)[0],
+                abs=harness.PCM_ERROR,
+            )
         audio *= harness.MASTER_GAIN
         soundfile.write(folder / f'{backend}.wav', audio, rate, subtype='FLOAT')
         assert np.sqrt(np.mean(audio[window, 0] ** 2)) == pytest.approx(
@@ -100,7 +147,7 @@ def test_numbered_lfo_modulates_both_filters(
         )
     reference = harness.render_reference(executable, folder, 256)
     if resonance:
-        static = output / 'numbered-filter-static-control'
+        static = output / f'filter-static-control-{use_cc}'
         static.mkdir()
         copyfile(sample, static / sample.name)
         copyfile(folder / 'performance.mid', static / 'performance.mid')

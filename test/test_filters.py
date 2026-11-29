@@ -10,13 +10,14 @@ from envelfo.runtime import envelfo_at, initial_envelfo
 from pytest_regressions.data_regression import DataRegressionFixture
 from ufor import modulation
 from ufor.envelfo import Patch
+from ufor.interface import ScoreReference
 from ufor.samples import processing
 from ufor.samples.instrument import SampleInstrumentScore
 from ufor.samples.metadata import AudioMetadata
 from ufor.time import Rate, Timebase
 
 from safaz import compiler, exporter, parser, registry
-from safaz.model import SfzCompileResult, SfzLocation
+from safaz.model import SfzCompileResult, SfzLocation, SfzMidiBindingRequest
 from safaz.modulators import FilterLfoResponse, LfoResponse
 
 
@@ -1651,6 +1652,73 @@ def test_unknown_filter_lfo_response_fails_explicitly() -> None:
         _compile('<region> sample=audio/glass.wav', filter_lfo_response='unknown')
 
 
+def test_filter_cc_curves_combine_with_lfo_and_round_trip_both_filters() -> None:
+    request = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+    responses = {
+        'filter_response': 'sfizz_rbj',
+        'filter_cc_response': 'portable_ramp',
+        'filter_lfo_response': 'sfizz_waveforms',
+    }
+    original = _compile(
+        '<curve> curve_index=7 v064=0.5\n'
+        '<region> sample=audio/glass.wav amp_veltrack=0 cutoff=1000 cutoff2=4000 '
+        'cutoff1_cc10=1200 lfo1_cutoff=300 cutoff2_oncc10=-1200 cutoff2_curvecc10=7 '
+        'cutoff2_smoothcc10=10 resonance_oncc10=12 resonance2_cc10=24',
+        midi_binding=request,
+        **responses,
+    )
+    assert original.complete and original.instrument is not None
+    slot = original.instrument.body.slots[0]
+    result = modulation.evaluate(
+        slot.modulation,
+        {
+            s.name: modulation.SourceValue(
+                value=1 if s.name == 'numbered-lfo-1' else 64 / 127
+            )
+            for s in slot.modulation.sources
+        },
+    )
+    assert [p.value for p in result] == pytest.approx(
+        [
+            1000 * 2 ** (64 / 127 + 0.25),
+            10 ** (12 * 64 / (127 * 20)),
+            4000 * 2**-0.5,
+            10 ** (24 * 64 / (127 * 20)),
+        ]
+    )
+    exported = exporter.write(original.instrument, midi_binding=original.binding)
+    assert exported.complete, exported.unimplemented
+    restored = _compile(exported.contents, midi_binding=request, **responses)
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[0].modulation == slot.modulation
+
+
+def test_out_of_range_filter_cc_drops_only_the_affected_destination() -> None:
+    result = _compile(
+        '<region> sample=audio/glass.wav amp_veltrack=0 cutoff=18000 cutoff2=4000 '
+        'cutoff_oncc1=1200 resonance2_oncc1=12',
+        filter_response='sfizz_rbj',
+        filter_cc_response='portable_ramp',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert result.instrument is not None
+    slot = result.instrument.body.slots[0]
+    assert [r.name for r in slot.modulation.routes] == ['resonance2-cc-1']
+    assert [b.name for b in slot.bindings] == ['resonance2-cc-1']
+    assert len(result.unimplemented) == 1
+    issue = result.unimplemented[0]
+    assert isinstance(issue.location, SfzLocation)
+    assert issue.location.opcode == 'cutoff_oncc1'
+
+
 def _compile(
     text: str,
     filter_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
@@ -1659,6 +1727,8 @@ def _compile(
     eq_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
     pitch_lfo_response: LfoResponse = 'diagnose',
     amplitude_lfo_response: LfoResponse = 'diagnose',
+    filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    midi_binding: SfzMidiBindingRequest | None = None,
 ) -> SfzCompileResult:
     return compiler.compile_instrument(
         parser.parse(text),
@@ -1681,5 +1751,7 @@ def _compile(
         filter_lfo_response=filter_lfo_response,
         pitch_lfo_response=pitch_lfo_response,
         amplitude_lfo_response=amplitude_lfo_response,
+        filter_cc_response=filter_cc_response,
+        midi_binding=midi_binding,
         eq_response=eq_response,
     )

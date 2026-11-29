@@ -321,7 +321,7 @@ def controller_points(
     curve: int,
     levels: list[float] | None = None,
     *,
-    volume: bool = False,
+    ratio: tuple[int, int] | None = None,
     step: float = 0,
 ) -> list[modulation.Point]:
     grid = Fraction(repr(step)) if step > 0 and depth > 0 else None
@@ -354,11 +354,11 @@ def controller_points(
             )
             for v in factors
         ]
+    if ratio is not None:
+        base, scale = ratio
+        amounts = [base ** (v / scale) for v in amounts]
     return [
-        modulation.Point(
-            input=i / (len(amounts) - 1),
-            amount=10 ** (v / 20) if volume else v,
-        )
+        modulation.Point(input=i / (len(amounts) - 1), amount=v)
         for i, v in enumerate(amounts)
     ]
 
@@ -1120,3 +1120,19 @@ PULSE_WIDTHS = {
     5: Fraction(1, 8),
 }
 TRIANGLE_WIDTHS = {0: Fraction(1, 2), 6: Fraction(1), 7: Fraction(0)}
+
+CONTROLLER_DEPTHS = {
+    'pitch': (-12000, 12000, 'cents', 120000),
+    'volume': (-144, 48, 'dB', 6000),
+    'cutoff': (-12000, 12000, 'cents', 1_000_000),
+    'cutoff2': (-12000, 12000, 'cents', 1_000_000),
+    'resonance': (0, 96, 'dB', 6000),
+    'resonance2': (0, 96, 'dB', 6000),
+}
+CONTROLLER_RATIOS = {
+    'volume': (10, 20),
+    'cutoff': (2, 1200),
+    'cutoff2': (2, 1200),
+    'resonance': (10, 20),
+    'resonance2': (10, 20),
+}
