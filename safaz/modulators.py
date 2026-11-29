@@ -58,17 +58,24 @@ def numbered_lfos(
     declarations: dict[str, ParsedOpcode],
     pitch_response: LfoResponse,
     volume_response: LfoResponse,
+    filter_response: FilterLfoResponse,
     output_rate: float,
     ordinary_attack: bool,
     unimplemented: list[UnimplementedFeature],
-) -> list[tuple[int, int, dict[str, float], envelfo.LFO | envelfo.Patch]]:
+) -> list[
+    tuple[int, int, dict[str, tuple[ParsedOpcode, float]], envelfo.LFO | envelfo.Patch]
+]:
     groups: dict[int, dict[str, ParsedOpcode]] = {}
     numbered = [d for n, d in declarations.items() if NUMBERED_LFO.fullmatch(n)]
     for declaration in sorted(numbered, key=lambda d: (d.line, d.column)):
         if match := NUMBERED_LFO.fullmatch(declaration.opcode):
-            field = 'wave' if match[2] == 'wave1' else match[2]
+            field = {'wave1': 'wave', 'cutoff1': 'cutoff'}.get(match[2], match[2])
             groups.setdefault(int(match[1]), {})[field] = declaration
-    result: list[tuple[int, int, dict[str, float], envelfo.LFO | envelfo.Patch]] = []
+    result: list[
+        tuple[
+            int, int, dict[str, tuple[ParsedOpcode, float]], envelfo.LFO | envelfo.Patch
+        ]
+    ] = []
     for number, group in sorted(groups.items()):
         unsupported = [d for n, d in group.items() if n not in NUMBERED_LFO_FIELDS]
         if unsupported:
@@ -79,10 +86,12 @@ def numbered_lfos(
                     'SFZ numbered LFO modifier has no implemented portable mapping',
                 )
             continue
-        depths: dict[str, float] = {}
+        depths: dict[str, tuple[ParsedOpcode, float]] = {}
         for field, response, choice, low, high in (
             ('pitch', pitch_response, 'pitch_lfo_response', -12000, 12000),
             ('volume', volume_response, 'amplitude_lfo_response', -144, 48),
+            ('cutoff', filter_response, 'filter_lfo_response', -12000, 12000),
+            ('cutoff2', filter_response, 'filter_lfo_response', -12000, 12000),
         ):
             if (declaration := group.get(field)) is None:
                 continue
@@ -96,7 +105,7 @@ def numbered_lfos(
             if reason:
                 _add_unimplemented(unimplemented, declaration, reason)
             elif depth := _numbered_value(declaration, low, high, unimplemented):
-                depths[field] = depth
+                depths[field] = (declaration, depth)
         if not depths:
             continue
         prefix = f'lfo{number}'

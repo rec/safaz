@@ -371,7 +371,8 @@ def _region(
     opcodes.extend(filters)
     opcodes.extend(_eq_opcodes(document, slot, path, issues))
     opcodes.extend(
-        _modulation_opcodes(
+        o
+        for o in _modulation_opcodes(
             document,
             slot,
             path,
@@ -380,6 +381,7 @@ def _region(
             generators,
             bend_control,
         )
+        if o not in filters
     )
     _slot_issues(slot, path, issues, generators)
     return opcodes
@@ -1425,6 +1427,18 @@ def _filter_cutoff_opcodes(
             values[f'{prefix}_keytrack'] = str(tracking)
             values[f'{prefix}_keycenter'] = str(center)
             kind = 'key'
+        elif route.source.startswith('numbered-lfo-'):
+            destination = 'cutoff' if prefix == 'fil' else 'cutoff2'
+            if (
+                lfo := _numbered_lfo_export(
+                    slot, route, output_rate, cutoff=destination
+                )
+            ) is None:
+                return {}, [], set()
+            opcodes, reference = lfo
+            values.update(opcodes)
+            generators.add(reference)
+            kind = route.source
         elif _filter_exponential_route(route):
             if slot.trigger != enums.TriggerKind.start:
                 return {}, [], set()
@@ -1453,7 +1467,13 @@ def _filter_cutoff_opcodes(
         if kind in bounds:
             return {}, [], set()
         bounds[kind] = minimum, maximum
-    for kind in ('key', 'velocity', 'envelope', 'lfo'):
+    for kind in (
+        'key',
+        'velocity',
+        'envelope',
+        'lfo',
+        *(k for k in bounds if k.startswith('numbered-lfo-')),
+    ):
         if kind in bounds:
             minimum, maximum = bounds[kind]
             low *= minimum
@@ -1588,7 +1608,12 @@ def _filter_envelope_export(
 
 
 def _lfo_export(
-    slot: SampleSlot, route: modulation.Route, prefix: str, output_rate: float
+    slot: SampleSlot,
+    route: modulation.Route,
+    prefix: str,
+    output_rate: float,
+    *,
+    cutoff: Literal['cutoff', 'cutoff2'] | None = None,
 ) -> tuple[dict[str, str], str, float] | None:
     numbered = prefix.startswith('lfo')
     if (
@@ -1613,7 +1638,7 @@ def _lfo_export(
         return None
     negative, positive = (p.amount for p in route.points)
     volume = numbered and route.target.parameter == 'amplitude'
-    if prefix == 'pitchlfo' or (numbered and not volume):
+    if prefix == 'pitchlfo' or (numbered and not volume and cutoff is None):
         limit = 12000 if numbered else 1200
         if (
             route.operation != modulation.Operation.add
@@ -1633,7 +1658,15 @@ def _lfo_export(
             return None
         is_gain = prefix == 'amplfo' or volume
         base, scale = (10, 20) if is_gain else (2, 1200)
-        low, high = (-144, 48) if volume else (-10, 10) if is_gain else (-1200, 1200)
+        low, high = (
+            (-144, 48)
+            if volume
+            else (-10, 10)
+            if is_gain
+            else (-12000, 12000)
+            if cutoff
+            else (-1200, 1200)
+        )
         logarithm = math.log10 if is_gain else math.log2
         estimate = scale * (logarithm(positive) - logarithm(negative)) / 2
         depth = next(
@@ -1673,7 +1706,7 @@ def _lfo_export(
     values = lfo_values(body, prefix, output_rate, extent=extent)
     if values is None:
         return None
-    suffix = 'volume' if volume else 'pitch' if numbered else 'depth'
+    suffix = cutoff or ('volume' if volume else 'pitch' if numbered else 'depth')
     return (
         values | {f'{prefix}_{suffix}': _number_text(depth)},
         binding.reference,
@@ -1685,6 +1718,8 @@ def _numbered_lfo_export(
     slot: SampleSlot,
     route: modulation.Route,
     output_rate: float,
+    *,
+    cutoff: Literal['cutoff', 'cutoff2'] | None = None,
 ) -> tuple[dict[str, str], str] | None:
     number = route.source.removeprefix('numbered-lfo-')
     if (
@@ -1701,7 +1736,7 @@ def _numbered_lfo_export(
     ):
         return None
     prefix = f'lfo{number}'
-    if (lfo := _lfo_export(slot, route, prefix, output_rate)) is None:
+    if (lfo := _lfo_export(slot, route, prefix, output_rate, cutoff=cutoff)) is None:
         return None
     values, reference, _ = lfo
     if values.get(f'{prefix}_wave') == '12':

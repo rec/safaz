@@ -1087,6 +1087,72 @@ def test_numbered_pitch_and_volume_share_wave_and_round_trip_with_legacy_gain() 
     assert restored.instrument.body.slots[0].modulation == slot.modulation
 
 
+def test_numbered_cutoff_lfos_round_trip_independent_filters_and_shared_source() -> (
+    None
+):
+    result = _compile(
+        '<global> lfo1_phase=0.125 lfo1_cutoff1=-1200 lfo1_cutoff2=1200\n'
+        '<region> sample=audio/glass.wav cutoff=1000 cutoff2=5000 amp_veltrack=0 '
+        'lfo1_pitch=20 lfo1_volume=3 lfo3_wave=7 lfo3_phase=0.25 lfo3_cutoff=600',
+        filter_response='sfizz_rbj',
+        filter_lfo_response='sfizz_waveforms',
+        pitch_lfo_response='sfizz_waveforms',
+        amplitude_lfo_response='sfizz_waveforms',
+    )
+    assert result.complete and result.instrument is not None
+    slot = result.instrument.body.slots[0]
+    values = {n: modulation.SourceValue(value=0.5) for n in slot.envelfos}
+    cutoffs = {
+        v.target.name: v.value
+        for v in modulation.evaluate(slot.modulation, values)
+        if v.target.parameter == 'cutoff_hz'
+    }
+    assert cutoffs == pytest.approx(
+        {'filter-sfz-filter-1': 1000 * 2**-0.25, 'filter-sfz-filter-2': 5000 * 2**0.5}
+    )
+    exported = exporter.write(result.instrument)
+    assert exported.complete, exported.unimplemented
+    assert exported.contents.count('lfo1_freq=') == 1
+    assert (
+        'lfo1_cutoff=-1200' in exported.contents
+        and 'lfo1_cutoff2=1200' in exported.contents
+    )
+    restored = _compile(
+        exported.contents,
+        filter_response='sfizz_rbj',
+        filter_lfo_response='sfizz_waveforms',
+        pitch_lfo_response='sfizz_waveforms',
+        amplitude_lfo_response='sfizz_waveforms',
+    )
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[0].envelfos == slot.envelfos
+    assert restored.instrument.body.slots[0].modulation == slot.modulation
+
+
+def test_combined_numbered_cutoff_overflow_retains_valid_pitch_route() -> None:
+    result = _compile(
+        '<global> lfo1_freq=2 lfo1_cutoff=700\n'
+        '<region> sample=audio/glass.wav cutoff=10000 lfo1_pitch=20 '
+        'lfo2_freq=2 lfo2_cutoff=700',
+        filter_response='sfizz_rbj',
+        filter_lfo_response='sfizz_waveforms',
+        pitch_lfo_response='sfizz_waveforms',
+    )
+    assert result.instrument is not None
+    slot = result.instrument.body.slots[0]
+    assert list(slot.envelfos) == ['numbered-lfo-1']
+    assert [
+        r.target.parameter
+        for r in slot.modulation.routes
+        if r.source.startswith('numbered-lfo-')
+    ] == ['tuning_cents']
+    assert [
+        (i.location.opcode, i.location.line)
+        for i in result.unimplemented
+        if isinstance(i.location, SfzLocation)
+    ] == [('lfo1_cutoff', 1), ('lfo2_cutoff', 2)]
+
+
 def test_numbered_pitch_lfo_with_unmapped_subwave_retains_other_lfos() -> None:
     result = _compile(
         '<global> lfo2_freq=4 lfo2_pitch=50 lfo2_wave2=7\n'

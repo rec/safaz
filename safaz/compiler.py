@@ -958,6 +958,48 @@ def _slot(
     filter_wave = selected_wave(
         declarations, 'fillfo', filter_lfo_response, unimplemented
     )
+    numbered = numbered_lfos(
+        declarations,
+        pitch_lfo_response,
+        amplitude_lfo_response,
+        filter_lfo_response,
+        output_rate,
+        control_trigger is None and values.get('trigger', 'attack') == 'attack',
+        unimplemented,
+    )
+    numbered_cutoffs: dict[str, tuple[ParsedOpcode, modulation.Route]] = {}
+    for number, _, depths, _ in numbered:
+        for field, index in (('cutoff', 1), ('cutoff2', 2)):
+            if (setting := depths.get(field)) is None:
+                continue
+            declaration, depth = setting
+            filter_name = f'sfz-filter-{index}'
+            if not any(f.name == filter_name for f in filters):
+                _add_unimplemented(
+                    unimplemented,
+                    declaration,
+                    'SFZ numbered cutoff LFO requires a supported static filter',
+                )
+                continue
+            source = f'numbered-lfo-{number}'
+            name = f'{source}-{field}'
+            numbered_cutoffs[name] = (
+                declaration,
+                modulation.Route(
+                    name=name,
+                    source=source,
+                    target=modulation.Target(
+                        name=f'filter-{filter_name}', parameter='cutoff_hz'
+                    ),
+                    operation=modulation.Operation.multiply,
+                    unit=modulation.Unit.ratio,
+                    interpolation=modulation.Interpolation.exponential,
+                    points=[
+                        modulation.Point(input=-1, amount=2 ** (-depth / 1200)),
+                        modulation.Point(input=1, amount=2 ** (depth / 1200)),
+                    ],
+                ),
+            )
     filter_parameters, filter_routes = _filter_tracking_modulation(
         values,
         declarations,
@@ -968,6 +1010,7 @@ def _slot(
         filter_lfo_response,
         filter_wave,
         envelope,
+        numbered_cutoffs,
         unimplemented,
     )
     parameters.extend(filter_parameters)
@@ -1015,6 +1058,9 @@ def _slot(
             )
             bindings.append(processing.EventBinding(name='velocity', kind='velocity'))
         routes.extend(velocity_routes)
+    retained_cutoffs = [r for r in filter_routes if r.name in numbered_cutoffs]
+    routes.extend(retained_cutoffs)
+    cutoff_sources = {r.source for r in retained_cutoffs}
     if key_routes:
         sources.append(
             modulation.Source(name='key', scope='voice', minimum=0, maximum=127)
@@ -1114,15 +1160,10 @@ def _slot(
             )
         )
     numbered_volume = False
-    for number, wave, depths, oscillator in numbered_lfos(
-        declarations,
-        pitch_lfo_response,
-        amplitude_lfo_response,
-        output_rate,
-        control_trigger is None and values.get('trigger', 'attack') == 'attack',
-        unimplemented,
-    ):
+    for number, wave, depths, oscillator in numbered:
         source = f'numbered-lfo-{number}'
+        if source not in cutoff_sources and not depths.keys() & {'pitch', 'volume'}:
+            continue
         generators[source] = oscillator
         extent = 2 if wave == 1 else 1
         sources.append(
@@ -1137,7 +1178,9 @@ def _slot(
                 output='signal' if isinstance(oscillator, envelfo.Patch) else None,
             )
         )
-        for field, depth in depths.items():
+        for field, (_, depth) in depths.items():
+            if field not in ('pitch', 'volume'):
+                continue
             volume = field == 'volume'
             numbered_volume |= volume
             routes.append(
@@ -1657,6 +1700,7 @@ def _filter_tracking_modulation(
     filter_lfo_response: FilterLfoResponse,
     filter_wave: int | None,
     envelope: envelfo.Envelope | None,
+    numbered_cutoffs: dict[str, tuple[ParsedOpcode, modulation.Route]],
     unimplemented: list[UnimplementedFeature],
 ) -> tuple[list[modulation.Parameter], list[modulation.Route]]:
     parameters: list[modulation.Parameter] = []
@@ -1786,6 +1830,12 @@ def _filter_tracking_modulation(
                 is not None
             ):
                 candidates.append(lfo_route)
+        if filter is not None:
+            candidates.extend(
+                r
+                for _, r in numbered_cutoffs.values()
+                if r.target.name == f'filter-{filter.name}'
+            )
         if filter is None or not candidates:
             continue
         low = high = filter.cutoff_hz
@@ -1805,7 +1855,9 @@ def _filter_tracking_modulation(
                 )
                 _add_unimplemented(
                     unimplemented,
-                    declarations[name],
+                    numbered_cutoffs[route.name][0]
+                    if route.name in numbered_cutoffs
+                    else declarations[name],
                     'Combined SFZ cutoff modulation exceeds the verified '
                     'unclamped filter range; retaining only the static filter',
                 )

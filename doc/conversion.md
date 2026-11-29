@@ -232,9 +232,9 @@ phase. `lfoN_phase` is in turns from 0 to 1, and `lfoN_delay` and `lfoN_fade`
 accept 0–30 seconds. The default wave is triangle. `lfoN_wave` and its first
 subwave spelling `lfoN_wave1` accept deterministic waveforms 0–7. Unsupported
 modifiers on a numbered LFO retain located diagnostics and suppress that LFO's
-pitch or volume contribution. Other numbered destinations and seeded numbered waves
-remain diagnosed. Export preserves the authored LFO numbers and their
-representable wave, phase, timing, and depth.
+contribution. Numbered destinations outside the supported set and seeded
+numbered waves retain diagnostics. Export preserves the authored LFO numbers
+and their representable wave, phase, timing, and depth.
 
 Numbered `lfoN_volume` uses the same oscillator settings and requires
 `amplitude_lfo_response="sfizz_waveforms"` or `"portable_seeded"`. Signed depth
@@ -242,6 +242,16 @@ from −144 to +48 dB becomes a gain multiplier of `10^(depth * signal / 20)`.
 Multiple volume routes multiply with velocity gain and legacy `amplfo_*`.
 A numbered LFO can drive pitch and volume from the same oscillator. Export
 writes the oscillator settings once and preserves both destinations.
+
+With `filter_response="sfizz_rbj"` and `filter_lfo_response="sfizz_waveforms"`
+or `"portable_seeded"`, `lfoN_cutoff` (also spelled `lfoN_cutoff1`) and
+`lfoN_cutoff2` apply signed cents to the first and second filter respectively.
+The filter needs a supported static cutoff. Each route contributes
+`2^(depth * signal / 1200)`, and those ratios multiply with tracking, legacy LFO,
+and filter-envelope ratios. If the combined range goes outside the verified
+cutoff bounds, the affected filter keeps its static cutoff and each removed
+route receives a diagnostic. Other destinations of a shared oscillator can
+continue to run.
 
 `fillfo_freq` imports fixed frequency from 0 to 20 Hz; `fillfo_depth` imports
 signed depth from -1200 to 1200 cents. Both default to zero, which makes the

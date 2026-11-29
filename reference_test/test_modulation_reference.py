@@ -7,12 +7,86 @@ import numpy as np
 import pytest
 import soundfile
 from enge import sample_instrument
+from filter_oracle import FilterSpec, transfer
 from modulation_oracle import ModulationProfile
 from ufor.events import Trigger
 from ufor.interface import ScoreReference
 
 from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
+
+
+def test_numbered_lfo_shifts_both_filter_cutoffs_in_cents(
+    reference_paths: tuple[Path, Path, Path, Path],
+) -> None:
+    _, executable, _, output = reference_paths
+    rate = harness.RATE
+    note = harness.Note(tick=11)
+    case = harness.Case(name='unity', notes=[note], end_tick=2500)
+    folder = output / 'numbered-filter-cutoff'
+    harness.create_inputs(case, folder)
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        sfz.read_text() + '\ncutoff=900 cutoff2=3600 fil_type=lpf_2p fil2_type=lpf_2p '
+        'lfo1_phase=0.25 lfo1_cutoff=1200 lfo1_cutoff2=-1200\n'
+    )
+    sample = folder / 'a.wav'
+    source = np.column_stack(
+        [0.125 * np.sin(2 * np.pi * 1500 * np.arange(rate) / rate), np.zeros(rate)]
+    )
+    soundfile.write(sample, source, rate, subtype='PCM_16')
+    result = read(
+        sfz,
+        filter_response='sfizz_rbj',
+        filter_lfo_response='sfizz_waveforms',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert result.complete and result.instrument is not None
+    document = result.instrument
+    decoded = soundfile.read(sample, always_2d=True)[0]
+    definition = sample_instrument.prepare(document, {document.assets[0].name: decoded})
+    actions = sample_instrument.prepare_trace(
+        document.body,
+        [
+            Trigger(
+                tick=note.tick * 25,
+                ordinal=0,
+                part='main',
+                trigger_id='note',
+                key=note.key,
+                pitch_hz=440 * 2 ** ((note.key - 69) / 12),
+            )
+        ],
+        seed=0,
+    ).actions
+    response = float(
+        abs(transfer(FilterSpec(response='lpf_2p'), 1800, np.array([1500]), rate)[0])
+    )
+    expected = (
+        0.125
+        / np.sqrt(2)
+        * response**2
+        * harness.MASTER_GAIN
+        * harness.authored_pan_gains(case)[0]
+    )
+    window = slice(4096, 7296)
+    for backend in ('numpy', 'native'):
+        audio = sample_instrument.OfflineSampler(definition, backend).advance(
+            actions, 0, rate
+        )
+        audio *= harness.MASTER_GAIN
+        soundfile.write(folder / f'{backend}.wav', audio, rate, subtype='FLOAT')
+        assert np.sqrt(np.mean(audio[window, 0] ** 2)) == pytest.approx(
+            expected, abs=harness.PCM_ERROR
+        )
+    reference = harness.render_reference(executable, folder, 256)
+    assert np.sqrt(np.mean(reference[window, 0] ** 2)) == pytest.approx(
+        expected, abs=harness.PCM_ERROR
+    )
 
 
 @pytest.mark.parametrize('volume', [False, True], ids=['pitch', 'pitch-and-volume'])
