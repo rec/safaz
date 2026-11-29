@@ -123,7 +123,7 @@ Shaped envelopes,
 controller-driven depths and stages, and sfizz's within-block coefficient
 smoothing remain open.
 
-Timed choking with a matching conventional `ampeg_release` round-trips
+Timed choking with the same effective conventional `ampeg_release` round-trips
 as a release choke and agrees with pinned sfizz. The explicit
 `portable_fade` profile round-trips other positive durations as
 linear fades, with snapshot coverage in both enge offline backends.

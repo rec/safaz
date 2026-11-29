@@ -2061,6 +2061,18 @@ def test_timed_choke_inheritance_and_fade_round_trip() -> None:
     ] == [(c.mode, c.fade_seconds) for c in chokes]
 
 
+def test_zero_timed_choke_keeps_an_explicit_diagnostic() -> None:
+    compiled = _compile(
+        '<region> sample=audio/glass.wav off_by=7 ampeg_release=0 off_time=0 '
+        '<region> sample=audio/glass.wav group=7'
+    )
+    assert compiled.instrument is not None
+    assert len(compiled.unimplemented) == 1
+    assert isinstance(location := compiled.unimplemented[0].location, SfzLocation)
+    assert location.opcode == 'off_time'
+    assert compiled.instrument.body.slots[0].choke_group is None
+
+
 def _compile(
     text: str,
     filter_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',

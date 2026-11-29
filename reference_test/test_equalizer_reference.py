@@ -384,8 +384,12 @@ def test_linear_envelope_releases_from_current_level(
             '\n<region> sample=b.wav key=61 group=7 loop_mode=no_loop'
         ),
         'time-match': (
-            'ampeg_release=0.08 off_by=7 off_time=0.08'
-            '\n<region> sample=b.wav key=61 group=7 loop_mode=no_loop'
+            (
+                'ampeg_release=0.08 off_by=7 off_time=0.08'
+                if gate == 240
+                else 'ampeg_release=0.002 off_by=7 off_time=0.004'
+            )
+            + '\n<region> sample=b.wav key=61 group=7 loop_mode=no_loop'
         ),
         'time-fade': (
             'off_by=7 off_time=0.08'

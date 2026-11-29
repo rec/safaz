@@ -420,8 +420,10 @@ conventional fast-choke victims immediately.
 A later `off_mode` can override that choice. Explicit `off_mode=time`
 uses the last declared `off_time`, or 0.006 seconds if it is omitted.
 For a conventional amplitude envelope, safaz preserves sfizz's captured
-release when the time equals `ampeg_release` and the release has no
-velocity time modifier. Export expresses this as `off_mode=normal`.
+release when both positive times resolve to the same duration after the
+0.006-second minimum and the release has no velocity time modifier.
+Export expresses this as `off_mode=normal`. A zero timed release
+retains a diagnostic.
 
 With `timed_choke_response="portable_fade"`, positive times up to 100
 seconds use a linear fade to silence. The fade starts when the choking

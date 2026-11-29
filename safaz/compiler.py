@@ -1614,17 +1614,22 @@ def _slot(
         if mode == 'time':
             assert setter is not None
             seconds = _number(values.get('off_time', '0.006'), 'off_time')
+            note_release = slot_envelope.release[0]
             if not 0 <= seconds <= 100:
                 _add_unimplemented(
                     unimplemented, setter, 'SFZ off_time must be 0 to 100 seconds'
                 )
                 mode = ''
             elif (
-                (timed_choke_response != 'portable_fade' or not seconds)
+                timed_choke_response != 'portable_fade'
+                and seconds > 0
                 and not any(
                     n == 'release-0-time_constant' for n, _, _ in velocity_times
                 )
-                and slot_envelope.release == [release_stage(seconds)]
+                and isinstance(note_release, ExponentialApproach)
+                and note_release.time_constant > 0
+                and max(note_release.minimum_time_constant, seconds / 9)
+                == max(note_release.minimum_time_constant, note_release.time_constant)
             ):
                 mode = 'normal'
                 seconds = None
@@ -1632,8 +1637,8 @@ def _slot(
                 _add_unimplemented(
                     unimplemented,
                     setter,
-                    'SFZ timed release requires matching ampeg_release or a positive '
-                    'duration and timed_choke_response="portable_fade"',
+                    'SFZ timed release requires a positive duration and matching '
+                    'effective ampeg_release or timed_choke_response="portable_fade"',
                 )
                 mode = ''
         if mode:
