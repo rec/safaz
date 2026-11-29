@@ -375,8 +375,13 @@ its phase, subwaves, delay, and fade, when it also drives another supported
 destination. The same signed depth limits and combined DSP bounds apply.
 Export writes the numbered LFO once with every representable depth.
 
-With `flex_envelope_response="portable_linear"`, `egN_eqXfreq`,
-`egN_eqXgain`, and `egN_eqXbw` use up to four fixed voice envelopes with
+Pinned sfizz's within-block coefficient smoothing and native pre-amplitude
+EQ remain outside the qualified profile.
+
+## Flexible envelopes
+
+With `flex_envelope_response="portable_linear"`, supported destinations
+use up to four fixed voice envelopes with
 up to eight points indexed from zero. Omitted point times and levels are
 zero. Times are 0 through 100 seconds and levels are −1 through 1. The
 sustain point defaults to zero and must have positive duration followed by
@@ -385,9 +390,16 @@ starts from the current level whether the voice was still approaching
 sustain or already holding it. Export preserves the points, sustain index,
 and shared depths. The portable timing uses continuous segment boundaries.
 
-Pinned sfizz's within-block coefficient smoothing, nonzero envelope shapes,
-controller-driven depths and stages, and native pre-amplitude EQ remain
-diagnosed or open for compatibility work.
+One envelope can drive `egN_pitch` and `egN_volume`, both filters'
+`egN_cutoff`/`egN_cutoff2` and `egN_resonance`/`egN_resonance2`, and
+`egN_eqXfreq`, `egN_eqXgain`, and `egN_eqXbw`. Pitch and cutoff depths are
+in cents. Volume and resonance are in dB, and the EQ depths use Hz, dB,
+and octaves respectively. Filters and EQ use their existing response
+profiles and combined modulation bounds. `egN_amplitude` multiplies gain
+by the envelope level times its percentage depth. Nonzero amplitude
+depths require nonnegative envelope levels. A zero depth explicitly mutes
+the route's voice. Nonzero shapes, controller-driven depths and stages,
+and voice amplitude-envelope replacement remain diagnosed.
 
 ## Amplifier envelope velocity
 

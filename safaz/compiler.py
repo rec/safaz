@@ -41,7 +41,7 @@ from .filters import (
     eq_resonance,
     eq_velocity_in_range,
 )
-from .flex_envelope import FlexEnvelopeResponse, flex_eq_envelopes
+from .flex_envelope import FlexEnvelopeResponse, flex_envelopes
 from .model import (
     ParsedOpcode,
     ParsedRegion,
@@ -1076,10 +1076,12 @@ def _slot(
                     ),
                 )
             )
-    flex_bodies, flex_routes = flex_eq_envelopes(
+    flex_bodies, flex_routes = flex_envelopes(
         region.opcodes, flex_envelope_response, ordinary_attack, unimplemented
     )
-    eq_modulators.extend(flex_routes)
+    eq_modulators.extend(
+        (d, r) for d, r in flex_routes if r.target.name.startswith('eq-')
+    )
     equalizer, equalizer_parameters, eq_routes = _equalizer(
         declarations, output_rate, eq_response, eq_modulators, unimplemented
     )
@@ -1131,23 +1133,6 @@ def _slot(
         parameters.extend(equalizer_parameters)
         routes.extend(eq_routes)
     eq_sources = {r.source for r in eq_routes}
-    for name, body in flex_bodies.items():
-        if name not in eq_sources:
-            continue
-        generators[name] = body
-        sources.append(
-            modulation.Source(
-                name=name,
-                scope='voice',
-                minimum=-1 if body.polarity == 'bipolar' else 0,
-                maximum=1,
-            )
-        )
-        bindings.append(
-            processing.GeneratorBinding(
-                name=name, reference=name, release_timing=processing.ReleaseTiming.voice
-            )
-        )
     for parameter_name, base, amount in _velocity_envelope_times(values, slot_envelope):
         if not any(source.name == 'velocity' for source in sources):
             sources.append(
@@ -1245,6 +1230,18 @@ def _slot(
         for d, r, _ in controller_routes
         if r.target.name.startswith('filter-')
     }
+    filter_targets = {f'filter-{f.name}' for f in filters}
+    for declaration, route in flex_routes:
+        if not route.target.name.startswith('filter-'):
+            continue
+        if route.target.name in filter_targets:
+            filter_modulators[route.name] = declaration, route
+        else:
+            _add_unimplemented(
+                unimplemented,
+                declaration,
+                'SFZ envelope requires a supported static filter',
+            )
     filter_parameters, filter_routes = _filter_tracking_modulation(
         values,
         declarations,
@@ -1493,6 +1490,39 @@ def _slot(
         for r in routes
         if r.target.parameter == 'amplitude'
     )
+    for declaration, route in flex_routes:
+        if route.target.name != 'processing':
+            continue
+        if route.target.parameter == 'amplitude':
+            ceiling = gain_ceiling * max(1.0, *(p.amount for p in route.points))
+            if ceiling > 1e300:
+                _add_unimplemented(
+                    unimplemented,
+                    declaration,
+                    'Combined SFZ volume modulators exceed the native gain range',
+                )
+                continue
+            gain_ceiling = ceiling
+            gain_modulated = True
+        routes.append(route)
+    used_sources = {r.source for r in routes}
+    for name, body in flex_bodies.items():
+        if name not in used_sources:
+            continue
+        generators[name] = body
+        sources.append(
+            modulation.Source(
+                name=name,
+                scope='voice',
+                minimum=-1 if body.polarity == 'bipolar' else 0,
+                maximum=1,
+            )
+        )
+        bindings.append(
+            processing.GeneratorBinding(
+                name=name, reference=name, release_timing=processing.ReleaseTiming.voice
+            )
+        )
     for declaration, route, binding in controller_routes:
         if route.target.name.startswith('filter-'):
             if route.source not in filter_sources:

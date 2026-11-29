@@ -301,26 +301,38 @@ def test_moving_numbered_eq_lfo_tracks_reference_and_restores(
 
 
 @pytest.mark.parametrize('gate', [240, 960], ids=['before-sustain', 'held'])
-def test_linear_eq_envelope_releases_from_current_level(
-    gate: int, reference_paths: tuple[Path, Path, Path, Path]
+@pytest.mark.parametrize(
+    'destinations', ['eq', 'filter-pitch-volume', 'zero-amplitude']
+)
+def test_linear_envelope_releases_from_current_level(
+    gate: int,
+    destinations: Literal['eq', 'filter-pitch-volume', 'zero-amplitude'],
+    reference_paths: tuple[Path, Path, Path, Path],
 ) -> None:
     _, executable, _, output = reference_paths
     rate = harness.RATE
     note = harness.Note(tick=11)
     case = harness.Case(name='unity', notes=[note], end_tick=2500)
-    folder = output / f'eq-flex-envelope-{gate}'
+    folder = output / f'flex-envelope-{destinations}-{gate}'
     harness.create_inputs(case, folder)
     performance = folder / 'performance.mid'
     midi = mido.MidiFile(performance)
     next(m for m in midi.tracks[0] if m.type == 'note_off').time = gate
     midi.save(performance)
     sfz = folder / 'instrument.sfz'
+    mapping = {
+        'eq': 'eq1_freq=2300 eq1_bw=1 eg1_eq1freq=300 eg1_eq1bw=0.5 eg1_eq1gain=12',
+        'filter-pitch-volume': (
+            'cutoff=1200 cutoff2=4600 eg1_cutoff=700 eg1_cutoff2=-400 '
+            'eg1_resonance=3 eg1_resonance2=8 eg1_pitch=120 eg1_volume=18 '
+            'eg1_amplitude=80'
+        ),
+        'zero-amplitude': 'eg1_amplitude=0',
+    }[destinations]
     sfz.write_text(
-        sfz.read_text()
-        + '\nloop_mode=no_loop ampeg_release=0.4 eq1_freq=2300 eq1_bw=1 '
+        sfz.read_text() + '\nloop_mode=no_loop ampeg_release=0.4 '
         'eg1_time0=0.08 eg1_level0=1 eg1_time1=0.2 eg1_level1=0.65 '
-        'eg1_sustain=1 eg1_time2=0.08 eg1_level2=0 '
-        'eg1_eq1freq=300 eg1_eq1bw=0.5 eg1_eq1gain=12\n'
+        'eg1_sustain=1 eg1_time2=0.08 eg1_level2=0 ' + mapping + '\n'
     )
     sample = folder / 'a.wav'
     source = 0.035 * np.sin(2 * np.pi * 2300 * np.arange(rate) / rate)
@@ -331,6 +343,7 @@ def test_linear_eq_envelope_releases_from_current_level(
     compiled = read(
         sfz,
         eq_response='sfizz_rbj',
+        filter_response='sfizz_rbj',
         flex_envelope_response='portable_linear',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
@@ -364,10 +377,15 @@ def test_linear_eq_envelope_releases_from_current_level(
         return np.sqrt(np.mean(windows**2, axis=1))
 
     reference = rms(harness.render_reference(executable, folder, 256))
-    assert reference[3] > 2 * reference[-1]
+    if destinations == 'zero-amplitude':
+        assert np.max(reference) <= harness.PCM_ERROR
+    else:
+        assert reference[3] > 2 * reference[-1]
     for backend in ('numpy', 'native'):
         rendered = OfflineSampler(prepared, backend).advance(actions, 0, rate)
         soundfile.write(folder / f'{backend}.wav', rendered, rate, subtype='FLOAT')
+        if destinations == 'zero-amplitude':
+            np.testing.assert_array_equal(rendered, 0)
         np.testing.assert_allclose(
             rms(rendered * harness.MASTER_GAIN), reference, rtol=0.03, atol=0.0003
         )

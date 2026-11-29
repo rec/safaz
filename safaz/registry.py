@@ -44,7 +44,7 @@ def opcode_support(name: str) -> tuple[Support, str | None, str | None]:
         or CONTROLLER_CROSSFADE.fullmatch(canonical)
         or continuous_cc
         or _numbered_lfo_option(canonical)
-        or _flex_eq_option(canonical)
+        or _flex_envelope_option(canonical)
         or EQUALIZER_BAND.fullmatch(canonical)
         or name == 'amp_velcurve_N'
         or AMP_VELOCITY_CURVE.fullmatch(canonical)
@@ -55,7 +55,7 @@ def opcode_support(name: str) -> tuple[Support, str | None, str | None]:
             canonical in AMBIGUOUS_OPCODES
             or EQUALIZER_BAND.fullmatch(canonical)
             or _numbered_lfo_option(canonical)
-            or _flex_eq_option(canonical)
+            or _flex_envelope_option(canonical)
         ):
             return Support.ambiguous, version, category
         if (
@@ -101,12 +101,12 @@ def _numbered_lfo_option(name: str) -> bool:
     )
 
 
-def _flex_eq_option(name: str) -> bool:
+def _flex_envelope_option(name: str) -> bool:
     if name.startswith('egN_'):
-        return name[4:].replace('X', '0').replace('eq0', 'eq1') in FLEX_EQ_FIELDS
+        return name[4:].replace('X', '0').replace('eq0', 'eq1') in FLEX_ENVELOPE_FIELDS
     return (match := FLEX_ENVELOPE.fullmatch(name)) is not None and match[
         2
-    ] in FLEX_EQ_FIELDS
+    ] in FLEX_ENVELOPE_FIELDS
 
 
 def diagnostic_reason(name: str, *, header: bool = False) -> str:
@@ -197,8 +197,9 @@ def support_table() -> str:
         'binding, CCs add live frequency, gain, and width within the combined EQ '
         'bounds. Export preserves effective curves and smoothing. Numbered LFOs '
         'can drive the same destinations with `eq_lfo_response="sfizz_waveforms"` '
-        'or `"portable_seeded"`. Fixed linear envelope stages can drive the same '
-        'three targets with `flex_envelope_response="portable_linear"`. '
+        'or `"portable_seeded"`. With `flex_envelope_response="portable_linear"`, '
+        'fixed envelope stages can drive EQ, both filters, pitch, volume, and '
+        'nonnegative amplitude. '
         'Controller-driven depths and envelope modifiers remain diagnosed. '
         'Export recovers representable widths at the same rate. '
         'Basic first-filter LFOs additionally require '
@@ -1030,10 +1031,22 @@ NUMBERED_LFO = re.compile(
 NUMBERED_EQ_FIELDS = {
     f'eq{i}{n}': (i, n) for i in range(1, 4) for n in ('freq', 'gain', 'bw')
 }
-FLEX_EQ_FIELDS = {
+FLEX_ENVELOPE_DESTINATIONS = (
+    *NUMBERED_EQ_FIELDS,
+    'pitch',
+    'volume',
+    'amplitude',
+    'cutoff',
+    'cutoff2',
+    'resonance',
+    'resonance2',
+)
+FLEX_ENVELOPE_FIELDS = {
     'sustain',
     'dynamic',
-    *NUMBERED_EQ_FIELDS,
+    *FLEX_ENVELOPE_DESTINATIONS,
+    'cutoff1',
+    'resonance1',
     *(f'{n}{i}' for n in ('time', 'level', 'shape') for i in range(8)),
 }
 NUMBERED_LFO_FIELDS = {

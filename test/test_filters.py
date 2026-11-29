@@ -1918,14 +1918,24 @@ def test_eq_numbered_lfo_shares_waveform_and_round_trips_with_velocity() -> None
     assert unsupported.instrument.body.slots[0] == slot
 
 
-def test_linear_eq_envelope_round_trips_shared_held_and_release_stages() -> None:
+@pytest.mark.parametrize('amplitude', [0, 62.5])
+def test_linear_envelope_round_trips_shared_held_and_release_stages(
+    amplitude: float,
+) -> None:
     text = (
         '<global> eg1_time0=0 eg1_level0=0.1 eg1_time1=0.05 eg1_level1=1 '
         'eg1_time2=0.2 eg1_level2=0.6 eg1_sustain=2 eg1_time3=0.1 eg1_level3=0 '
-        'eg1_eq1freq=500 eg1_eq1gain=10\n'
-        '<region> sample=audio/glass.wav eq1_freq=2000 eg1_eq1bw=0.5'
+        'eg1_eq1freq=500 eg1_eq1gain=10 eg1_pitch=120 eg1_volume=-12 '
+        f'eg1_amplitude={amplitude} '
+        'eg1_cutoff1=700 eg1_resonance=3 eg1_cutoff2=-400 eg1_resonance2=8\n'
+        '<region> sample=audio/glass.wav cutoff=1400 cutoff2=3800 '
+        'eq1_freq=2000 eg1_eq1bw=0.5'
     )
-    options = {'eq_response': 'sfizz_rbj', 'flex_envelope_response': 'portable_linear'}
+    options = {
+        'filter_response': 'sfizz_rbj',
+        'eq_response': 'sfizz_rbj',
+        'flex_envelope_response': 'portable_linear',
+    }
     result = _compile(text, **options)
     assert result.complete and result.instrument is not None
     slot = result.instrument.body.slots[0]
@@ -1938,12 +1948,41 @@ def test_linear_eq_envelope_round_trips_shared_held_and_release_stages() -> None
     exported = exporter.write(result.instrument)
     assert exported.complete, exported.unimplemented
     assert exported.contents.count('eg1_sustain=2') == 1
+    assert (
+        len([r for r in slot.modulation.routes if r.source == 'flex-envelope-1']) == 10
+    )
     restored = _compile(exported.contents, **options)
     assert restored.complete and restored.instrument is not None
     assert restored.instrument.body.slots[0] == slot
+    bipolar = _compile(text.replace('eg1_level0=0.1', 'eg1_level0=-0.1'), **options)
+    assert bipolar.instrument is not None
+    assert bipolar.complete == (amplitude == 0)
+    assert len(bipolar.instrument.body.slots[0].modulation.routes) == (
+        len(slot.modulation.routes) - bool(amplitude)
+    )
     unsupported = _compile(text + ' eg1_shape1=1', **options)
     assert unsupported.instrument is not None and not unsupported.complete
     assert not unsupported.instrument.body.slots[0].envelfos
+
+
+def test_flex_envelope_keeps_other_routes_when_filter_exceeds_bounds() -> None:
+    result = _compile(
+        '<region> sample=audio/glass.wav cutoff=17000 cutoff2=3800 '
+        'eg1_time0=0.04 eg1_level0=0.5 eg1_time1=0.1 '
+        'eg1_cutoff=1200 eg1_cutoff2=-400 eg1_pitch=120',
+        filter_response='sfizz_rbj',
+        flex_envelope_response='portable_linear',
+    )
+    assert result.instrument is not None
+    assert [u.location.opcode for u in result.unimplemented] == ['eg1_cutoff']
+    slot = result.instrument.body.slots[0]
+    assert {
+        r.name for r in slot.modulation.routes if r.source == 'flex-envelope-1'
+    } == {
+        'flex-envelope-1-cutoff2',
+        'flex-envelope-1-pitch',
+    }
+    assert slot.processing.filters[0].cutoff_hz == 17000
 
 
 def _compile(

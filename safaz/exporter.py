@@ -32,7 +32,7 @@ from .filters import (
     inverse_value,
     nearby_values,
 )
-from .flex_envelope import flex_eq_export
+from .flex_envelope import flex_envelope_export
 from .model import (
     InstrumentLocation,
     Opcode,
@@ -1461,7 +1461,7 @@ def _eq_opcodes(
                     opcodes, reference = lfo
                     field_generators.add(reference)
                 elif route.source.startswith('flex-envelope-'):
-                    exported = flex_eq_export(slot, route, f'eq{index}{name}')
+                    exported = flex_envelope_export(slot, route, f'eq{index}{name}')
                     if exported is None:
                         continue
                     opcodes, reference = exported
@@ -1633,6 +1633,13 @@ def _filter_modulation_opcodes(
             values.update(opcodes)
             generators.add(reference)
             kind = route.source
+        elif route.source.startswith('flex-envelope-'):
+            if (flex := flex_envelope_export(slot, route, destination)) is None:
+                return {}, [], set()
+            opcodes, reference = flex
+            values.update(opcodes)
+            generators.add(reference)
+            kind = route.source
         elif cc := _continuous_cc_export(
             slot, route, controllers, pending_curves, destination
         ):
@@ -1677,6 +1684,7 @@ def _filter_modulation_opcodes(
         'lfo',
         *(k for k in bounds if k.startswith('numbered-lfo-')),
         *(k for k in bounds if k.startswith(f'{destination}-cc-')),
+        *(k for k in bounds if k.startswith('flex-envelope-')),
     ):
         if kind in bounds:
             minimum, maximum = bounds[kind]
@@ -2074,6 +2082,15 @@ def _pitch_modulation_export(
             values.update(opcodes)
             generators.add(reference)
             continue
+        if route.source.startswith('flex-envelope-'):
+            if (flex := flex_envelope_export(slot, route, 'pitch')) is None:
+                return {}, [], set()
+            opcodes, reference = flex
+            if values.keys() & opcodes.keys():
+                return {}, [], set()
+            values.update(opcodes)
+            generators.add(reference)
+            continue
         start, end = route.points
         if (
             (start.input, end.input) == (0, 1)
@@ -2442,6 +2459,15 @@ def _amplitude_lfo_export(
             ) is None:
                 return {}, [], set()
             opcodes, reference = lfo
+        elif route.source.startswith('flex-envelope-'):
+            destination = (
+                'amplitude'
+                if route.interpolation == modulation.Interpolation.linear
+                else 'volume'
+            )
+            if (flex := flex_envelope_export(slot, route, destination)) is None:
+                return {}, [], set()
+            opcodes, reference = flex
         elif (
             'amplfo_depth' not in values
             and (legacy := _lfo_export(slot, route, 'amplfo', _output_rate(document)))

@@ -1,6 +1,7 @@
-"""Fixed linear stages for numbered SFZ EQ envelopes."""
+"""Fixed linear stages for numbered SFZ envelopes."""
 
 from fractions import Fraction
+from math import log2, log10
 from typing import Literal
 
 from ufor import envelfo, modulation, segments
@@ -8,15 +9,21 @@ from ufor.control import Polarity
 from ufor.samples import enums, processing
 from ufor.samples.instrument import SampleSlot
 
+from .filters import nearby_values
 from .model import ParsedOpcode, UnimplementedFeature
-from .modulators import EQ_FIELDS, _decimal
+from .modulators import CONTROLLER_DEPTHS, CONTROLLER_RATIOS, EQ_FIELDS, _decimal
 from .parser import _add_unimplemented
-from .registry import FLEX_ENVELOPE, FLEX_EQ_FIELDS, NUMBERED_EQ_FIELDS
+from .registry import (
+    FLEX_ENVELOPE,
+    FLEX_ENVELOPE_DESTINATIONS,
+    FLEX_ENVELOPE_FIELDS,
+    NUMBERED_EQ_FIELDS,
+)
 
 FlexEnvelopeResponse = Literal['diagnose', 'portable_linear']
 
 
-def flex_eq_envelopes(
+def flex_envelopes(
     declarations: list[ParsedOpcode],
     response: FlexEnvelopeResponse,
     ordinary_attack: bool,
@@ -25,13 +32,16 @@ def flex_eq_envelopes(
     groups: dict[int, dict[str, ParsedOpcode]] = {}
     for declaration in declarations:
         if match := FLEX_ENVELOPE.fullmatch(declaration.opcode):
-            groups.setdefault(int(match[1]), {})[match[2]] = declaration
+            option = {'cutoff1': 'cutoff', 'resonance1': 'resonance'}.get(
+                match[2], match[2]
+            )
+            groups.setdefault(int(match[1]), {})[option] = declaration
     bodies: dict[str, envelfo.Envelope] = {}
     routes: list[tuple[ParsedOpcode, modulation.Route]] = []
     for number, group in sorted(groups.items()):
         reason = None
-        if not group.keys() & NUMBERED_EQ_FIELDS.keys():
-            reason = 'SFZ flexible envelope requires a supported EQ destination'
+        if not group.keys() & set(FLEX_ENVELOPE_DESTINATIONS):
+            reason = 'SFZ flexible envelope requires a supported destination'
         elif response == 'diagnose':
             reason = 'Choose flex_envelope_response="portable_linear" for SFZ envelopes'
         elif not ordinary_attack:
@@ -47,17 +57,28 @@ def flex_eq_envelopes(
         assert body is not None
         source = f'flex-envelope-{number}'
         minimum = -1 if body.polarity == Polarity.bipolar else 0
-        for option, (index, field) in NUMBERED_EQ_FIELDS.items():
+        for option in FLEX_ENVELOPE_DESTINATIONS:
             if (declaration := group.get(option)) is None:
                 continue
             depth = float(declaration.value)
-            parameter, unit, limit, _ = EQ_FIELDS[field]
-            if not -limit <= depth <= limit:
+            target, unit, low, high = _destination(option)
+            if not low <= depth <= high:
                 _add_unimplemented(
-                    unimplemented, declaration, 'SFZ EQ envelope depth is out of range'
+                    unimplemented, declaration, 'SFZ envelope depth is out of range'
                 )
                 continue
-            if not depth:
+            if option == 'amplitude' and minimum < 0 and depth:
+                _add_unimplemented(
+                    unimplemented,
+                    declaration,
+                    'Bipolar SFZ envelope amplitude requires signed sample gain',
+                )
+                continue
+            if not depth and option != 'amplitude':
+                continue
+            ratio = option in CONTROLLER_RATIOS
+            points = _points(option, minimum, depth)
+            if ratio and all(p.amount == 1 for p in points):
                 continue
             bodies[source] = body
             routes.append(
@@ -66,22 +87,22 @@ def flex_eq_envelopes(
                     modulation.Route(
                         name=f'{source}-{option}',
                         source=source,
-                        target=modulation.Target(
-                            name=f'eq-sfz-eq-{index}', parameter=parameter
-                        ),
-                        operation=modulation.Operation.add,
+                        target=target,
+                        operation=modulation.Operation.multiply
+                        if ratio or option == 'amplitude'
+                        else modulation.Operation.add,
                         unit=unit,
-                        points=[
-                            modulation.Point(input=minimum, amount=depth * minimum),
-                            modulation.Point(input=1, amount=depth),
-                        ],
+                        points=points,
+                        interpolation=modulation.Interpolation.exponential
+                        if ratio
+                        else modulation.Interpolation.linear,
                     ),
                 )
             )
     return bodies, routes
 
 
-def flex_eq_export(
+def flex_envelope_export(
     slot: SampleSlot, route: modulation.Route, destination: str
 ) -> tuple[dict[str, str], str] | None:
     index = route.source.removeprefix('flex-envelope-')
@@ -93,7 +114,8 @@ def flex_eq_export(
         release_timing=processing.ReleaseTiming.voice,
     )
     body = slot.envelfos.get(binding.reference)
-    _, unit, limit, _ = EQ_FIELDS[destination[3:]]
+    _, unit, low, high = _destination(destination)
+    ratio = CONTROLLER_RATIOS.get(destination)
     if (
         slot.trigger != enums.TriggerKind.start
         or slot.control_trigger is not None
@@ -104,10 +126,27 @@ def flex_eq_export(
             for p in slot.modulation.parameters
         )
         or not isinstance(body, envelfo.Envelope)
-        or route.operation != modulation.Operation.add
-        or route.interpolation != modulation.Interpolation.linear
+        or route.operation
+        != (
+            modulation.Operation.multiply
+            if ratio or destination == 'amplitude'
+            else modulation.Operation.add
+        )
+        or route.interpolation
+        != (
+            modulation.Interpolation.exponential
+            if ratio
+            else modulation.Interpolation.linear
+        )
         or route.unit != unit
         or len(route.points) != 2
+        or sum(
+            r.source == route.source
+            and r.target == route.target
+            and r.interpolation == route.interpolation
+            for r in slot.modulation.routes
+        )
+        != 1
     ):
         return None
     minimum = -1 if body.polarity == Polarity.bipolar else 0
@@ -116,14 +155,39 @@ def flex_eq_export(
         not in slot.modulation.sources
     ):
         return None
-    start, end = route.points
-    if (
-        (start.input, end.input) != (minimum, 1)
-        or start.amount != minimum * end.amount
-        or not 0 < abs(end.amount) <= limit
-        or not body.release
-        or len(body.segments) + len(body.release) > 8
-    ):
+    end = route.points[-1].amount
+    if ratio:
+        base, scale = ratio
+        logarithm = log10 if base == 10 else log2
+        start = route.points[0].amount
+        if end <= 0 or start <= 0:
+            return None
+        estimates = [logarithm(end) * scale]
+        if minimum < 0:
+            estimates.extend(
+                (
+                    -logarithm(start) * scale,
+                    (logarithm(end) - logarithm(start)) * scale / 2,
+                )
+            )
+        candidates = (d for estimate in estimates for d in nearby_values(estimate))
+    elif destination == 'amplitude':
+        if minimum < 0 and end:
+            return None
+        candidates = nearby_values(end * 100)
+    else:
+        candidates = iter((end,))
+    depth = next(
+        (
+            d
+            for d in candidates
+            if (d or destination == 'amplitude')
+            and low <= d <= high
+            and _points(destination, minimum, d) == route.points
+        ),
+        None,
+    )
+    if depth is None or not body.release or len(body.segments) + len(body.release) > 8:
         return None
     prefix = f'eg{index}'
     values = {f'{prefix}_sustain': str(len(body.segments) - 1)}
@@ -138,12 +202,53 @@ def flex_eq_export(
     canonical = {n.removeprefix(f'{prefix}_'): v for n, v in values.items()}
     if _linear_envelope(canonical) != body:
         return None
-    values[f'{prefix}_{destination}'] = repr(end.amount)
+    values[f'{prefix}_{destination}'] = repr(depth)
     return values, binding.reference
 
 
+def _destination(option: str) -> tuple[modulation.Target, modulation.Unit, int, int]:
+    if option in NUMBERED_EQ_FIELDS:
+        index, field = NUMBERED_EQ_FIELDS[option]
+        parameter, unit, limit, _ = EQ_FIELDS[field]
+        return (
+            modulation.Target(name=f'eq-sfz-eq-{index}', parameter=parameter),
+            unit,
+            -limit,
+            limit,
+        )
+    low, high = (0, 10000) if option == 'amplitude' else CONTROLLER_DEPTHS[option][:2]
+    if option == 'pitch':
+        return (
+            modulation.Target(name='processing', parameter='tuning_cents'),
+            modulation.Unit.cents,
+            low,
+            high,
+        )
+    if option in ('volume', 'amplitude'):
+        target = modulation.Target(name='processing', parameter='amplitude')
+    else:
+        index = 2 if option.endswith('2') else 1
+        parameter = 'q' if option.startswith('resonance') else 'cutoff_hz'
+        target = modulation.Target(
+            name=f'filter-sfz-filter-{index}', parameter=parameter
+        )
+    return target, modulation.Unit.ratio, low, high
+
+
+def _points(option: str, minimum: int, depth: float) -> list[modulation.Point]:
+    ratio = CONTROLLER_RATIOS.get(option)
+    if option == 'amplitude':
+        depth /= 100
+    return [
+        modulation.Point(
+            input=x, amount=ratio[0] ** (depth * x / ratio[1]) if ratio else depth * x
+        )
+        for x in (minimum, 1)
+    ]
+
+
 def _linear_envelope(values: dict[str, str]) -> envelfo.Envelope | None:
-    if values.keys() - FLEX_EQ_FIELDS or values.get('dynamic', '0') != '0':
+    if values.keys() - FLEX_ENVELOPE_FIELDS or values.get('dynamic', '0') != '0':
         return None
     if any(float(v) != 0 for n, v in values.items() if n.startswith('shape')):
         return None
