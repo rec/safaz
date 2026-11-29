@@ -63,7 +63,9 @@ def numbered_lfos(
     ordinary_attack: bool,
     unimplemented: list[UnimplementedFeature],
 ) -> list[
-    tuple[int, int, dict[str, tuple[ParsedOpcode, float]], envelfo.LFO | envelfo.Patch]
+    tuple[
+        int, float, dict[str, tuple[ParsedOpcode, float]], envelfo.LFO | envelfo.Patch
+    ]
 ]:
     groups: dict[int, dict[str, ParsedOpcode]] = {}
     numbered = [d for n, d in declarations.items() if NUMBERED_LFO.fullmatch(n)]
@@ -71,13 +73,19 @@ def numbered_lfos(
         if match := NUMBERED_LFO.fullmatch(declaration.opcode):
             field = {
                 'wave1': 'wave',
+                'offset1': 'offset',
+                'ratio1': 'ratio',
+                'scale1': 'scale',
                 'cutoff1': 'cutoff',
                 'resonance1': 'resonance',
             }.get(match[2], match[2])
             groups.setdefault(int(match[1]), {})[field] = declaration
     result: list[
         tuple[
-            int, int, dict[str, tuple[ParsedOpcode, float]], envelfo.LFO | envelfo.Patch
+            int,
+            float,
+            dict[str, tuple[ParsedOpcode, float]],
+            envelfo.LFO | envelfo.Patch,
         ]
     ] = []
     for number, group in sorted(groups.items()):
@@ -116,18 +124,6 @@ def numbered_lfos(
             continue
         prefix = f'lfo{number}'
         canonical = {f'{prefix}_{n}': d for n, d in group.items()}
-        wave = selected_wave(
-            canonical, prefix, 'portable_seeded', unimplemented, default=0
-        )
-        if wave is None:
-            continue
-        if wave == 12:
-            _add_unimplemented(
-                unimplemented,
-                group['wave'],
-                'Numbered sample-and-hold requires its own phase and trigger mapping',
-            )
-            continue
         values = {n: d.value for n, d in canonical.items()}
         values.setdefault(f'{prefix}_freq', '0')
         valid = True
@@ -142,10 +138,55 @@ def numbered_lfos(
                 item, low, high, unimplemented
             ) is None:
                 valid = False
-        if valid:
-            result.append(
-                (number, wave, depths, waveform_lfo(values, prefix, output_rate, wave))
+        count = max(
+            (
+                int(n[-1])
+                for n in group
+                if n[:-1] in ('wave', 'ratio', 'offset', 'scale')
+            ),
+            default=1,
+        )
+        waves: list[int] = []
+        for index in range(1, count + 1):
+            suffix = str(index) if index > 1 else ''
+            wave_item = group.get(f'wave{suffix}')
+            wave = selected_wave(
+                {f'{prefix}_wave': wave_item} if wave_item else {},
+                prefix,
+                'portable_seeded',
+                unimplemented,
+                default=0,
             )
+            if wave is None or wave == 12:
+                valid = False
+                if wave_item is not None and wave == 12:
+                    _add_unimplemented(
+                        unimplemented,
+                        wave_item,
+                        'Numbered sample-and-hold requires its own phase '
+                        'and trigger mapping',
+                    )
+            waves.append(wave or 0)
+            for name, low, high in [
+                ('ratio', 0, 100),
+                ('offset', -1, 1),
+                ('scale', 0, 1),
+            ]:
+                if (
+                    item := group.get(f'{name}{suffix}')
+                ) is not None and _numbered_value(
+                    item, low, high, unimplemented
+                ) is None:
+                    valid = False
+        if not valid:
+            continue
+        if count == 1 and not group.keys() & {'ratio', 'offset', 'scale'}:
+            body = waveform_lfo(values, prefix, output_rate, waves[0])
+            extent = 1.0
+        else:
+            body = subwave_lfo(values, prefix, output_rate, waves)
+            extent = subwave_extent(body)
+        result.append((number, extent, depths, body))
     return result
 
 
@@ -306,13 +347,7 @@ def waveform_lfo(
     return envelfo.Patch(
         envelfos={
             'oscillator': oscillator,
-            'activation': envelfo.Envelope(
-                initial=0,
-                segments=[
-                    segments.Segment(duration=delay, to=0),
-                    segments.Segment(duration=fade, to=1),
-                ],
-            ),
+            'activation': _activation(delay, fade),
             'signal': envelfo.Product(inputs=['oscillator', 'activation']),
         },
         outputs={'signal': 'signal'},
@@ -336,21 +371,110 @@ def parabolic_lfo(
     )
     triangle_output = 'signal' if isinstance(triangle, envelfo.Patch) else 'oscillator'
     return envelfo.Patch(
-        envelfos=bodies
-        | {
-            'double': envelfo.LFO(
-                shape='triangle', rate=2 * rate, phase=(2 * phase) % 1
-            ),
-            'factor': envelfo.Affine(input='double', scale=-0.5, offset=1.5),
-            'parabolic': envelfo.Product(inputs=[triangle_output, 'factor']),
-        },
+        envelfos=bodies | _parabolic_nodes(rate, phase, triangle_output),
         outputs={'signal': 'parabolic'},
     )
 
 
+def subwave_lfo(
+    values: dict[str, str], prefix: str, output_rate: float, waves: list[int]
+) -> envelfo.Patch:
+    frequency = Fraction(values[f'{prefix}_freq'])
+    phase = Fraction(values.get(f'{prefix}_phase', '0'))
+    delay = Fraction(
+        ceil(Fraction(values.get(f'{prefix}_delay', '0')) * output_rate)
+    ) / Fraction(output_rate)
+    fade = Fraction(values.get(f'{prefix}_fade', '0'))
+    bodies: dict[
+        str,
+        envelfo.LFO | envelfo.Envelope | envelfo.Sum | envelfo.Product | envelfo.Affine,
+    ] = {}
+    subwaves: list[str] = []
+    for index, wave in enumerate(waves, 1):
+        suffix = str(index) if index > 1 else ''
+        rate = frequency * Fraction(values.get(f'{prefix}_ratio{suffix}', '1'))
+        start_phase = phase - rate * delay
+        oscillator = waveform_lfo(
+            {'sub_freq': str(rate), 'sub_phase': str(start_phase)},
+            'sub',
+            output_rate,
+            0 if wave == 1 else wave,
+        )
+        assert isinstance(oscillator, envelfo.LFO)
+        output = f'oscillator-{index}'
+        bodies[output] = oscillator
+        if wave == 1:
+            bodies.update(_parabolic_nodes(rate, start_phase, output, f'-{index}'))
+            output = f'parabolic-{index}'
+        name = f'sub-{index}'
+        bodies[name] = envelfo.Affine(
+            input=output,
+            scale=float(values.get(f'{prefix}_scale{suffix}', '1')),
+            offset=float(values.get(f'{prefix}_offset{suffix}', '0')),
+        )
+        subwaves.append(name)
+    output = subwaves[0]
+    if len(subwaves) > 1:
+        bodies['mix'] = envelfo.Sum(inputs=subwaves)
+        output = 'mix'
+    if delay or fade:
+        bodies['activation'] = _activation(delay, fade)
+        bodies['signal'] = envelfo.Product(inputs=[output, 'activation'])
+        output = 'signal'
+    return envelfo.Patch(envelfos=bodies, outputs={'signal': output})
+
+
+def subwave_extent(body: envelfo.Patch) -> float:
+    # Every waveform, including the correlated parabolic product, is within
+    # [-1, 1] before scaling. Keep route bounds tighter than patch validation.
+    return max(
+        1.0,
+        sum(
+            abs(b.offset) + b.scale
+            for n, b in body.envelfos.items()
+            if n.startswith('sub-') and isinstance(b, envelfo.Affine)
+        ),
+    )
+
+
+def numbered_source_extent(body: envelfo.LFO | envelfo.Patch) -> float:
+    if isinstance(body, envelfo.LFO):
+        return 1.0
+    low, high = body.signal_ranges[body.outputs['signal']]
+    return max(1.0, -low, high)
+
+
+def _parabolic_nodes(
+    rate: Fraction, phase: Fraction, triangle: str, suffix: str = ''
+) -> dict[str, envelfo.LFO | envelfo.Affine | envelfo.Product]:
+    double = f'double{suffix}'
+    factor = f'factor{suffix}'
+    return {
+        double: envelfo.LFO(shape='triangle', rate=2 * rate, phase=(2 * phase) % 1),
+        factor: envelfo.Affine(input=double, scale=-0.5, offset=1.5),
+        f'parabolic{suffix}': envelfo.Product(inputs=[triangle, factor]),
+    }
+
+
+def _activation(delay: Fraction, fade: Fraction) -> envelfo.Envelope:
+    return envelfo.Envelope(
+        initial=0,
+        segments=[
+            segments.Segment(duration=delay, to=0),
+            segments.Segment(duration=fade, to=1),
+        ],
+    )
+
+
 def lfo_values(
-    body: envelfo.EnveLFO, prefix: str, output_rate: float, *, extent: int
+    body: envelfo.EnveLFO, prefix: str, output_rate: float, *, extent: float
 ) -> dict[str, str] | None:
+    if (
+        prefix.startswith('lfo')
+        and isinstance(body, envelfo.Patch)
+        and 'sub-1' in body.envelfos
+    ):
+        return _subwave_values(body, prefix, output_rate)
     oscillator = (
         body.envelfos.get('oscillator') if isinstance(body, envelfo.Patch) else body
     )
@@ -388,24 +512,10 @@ def lfo_values(
             half_cycle = 1 / (2 * rate)
             delay -= half_cycle
             fade = fade + half_cycle if fade else Fraction(0)
-        limit = 30 if numbered else 100
-        if (
-            not 0 <= delay <= limit + 1 / output_rate
-            or not 0 <= fade <= limit + 1
-            or not 0 <= float(fade) <= limit
-        ):
+        timing = _lfo_timing(prefix, output_rate, delay, fade, 30 if numbered else 100)
+        if timing is None:
             return None
-        fade_text = _decimal(fade)
-        if fade_text is None:
-            return None
-        # Any duration rounding up to the same frame rebuilds the same patch.
-        delay_value = (
-            min(float(limit), float(delay) - 0.5 / output_rate) if delay else 0.0
-        )
-        if not 0 <= delay_value <= limit:
-            return None
-        values[f'{prefix}_delay'] = repr(delay_value)
-        values[f'{prefix}_fade'] = fade_text
+        values.update(timing)
     waves = (
         (12,) if seeded else (*TRIANGLE_WIDTHS, *PULSE_WIDTHS) if extent == 1 else (1,)
     )
@@ -426,6 +536,92 @@ def lfo_values(
                 candidate[f'{prefix}_wave'] = str(wave)
             return candidate
     return None
+
+
+def _subwave_values(
+    body: envelfo.Patch, prefix: str, output_rate: float
+) -> dict[str, str] | None:
+    # Only the effective rates are stored. A base of 100 Hz represents every
+    # supported rate with a decimal ratio in [0, 100].
+    values = {f'{prefix}_freq': '100'}
+    delay = Fraction(0)
+    if (activation := body.envelfos.get('activation')) is not None:
+        if (
+            not isinstance(activation, envelfo.Envelope)
+            or len(activation.segments) != 2
+        ):
+            return None
+        first, second = activation.segments
+        if not isinstance(first, segments.Segment) or not isinstance(
+            second, segments.Segment
+        ):
+            return None
+        delay = first.duration
+        timing = _lfo_timing(prefix, output_rate, delay, second.duration, 30)
+        if timing is None:
+            return None
+        values.update(timing)
+    waves: list[int] = []
+    for index in range(1, 9):
+        subwave = body.envelfos.get(f'sub-{index}')
+        oscillator = body.envelfos.get(f'oscillator-{index}')
+        if subwave is None:
+            break
+        if not isinstance(subwave, envelfo.Affine) or not isinstance(
+            oscillator, envelfo.LFO
+        ):
+            return None
+        if not -1 <= subwave.offset <= 1 or not 0 <= subwave.scale <= 1:
+            return None
+        rate = oscillator.rate
+        if not isinstance(rate, Fraction) or not 0 <= rate <= 10000:
+            return None
+        ratio = _decimal(rate / 100)
+        if ratio is None:
+            return None
+        widths = PULSE_WIDTHS if oscillator.shape == 'square' else TRIANGLE_WIDTHS
+        wave = next((w for w, d in widths.items() if d == oscillator.duty_cycle), None)
+        if wave is None:
+            return None
+        if wave == 0 and subwave.input == f'parabolic-{index}':
+            wave = 1
+        phase = (
+            oscillator.phase + rate * delay - (Fraction(1, 4) if wave in (0, 1) else 0)
+        ) % 1
+        phase_text = _decimal(phase)
+        if (
+            phase_text is None
+            or values.setdefault(f'{prefix}_phase', phase_text) != phase_text
+        ):
+            return None
+        suffix = str(index) if index > 1 else ''
+        values[f'{prefix}_wave{suffix}'] = str(wave)
+        values[f'{prefix}_ratio{suffix}'] = ratio
+        if subwave.scale != 1:
+            values[f'{prefix}_scale{suffix}'] = repr(subwave.scale)
+        if subwave.offset:
+            values[f'{prefix}_offset{suffix}'] = repr(subwave.offset)
+        waves.append(wave)
+    return (
+        values
+        if waves and subwave_lfo(values, prefix, output_rate, waves) == body
+        else None
+    )
+
+
+def _lfo_timing(
+    prefix: str, output_rate: float, delay: Fraction, fade: Fraction, limit: int
+) -> dict[str, str] | None:
+    if not 0 <= delay <= limit + 1 / output_rate or not 0 <= float(fade) <= limit:
+        return None
+    fade_text = _decimal(fade)
+    if fade_text is None:
+        return None
+    # Any duration rounding up to the same frame rebuilds the same patch.
+    delay_value = min(float(limit), float(delay) - 0.5 / output_rate) if delay else 0.0
+    if not 0 <= delay_value <= limit:
+        return None
+    return {f'{prefix}_delay': repr(delay_value), f'{prefix}_fade': fade_text}
 
 
 def _decimal(value: Fraction) -> str | None:

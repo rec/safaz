@@ -229,12 +229,17 @@ or `"portable_seeded"`. Each `lfoN_pitch` contributes signed cents and can
 combine with other numbered LFOs, legacy pitch LFOs, and pitch tracking.
 `lfoN_freq` accepts 0–100 Hz. Zero frequency holds the waveform at its initial
 phase. `lfoN_phase` is in turns from 0 to 1, and `lfoN_delay` and `lfoN_fade`
-accept 0–30 seconds. The default wave is triangle. `lfoN_wave` and its first
-subwave spelling `lfoN_wave1` accept deterministic waveforms 0–7. Unsupported
-modifiers on a numbered LFO retain located diagnostics and suppress that LFO's
-contribution. Numbered destinations outside the supported set and seeded
-numbered waves retain diagnostics. Export preserves the authored LFO numbers
-and their representable wave, phase, timing, and depth.
+accept 0–30 seconds. Up to eight deterministic subwaves accept waveforms 0–7.
+`lfoN_waveX`, `lfoN_ratioX`, `lfoN_scaleX`, and `lfoN_offsetX` select a wave,
+multiply the base frequency by 0–100, scale its output by 0–1, and add an
+offset from −1 to 1. The unnumbered suffixes select subwave 1. Omitted subwaves
+through the highest declared index use triangle, ratio 1, scale 1, and offset 0.
+All subwaves start at the authored phase. Their outputs sum before delay and
+fade shape the combined signal. Export preserves the LFO numbers and effective
+subwave frequencies, using a canonical base frequency and ratios.
+Unsupported modifiers suppress the affected LFO with located diagnostics.
+Other numbered destinations, stepped oscillators, and seeded numbered waves
+retain diagnostics.
 
 Numbered `lfoN_volume` uses the same oscillator settings and requires
 `amplitude_lfo_response="sfizz_waveforms"` or `"portable_seeded"`. Signed depth

@@ -211,6 +211,8 @@ def support_table() -> str:
         'static filters with the numbered waveform profile. `lfoN_resonance` '
         'and `lfoN_resonance2` map resonance modulation to Q. One oscillator '
         'can drive multiple destinations. '
+        'Up to eight deterministic subwaves sum before delay and fade. '
+        'Use `lfoN_waveX`, `lfoN_ratioX`, `lfoN_scaleX`, and `lfoN_offsetX`. '
         'Other numbered destinations and oscillator modifiers retain diagnostics.',
         '',
         'Pitch bend requires an explicit MIDI binding and '
@@ -969,8 +971,11 @@ NUMBERED_LFO_FIELDS = {
     'phase',
     'delay',
     'fade',
-    'wave',
-    'wave1',
     'pitch',
     'volume',
+    *(
+        f'{name}{index}'
+        for name in ('wave', 'offset', 'ratio', 'scale')
+        for index in ('', *range(1, 9))
+    ),
 }

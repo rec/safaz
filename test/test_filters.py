@@ -1213,9 +1213,53 @@ def test_combined_numbered_cutoff_overflow_retains_valid_pitch_route() -> None:
     ] == [('lfo1_cutoff', 1), ('lfo2_cutoff', 2)]
 
 
+def test_numbered_subwaves_sum_before_fade_and_round_trip() -> None:
+    result = _compile(
+        '<global> lfo1_freq=1 lfo1_phase=0.25 lfo1_offset=0.1 lfo1_scale=0.5\n'
+        '<region> sample=audio/glass.wav lfo1_offset1=0.3 lfo1_wave3=1 '
+        'lfo1_ratio3=2 lfo1_offset3=0.5 lfo1_delay=0.1 lfo1_fade=0.2 '
+        'lfo1_pitch=100 lfo1_volume=6 amp_veltrack=0 cutoff=1000 lfo1_cutoff=400',
+        pitch_lfo_response='sfizz_waveforms',
+        amplitude_lfo_response='sfizz_waveforms',
+        filter_response='sfizz_rbj',
+        filter_lfo_response='sfizz_waveforms',
+    )
+    assert result.complete and result.instrument is not None
+    slot = result.instrument.body.slots[0]
+    body = slot.envelfos['numbered-lfo-1']
+    assert isinstance(body, Patch)
+    for at, expected in [(Fraction(1, 20), 0), (Fraction(1, 5), 1.03)]:
+        signal = patch.advance_patch(
+            body, patch.initial_patch(body, Fraction(0)), at, next_delivery=at + 1
+        ).values['signal']
+        assert signal == pytest.approx(expected)
+        targets = modulation.evaluate(
+            slot.modulation, {'numbered-lfo-1': modulation.SourceValue(value=signal)}
+        )
+        assert {t.target.parameter: t.value for t in targets} == pytest.approx(
+            {
+                'tuning_cents': 100 * expected,
+                'amplitude': 10 ** (6 * expected / 20),
+                'cutoff_hz': 1000 * 2 ** (400 * expected / 1200),
+            }
+        )
+    exported = exporter.write(result.instrument)
+    assert exported.complete, exported.unimplemented
+    restored = _compile(
+        exported.contents,
+        pitch_lfo_response='sfizz_waveforms',
+        amplitude_lfo_response='sfizz_waveforms',
+        filter_response='sfizz_rbj',
+        filter_lfo_response='sfizz_waveforms',
+    )
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[0].envelfos == slot.envelfos
+    assert restored.instrument.body.slots[0].modulation == slot.modulation
+
+
 def test_numbered_pitch_lfo_with_unmapped_subwave_retains_other_lfos() -> None:
     result = _compile(
-        '<global> lfo2_freq=4 lfo2_pitch=50 lfo2_wave2=7\n'
+        '<global> lfo2_freq=4 lfo2_pitch=50 lfo2_wave9=7\n'
         '<region> sample=audio/glass.wav lfo1_freq=3 lfo1_pitch=60',
         pitch_lfo_response='sfizz_waveforms',
     )
@@ -1224,7 +1268,7 @@ def test_numbered_pitch_lfo_with_unmapped_subwave_retains_other_lfos() -> None:
     assert len(result.unimplemented) == 1
     location = result.unimplemented[0].location
     assert isinstance(location, SfzLocation)
-    assert location.opcode == 'lfo2_wave2' and location.line == 1
+    assert location.opcode == 'lfo2_wave9' and location.line == 1
 
 
 def test_filter_lfo_export_diagnoses_a_different_oscillator_shape() -> None:

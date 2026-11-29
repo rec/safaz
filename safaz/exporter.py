@@ -33,7 +33,13 @@ from .model import (
     UnimplementedFeature,
     _channel_routes,
 )
-from .modulators import additive_parameter, amplitude_parameter, lfo_values
+from .modulators import (
+    additive_parameter,
+    amplitude_parameter,
+    lfo_values,
+    numbered_source_extent,
+    subwave_extent,
+)
 from .polyphony import oversized_batch
 from .spatial import stereo_opcodes
 
@@ -1640,16 +1646,14 @@ def _lfo_export(
             not numbered
             and sum(r.source == route.source for r in slot.modulation.routes) != 1
         )
-        or [p.input for p in route.points] != [-1, 1]
+        or len(route.points) != 2
     ):
         return None
-    compact = modulation.Source(name=route.source, scope='voice', minimum=-1, maximum=1)
-    extent = 1 if compact in slot.modulation.sources else 2
+    route_extent = route.points[1].input
     if (
-        modulation.Source(
-            name=route.source, scope='voice', minimum=-extent, maximum=extent
-        )
-        not in slot.modulation.sources
+        route.points[0].input != -route_extent
+        or route_extent < 1
+        or (not numbered and route_extent != 1)
     ):
         return None
     negative, positive = (p.amount for p in route.points)
@@ -1661,10 +1665,16 @@ def _lfo_export(
             or route.unit != modulation.Unit.cents
             or route.interpolation != modulation.Interpolation.linear
             or negative != -positive
-            or not 0 < abs(positive) <= limit
         ):
             return None
-        depth = positive
+        depth = next(
+            (
+                d
+                for d in nearby_values(positive / route_extent)
+                if 0 < abs(d) <= limit and d * route_extent == positive
+            ),
+            None,
+        )
     else:
         if (
             route.operation != modulation.Operation.multiply
@@ -1687,20 +1697,22 @@ def _lfo_export(
             else (-1200, 1200)
         )
         logarithm = math.log10 if base == 10 else math.log2
-        estimate = scale * (logarithm(positive) - logarithm(negative)) / 2
+        estimate = (
+            scale * (logarithm(positive) - logarithm(negative)) / (2 * route_extent)
+        )
         depth = next(
             (
                 d
                 for d in nearby_values(estimate)
                 if d
                 and low <= d <= high
-                and base ** (d / scale) == positive
-                and base ** (-d / scale) == negative
+                and base ** (d * route_extent / scale) == positive
+                and base ** (-d * route_extent / scale) == negative
             ),
             None,
         )
-        if depth is None:
-            return None
+    if depth is None:
+        return None
     binding = next((b for b in slot.bindings if b.name == route.source), None)
     if (
         not isinstance(binding, processing.GeneratorBinding)
@@ -1718,8 +1730,27 @@ def _lfo_export(
     ):
         return None
     body = slot.envelfos.get(binding.reference)
-    if body is None or binding.output != (
+    if not isinstance(body, (envelfo.LFO, envelfo.Patch)) or binding.output != (
         'signal' if isinstance(body, envelfo.Patch) else None
+    ):
+        return None
+    if numbered:
+        expected_extent = (
+            subwave_extent(body) if isinstance(body, envelfo.Patch) else 1.0
+        )
+        if route_extent != expected_extent:
+            return None
+        extent = max(route_extent, numbered_source_extent(body))
+    else:
+        compact = modulation.Source(
+            name=route.source, scope='voice', minimum=-1, maximum=1
+        )
+        extent = 1 if compact in slot.modulation.sources else 2
+    if (
+        modulation.Source(
+            name=route.source, scope='voice', minimum=-extent, maximum=extent
+        )
+        not in slot.modulation.sources
     ):
         return None
     values = lfo_values(body, prefix, output_rate, extent=extent)

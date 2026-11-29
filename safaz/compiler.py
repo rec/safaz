@@ -48,6 +48,7 @@ from .modulators import (
     additive_parameter,
     amplitude_parameter,
     numbered_lfos,
+    numbered_source_extent,
     selected_wave,
     waveform_lfo,
 )
@@ -968,8 +969,8 @@ def _slot(
         unimplemented,
     )
     numbered_filters: dict[str, tuple[ParsedOpcode, modulation.Route]] = {}
-    for number, _, depths, _ in numbered:
-        for field, index in (
+    for number, extent, depths, _ in numbered:
+        for field, filter_index in (
             ('cutoff', 1),
             ('cutoff2', 2),
             ('resonance', 1),
@@ -978,7 +979,7 @@ def _slot(
             if (setting := depths.get(field)) is None:
                 continue
             declaration, depth = setting
-            filter_name = f'sfz-filter-{index}'
+            filter_name = f'sfz-filter-{filter_index}'
             if not any(f.name == filter_name for f in filters):
                 _add_unimplemented(
                     unimplemented,
@@ -990,6 +991,7 @@ def _slot(
             name = f'{source}-{field}'
             resonance = field.startswith('resonance')
             base, scale = (10, 20) if resonance else (2, 1200)
+            exponent = depth * extent / scale
             numbered_filters[name] = (
                 declaration,
                 modulation.Route(
@@ -1003,8 +1005,8 @@ def _slot(
                     unit=modulation.Unit.ratio,
                     interpolation=modulation.Interpolation.exponential,
                     points=[
-                        modulation.Point(input=-1, amount=base ** (-depth / scale)),
-                        modulation.Point(input=1, amount=base ** (depth / scale)),
+                        modulation.Point(input=-extent, amount=base**-exponent),
+                        modulation.Point(input=extent, amount=base**exponent),
                     ],
                 ),
             )
@@ -1168,15 +1170,18 @@ def _slot(
             )
         )
     numbered_volume = False
-    for number, wave, depths, oscillator in numbered:
+    for number, extent, depths, oscillator in numbered:
         source = f'numbered-lfo-{number}'
         if source not in filter_sources and not depths.keys() & {'pitch', 'volume'}:
             continue
         generators[source] = oscillator
-        extent = 2 if wave == 1 else 1
+        source_extent = max(extent, numbered_source_extent(oscillator))
         sources.append(
             modulation.Source(
-                name=source, scope='voice', minimum=-extent, maximum=extent
+                name=source,
+                scope='voice',
+                minimum=-source_extent,
+                maximum=source_extent,
             )
         )
         bindings.append(
@@ -1191,6 +1196,7 @@ def _slot(
                 continue
             volume = field == 'volume'
             numbered_volume |= volume
+            amount = depth * extent
             routes.append(
                 modulation.Route(
                     name=f'{source}-volume' if volume else source,
@@ -1205,10 +1211,12 @@ def _slot(
                     unit=modulation.Unit.ratio if volume else modulation.Unit.cents,
                     points=[
                         modulation.Point(
-                            input=-1, amount=10 ** (-depth / 20) if volume else -depth
+                            input=-extent,
+                            amount=10 ** (-amount / 20) if volume else -amount,
                         ),
                         modulation.Point(
-                            input=1, amount=10 ** (depth / 20) if volume else depth
+                            input=extent,
+                            amount=10 ** (amount / 20) if volume else amount,
                         ),
                     ],
                     interpolation=modulation.Interpolation.exponential
