@@ -217,6 +217,8 @@ def support_table() -> str:
         'up to 128 equal-duration steps. '
         'Numbered wave 12 requires the `portable_seeded` profile and '
         'uses an independent sample-and-hold stream for each subwave. '
+        '`lfoN_amplitude` supports direct linear gain when the resulting '
+        'multiplier cannot be negative. '
         'Other numbered destinations and oscillator modifiers retain diagnostics.',
         '',
         'Pitch bend requires an explicit MIDI binding and '
@@ -961,7 +963,7 @@ TEMPLATES = {
 }
 NUMBERED_LFO = re.compile(
     r'lfo(\d+)_(freq\w*|phase\w*|delay\w*|fade\w*|wave\d*|pitch\w*|volume\w*|'
-    r'cutoff\w*|resonance\w*|'
+    r'cutoff\w*|resonance\w*|amplitude\w*|'
     r'beats\w*|steps|step\d+\w*|count|offset\d*|ratio\d*|scale\d*)'
 )
 NUMBERED_LFO_FIELDS = {
@@ -977,6 +979,7 @@ NUMBERED_LFO_FIELDS = {
     'fade',
     'pitch',
     'volume',
+    'amplitude',
     'steps',
     *(f'step{index}' for index in range(1, 129)),
     *(

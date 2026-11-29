@@ -76,7 +76,11 @@ claim support.
   Numbered sample-and-hold uses `portable_seeded` with independent subwave
   streams. The numbered volume fixture verifies delay, phased half-cycle
   draws, fade, and snapshot restore across both offline backends and native
-  live playback. Other destinations, beat clocks, and live modifiers remain open.
+  live playback. Numbered linear amplitude modulation combines with dB-based
+  volume modulation for nonnegative gain, including explicit zero depth.
+  Bipolar amplitude modulation needs a portable signed sample-gain contract.
+  Dynamic pan, width, position, filter gain and EQ need playback targets.
+  Beat clocks and live modifiers remain open.
   The shared CC crossfade
   runtime does not specify those rules for other modulation targets.
 - **Articulation history and retirement.** Release-region conditions need

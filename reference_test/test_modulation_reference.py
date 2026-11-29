@@ -117,7 +117,15 @@ def test_numbered_lfo_modulates_both_filters(
 
 @pytest.mark.parametrize(
     'scenario',
-    ['pitch', 'pitch-and-volume', 'summed-subwaves', 'moving-subwaves', 'steps'],
+    [
+        'pitch',
+        'pitch-and-volume',
+        'summed-subwaves',
+        'moving-subwaves',
+        'steps',
+        'linear-amplitude',
+        'zero-amplitude',
+    ],
 )
 def test_numbered_pitch_and_volume_match_sfizz(
     scenario: str,
@@ -128,6 +136,7 @@ def test_numbered_pitch_and_volume_match_sfizz(
     subwaves = scenario in ('summed-subwaves', 'moving-subwaves', 'steps')
     dynamic = scenario in ('moving-subwaves', 'steps')
     stepped = scenario == 'steps'
+    amplitude = {'linear-amplitude': 50, 'zero-amplitude': 0}.get(scenario)
     frequency = 16 if stepped else 2
     note = harness.Note(tick=11, velocity=64 if volume else 127)
     case = harness.Case(name='unity', notes=[note], end_tick=2500)
@@ -136,10 +145,15 @@ def test_numbered_pitch_and_volume_match_sfizz(
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
         sfz.read_text()
-        + '\nlfo1_wave=7 lfo1_phase=0.25 lfo1_pitch=120 '
+        + f'\nlfo1_wave={7 if amplitude is None else 3} lfo1_phase=0.25 lfo1_pitch=120 '
         + 'lfo2_phase=0.125 lfo2_pitch=-40\n'
         + ('lfo2_volume=-4\n' if volume else '')
         + ('lfo1_volume=6\n' if volume and not stepped else '')
+        + (
+            f'lfo1_amplitude={amplitude} lfo2_amplitude=125\n'
+            if amplitude is not None
+            else ''
+        )
         + (
             f'lfo1_scale=0.5 lfo1_offset=0.25 lfo1_wave3={1 if dynamic else 3} '
             'lfo1_offset3=0.125\n'
@@ -194,7 +208,13 @@ def test_numbered_pitch_and_volume_match_sfizz(
         seed=0,
     ).actions
     start, end = 1024, 8192
-    signal = 0.5 * 0.5 + 0.25 + 1 + 1 + 0.125 if subwaves else 0.5
+    signal = (
+        1
+        if amplitude is not None
+        else 0.5 * 0.5 + 0.25 + 1 + 1 + 0.125
+        if subwaves
+        else 0.5
+    )
     step = 2 ** ((120 * signal - 40 * 0.5) / 1200)
     volume_db = 6 * signal - 4 * 0.5 if volume else 0
     base_gain = (
@@ -205,6 +225,8 @@ def test_numbered_pitch_and_volume_match_sfizz(
     expected_rise = (
         step * (end - start) * base_gain * 10 ** (volume_db / 20) / harness.RATE
     )
+    if amplitude is not None:
+        expected_rise *= (amplitude / 100 * signal) * (1.25 * 0.5)
     if dynamic:
         # The parabolic third wave moves 1.5 times as fast as the other two.
         frames = np.arange(end) - onset

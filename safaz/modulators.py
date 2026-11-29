@@ -4,7 +4,7 @@ from fractions import Fraction
 from math import ceil, floor, isfinite, prod
 from typing import Literal
 
-from ufor import envelfo, modulation, segments
+from ufor import envelfo, modulation, oscillator, segments
 
 from .model import ParsedOpcode, UnimplementedFeature
 from .parser import _add_unimplemented
@@ -105,6 +105,7 @@ def numbered_lfos(
         for field, response, choice, low, high in (
             ('pitch', pitch_response, 'pitch_lfo_response', -12000, 12000),
             ('volume', volume_response, 'amplitude_lfo_response', -144, 48),
+            ('amplitude', volume_response, 'amplitude_lfo_response', 0, 10000),
             ('cutoff', filter_response, 'filter_lfo_response', -12000, 12000),
             ('cutoff2', filter_response, 'filter_lfo_response', -12000, 12000),
             ('resonance', filter_response, 'filter_lfo_response', 0, 96),
@@ -121,8 +122,10 @@ def numbered_lfos(
                 reason = f'SFZ numbered LFO requires {choice}="sfizz_waveforms"'
             if reason:
                 _add_unimplemented(unimplemented, declaration, reason)
-            elif depth := _numbered_value(declaration, low, high, unimplemented):
-                depths[field] = (declaration, depth)
+            else:
+                depth = _numbered_value(declaration, low, high, unimplemented)
+                if depth is not None and (depth or field == 'amplitude'):
+                    depths[field] = (declaration, depth)
         if not depths:
             continue
         prefix = f'lfo{number}'
@@ -191,7 +194,7 @@ def numbered_lfos(
                     pitch_response
                     if field == 'pitch'
                     else volume_response
-                    if field == 'volume'
+                    if field in ('volume', 'amplitude')
                     else filter_response
                 )
                 if response != 'portable_seeded':
@@ -214,6 +217,17 @@ def numbered_lfos(
         else:
             body = subwave_lfo(values, prefix, output_rate, waves, step_levels)
             extent = subwave_extent(body)
+        if (
+            (amplitude := depths.get('amplitude')) is not None
+            and amplitude[1]
+            and numbered_signal_minimum(body) < 0
+        ):
+            _add_unimplemented(
+                unimplemented,
+                amplitude[0],
+                'Bipolar SFZ amplitude modulation requires signed sample gain',
+            )
+            del depths['amplitude']
         result.append((number, extent, depths, body))
     return result
 
@@ -635,6 +649,51 @@ def numbered_source_extent(body: envelfo.LFO | envelfo.Patch) -> float:
         return 1.0
     low, high = body.signal_ranges[body.outputs['signal']]
     return max(1.0, -low, high)
+
+
+def numbered_signal_minimum(body: envelfo.LFO | envelfo.Patch) -> float:
+    if isinstance(body, envelfo.LFO):
+        return _lfo_minimum(body)
+    subwaves = [
+        (n.removeprefix('sub-'), b)
+        for n, b in body.envelfos.items()
+        if n.startswith('sub-') and isinstance(b, envelfo.Affine)
+    ]
+    if not subwaves:
+        clock = body.envelfos.get('oscillator')
+        if not isinstance(clock, envelfo.LFO):
+            return -1
+        minimum = _lfo_minimum(clock)
+        if 'parabolic' in body.envelfos:
+            minimum *= 2 - abs(minimum)
+    else:
+        minimum = 0.0
+        for index, affine in subwaves:
+            clock = body.envelfos.get(f'oscillator-{index}')
+            lower = -1.0
+            if isinstance(clock, envelfo.LFO):
+                if affine.input == f'hold-signal-{index}':
+                    lower = -1.0 if clock.rate else -clock.center
+                else:
+                    lower = _lfo_minimum(clock)
+                    if affine.input == f'parabolic-{index}':
+                        lower *= 2 - abs(lower)
+            elif isinstance(clock, envelfo.Envelope):
+                lower = min(
+                    float(s.to)
+                    for s in clock.segments
+                    if isinstance(s, segments.Segment)
+                )
+            minimum += affine.offset + affine.scale * lower
+    return min(0.0, minimum) if 'activation' in body.envelfos else minimum
+
+
+def _lfo_minimum(body: envelfo.LFO) -> float:
+    if body.rate == 0:
+        return body.center + body.depth * oscillator.shape_value(
+            body.shape, body.phase, body.duty_cycle
+        )
+    return body.center - body.depth
 
 
 def _parabolic_nodes(

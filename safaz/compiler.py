@@ -1169,10 +1169,14 @@ def _slot(
                 else modulation.Interpolation.linear,
             )
         )
-    numbered_volume = False
+    numbered_gain = False
     for number, extent, depths, oscillator in numbered:
         source = f'numbered-lfo-{number}'
-        if source not in filter_sources and not depths.keys() & {'pitch', 'volume'}:
+        if source not in filter_sources and not depths.keys() & {
+            'pitch',
+            'volume',
+            'amplitude',
+        }:
             continue
         generators[source] = oscillator
         source_extent = max(extent, numbered_source_extent(oscillator))
@@ -1192,27 +1196,32 @@ def _slot(
             )
         )
         for field, (_, depth) in depths.items():
-            if field not in ('pitch', 'volume'):
+            if field not in ('pitch', 'volume', 'amplitude'):
                 continue
             volume = field == 'volume'
-            numbered_volume |= volume
-            amount = depth * extent
+            gain = field != 'pitch'
+            numbered_gain |= gain
+            amount = (depth / 100 if field == 'amplitude' else depth) * extent
             routes.append(
                 modulation.Route(
-                    name=f'{source}-volume' if volume else source,
+                    name=f'{source}-{field}' if gain else source,
                     source=source,
                     target=modulation.Target(
                         name='processing',
-                        parameter='amplitude' if volume else 'tuning_cents',
+                        parameter='amplitude' if gain else 'tuning_cents',
                     ),
                     operation=modulation.Operation.multiply
-                    if volume
+                    if gain
                     else modulation.Operation.add,
-                    unit=modulation.Unit.ratio if volume else modulation.Unit.cents,
+                    unit=modulation.Unit.ratio if gain else modulation.Unit.cents,
                     points=[
                         modulation.Point(
-                            input=-extent,
-                            amount=10 ** (-amount / 20) if volume else -amount,
+                            input=0 if field == 'amplitude' else -extent,
+                            amount=10 ** (-amount / 20)
+                            if volume
+                            else 0
+                            if field == 'amplitude'
+                            else -amount,
                         ),
                         modulation.Point(
                             input=extent,
@@ -1246,7 +1255,7 @@ def _slot(
         parameters.append(
             additive_parameter(pitch_routes, slot_processing.tuning_cents)
         )
-    if numbered_volume:
+    if numbered_gain:
         volume_target = modulation.Target(name='processing', parameter='amplitude')
         parameters = [p for p in parameters if p.target != volume_target]
         parameters.append(

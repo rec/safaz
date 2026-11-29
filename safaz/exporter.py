@@ -37,6 +37,7 @@ from .modulators import (
     additive_parameter,
     amplitude_parameter,
     lfo_values,
+    numbered_signal_minimum,
     numbered_source_extent,
     subwave_extent,
 )
@@ -1649,16 +1650,33 @@ def _lfo_export(
         or len(route.points) != 2
     ):
         return None
+    gain = numbered and route.target.parameter == 'amplitude'
+    amplitude = gain and route.interpolation == modulation.Interpolation.linear
+    volume = gain and not amplitude
     route_extent = route.points[1].input
     if (
-        route.points[0].input != -route_extent
+        route.points[0].input != (0 if amplitude else -route_extent)
         or route_extent < 1
         or (not numbered and route_extent != 1)
     ):
         return None
     negative, positive = (p.amount for p in route.points)
-    volume = numbered and route.target.parameter == 'amplitude'
-    if prefix == 'pitchlfo' or (numbered and not volume and filter_destination is None):
+    if amplitude:
+        if (
+            route.operation != modulation.Operation.multiply
+            or route.unit != modulation.Unit.ratio
+            or negative != 0
+        ):
+            return None
+        depth = next(
+            (
+                d
+                for d in nearby_values(100 * (positive / route_extent))
+                if 0 <= d <= 10000 and (d / 100) * route_extent == positive
+            ),
+            None,
+        )
+    elif prefix == 'pitchlfo' or (numbered and not gain and filter_destination is None):
         limit = 12000 if numbered else 1200
         if (
             route.operation != modulation.Operation.add
@@ -1754,10 +1772,16 @@ def _lfo_export(
     ):
         return None
     values = lfo_values(body, prefix, output_rate, extent=extent)
-    if values is None:
+    if values is None or (amplitude and depth and numbered_signal_minimum(body) < 0):
         return None
     suffix = filter_destination or (
-        'volume' if volume else 'pitch' if numbered else 'depth'
+        'amplitude'
+        if amplitude
+        else 'volume'
+        if volume
+        else 'pitch'
+        if numbered
+        else 'depth'
     )
     return (
         values | {f'{prefix}_{suffix}': _number_text(depth)},
@@ -1782,7 +1806,9 @@ def _numbered_lfo_export(
         or not 1 <= int(number) < 2**32
         or number != str(int(number))
         or sum(
-            r.source == route.source and r.target == route.target
+            r.source == route.source
+            and r.target == route.target
+            and r.interpolation == route.interpolation
             for r in slot.modulation.routes
         )
         != 1

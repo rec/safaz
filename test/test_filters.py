@@ -1087,6 +1087,45 @@ def test_numbered_pitch_and_volume_share_wave_and_round_trip_with_legacy_gain() 
     assert restored.instrument.body.slots[0].modulation == slot.modulation
 
 
+@pytest.mark.parametrize('depth', [0, 62.5])
+def test_numbered_linear_amplitude_round_trips_alongside_volume(depth: float) -> None:
+    original = _compile(
+        '<region> sample=audio/glass.wav amp_veltrack=0 '
+        f'lfo1_freq=5 lfo1_wave=3 lfo1_amplitude={depth} lfo1_volume=6',
+        amplitude_lfo_response='sfizz_waveforms',
+    )
+    assert original.complete and original.instrument is not None
+    slot = original.instrument.body.slots[0]
+    for signal in (0.0, 0.5, 1.0):
+        measured = modulation.evaluate(
+            slot.modulation, {'numbered-lfo-1': modulation.SourceValue(value=signal)}
+        )
+        assert measured[0].value == pytest.approx(
+            depth / 100 * signal * 10 ** (6 * signal / 20)
+        )
+    exported = exporter.write(original.instrument)
+    assert exported.complete, exported.unimplemented
+    restored = _compile(exported.contents, amplitude_lfo_response='sfizz_waveforms')
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[0].modulation == slot.modulation
+
+
+def test_bipolar_numbered_amplitude_diagnoses_only_the_signed_gain() -> None:
+    result = _compile(
+        '<region> sample=audio/glass.wav amp_veltrack=0 '
+        'lfo1_freq=5 lfo1_amplitude=25 lfo1_volume=6',
+        amplitude_lfo_response='sfizz_waveforms',
+    )
+    assert result.instrument is not None
+    slot = result.instrument.body.slots[0]
+    assert [r.name for r in slot.modulation.routes] == ['numbered-lfo-1-volume']
+    assert len(result.unimplemented) == 1
+    issue = result.unimplemented[0]
+    assert isinstance(issue.location, SfzLocation)
+    assert issue.location.opcode == 'lfo1_amplitude'
+    assert 'signed sample gain' in issue.reason
+
+
 def test_numbered_cutoff_lfos_round_trip_independent_filters_and_shared_source() -> (
     None
 ):

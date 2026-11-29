@@ -262,6 +262,13 @@ Multiple volume routes multiply with velocity gain and legacy `amplfo_*`.
 A numbered LFO can drive pitch and volume from the same oscillator. Export
 writes the oscillator settings once and preserves both destinations.
 
+`lfoN_amplitude` uses the same amplitude response profiles and takes a depth
+of 0–10,000 percent. Its linear gain is `depth / 100 * signal` and multiplies
+with velocity gain and the dB-based volume LFO. Zero depth silences the region.
+Positive depth requires a generator whose output is provably nonnegative.
+Bipolar linear gain receives a located diagnostic because the portable sampler
+amplitude domain is nonnegative.
+
 With `filter_response="sfizz_rbj"` and `filter_lfo_response="sfizz_waveforms"`
 or `"portable_seeded"`, `lfoN_cutoff` (also spelled `lfoN_cutoff1`) and
 `lfoN_cutoff2` apply signed cents to the first and second filter respectively.
