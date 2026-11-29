@@ -97,15 +97,15 @@ claim support.
   amplitude, and EQ. Fixed linear amplitude-envelope replacement is
   qualified for note, pedal, and choke release, including release before
   sustain. Shaped stages and signed amplitude remain open.
-- **Articulation history and retirement.** Attack-free physical release
-  and sfizz's handling of overlapping instances of the same key still need
-  qualification. Logical release when only another compatible attack voice
-  survives also needs qualification. The logical release profile stores
-  selection per trigger at physical note-off. Shared uFor tests cover
+- **Articulation history and retirement.** sfizz's handling of overlapping
+  instances of the same key still needs qualification. Logical release when
+  only another compatible attack voice survives also needs qualification.
+  The logical release profile stores selection per trigger at physical
+  note-off. Shared uFor tests cover
   overlapping same-key release history, and the pinned reference covers
   pedal delays with distinct keys.
-  Repeated notes and release tails need
-  deterministic ordering with pedal changes, choke and voice-limit events.
+  Repeated notes and release tails need deterministic ordering with pedal
+  changes, choke and voice-limit events.
   Richer controller-trigger combinations still need a portable contract
   with overlapping notes and identical-velocity triggers.
   Timed chokes use the existing exponential release when the choke and

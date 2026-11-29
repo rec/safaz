@@ -18,7 +18,12 @@ from ufor.time import Rate, Timebase
 
 from safaz import compiler, exporter, parser, registry
 from safaz.flex_envelope import FlexEnvelopeResponse
-from safaz.model import SfzCompileResult, SfzLocation, SfzMidiBindingRequest
+from safaz.model import (
+    InstrumentLocation,
+    SfzCompileResult,
+    SfzLocation,
+    SfzMidiBindingRequest,
+)
 from safaz.modulators import EqLfoResponse, FilterLfoResponse, LfoResponse
 
 
@@ -2090,13 +2095,16 @@ def test_release_key_conditions_round_trip_with_live_state_profile(held: bool) -
     assert not default.complete
     compiled = _compile(source, midi_binding=request, release_key_response='sfizz_live')
     assert compiled.complete and compiled.instrument is not None
+    assert compiled.instrument.body.physical_release_without_attack
     assert compiled.instrument.body.settings.controls['cc-10'].default == 0.5
     release = compiled.instrument.body.slots[1]
     assert release.previous_key == 24
     assert [(c.key, c.pressed) for c in release.key_conditions] == [(24, held)]
-    assert not exporter.write(
-        compiled.instrument, midi_binding=compiled.binding
-    ).complete
+    unprofiled = exporter.write(compiled.instrument, midi_binding=compiled.binding)
+    assert any(
+        d.location == InstrumentLocation(path='body.physical_release_without_attack')
+        for d in unprofiled.unimplemented
+    )
     exported = exporter.write(
         compiled.instrument,
         midi_binding=compiled.binding,
@@ -2107,6 +2115,7 @@ def test_release_key_conditions_round_trip_with_live_state_profile(held: bool) -
         exported.contents, midi_binding=request, release_key_response='sfizz_live'
     )
     assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.physical_release_without_attack
     assert restored.instrument.body.slots[1] == release
     logical = _compile(
         source.replace('trigger=release_key', 'trigger=release'),

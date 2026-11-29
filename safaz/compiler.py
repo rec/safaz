@@ -405,6 +405,8 @@ def compile_instrument(
                     pan_law=processing.PanLaw.sfizz,
                     logical_release_at_note_off=logical_release_response
                     == 'sfizz_note_off',
+                    physical_release_without_attack='release_key'
+                    in release_history_triggers,
                     settings=SampleSettings(
                         controls={
                             'sustain': controls.ControlDeclaration(

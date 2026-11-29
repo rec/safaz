@@ -67,6 +67,7 @@ state and map to named controls when a MIDI binding is requested. Controller
 conditions without that binding retain located diagnostics. With
 `release_key_response="sfizz_live"`, physical release regions can test
 current controller ranges, previous-note history, and one held switch.
+Played notes can trigger them without a matching attack region.
 `<control> set_ccN` now imports part-local named-control defaults, including
 sustain for CC 64 and controllers with no other supported use. Explicit MIDI
 bindings include those controllers; missing bindings or mixed channel ranges

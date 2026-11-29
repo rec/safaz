@@ -101,6 +101,17 @@ def write(
             instrument.body.logical_release_at_note_off,
             'Logical-release export requires a profile matching the selection timing',
         )
+    release_without_attack = release_key_response == 'sfizz_live'
+    if (
+        release_without_attack != instrument.body.physical_release_without_attack
+        and any(s.trigger == enums.TriggerKind.release for s in instrument.body.slots)
+    ):
+        _issue(
+            issues,
+            'body.physical_release_without_attack',
+            instrument.body.physical_release_without_attack,
+            'Physical-release export needs a profile matching the attack requirement',
+        )
     _instrument_issues(instrument, issues)
     controllers, bend_control, control_lines, global_lines = _midi_export(
         instrument, midi_binding, issues

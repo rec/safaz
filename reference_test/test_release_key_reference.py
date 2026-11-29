@@ -15,23 +15,33 @@ from safaz.reader import read
 
 
 @pytest.mark.parametrize('held', [True, False], ids=['sw_down', 'sw_up'])
-@pytest.mark.parametrize('trigger', ['release_key', 'release'])
+@pytest.mark.parametrize(
+    ('trigger', 'with_attack'),
+    [('release_key', True), ('release', True), ('release_key', False)],
+    ids=['physical', 'logical', 'attack-free'],
+)
 def test_release_checks_physical_note_off_state(
-    held: bool, trigger: str, reference_paths: tuple[Path, Path, Path, Path]
+    held: bool,
+    trigger: str,
+    with_attack: bool,
+    reference_paths: tuple[Path, Path, Path, Path],
 ) -> None:
     _, executable, _, output = reference_paths
     rate = harness.RATE
     switch = 'sw_down' if held else 'sw_up'
-    folder = output / f'{trigger}-{switch}'
+    folder = (
+        output / f'{trigger}-{switch}-{"with-attack" if with_attack else "tail-only"}'
+    )
     harness.create_inputs(
         harness.Case(name='unity', notes=[harness.Note(tick=100)], end_tick=2500),
         folder,
     )
     sfz = folder / 'instrument.sfz'
+    attack_keys = 'lokey=60 hikey=63' if with_attack else 'key=59'
     sfz.write_text(
         '<control> set_cc7=127\n'
         '<global> sw_lokey=24 sw_hikey=24 amp_veltrack=0 pitch_keytrack=0\n'
-        '<region> sample=a.wav lokey=60 hikey=63\n'
+        f'<region> sample=a.wav {attack_keys}\n'
         f'<region> sample=b.wav lokey=60 hikey=63 trigger={trigger} '
         f'{switch}=24 sw_previous=24 locc1=64 loop_mode=one_shot\n'
     )
@@ -63,6 +73,7 @@ def test_release_checks_physical_note_off_state(
             track.append(mido.Message('note_off', note=24, time=5))
     track.append(mido.Message('control_change', control=64, value=0, time=500))
     pedal_up_tick = sum(m.time for m in track)
+    # sfizz rounds the render length from the last playable MIDI event.
     track.append(mido.Message('control_change', control=1, value=127, time=200))
     performance = mido.MidiFile(type=0, ticks_per_beat=960)
     performance.tracks.append(track)
@@ -92,6 +103,10 @@ def test_release_checks_physical_note_off_state(
         sample_instrument.prepare_trace(document.body, events, seed=0).actions
         == actions
     )
+    if not with_attack:
+        assert all(
+            a.template != 'region-1' for a in actions if isinstance(a, trace.VoiceStart)
+        )
     starts = [
         a
         for a in actions

@@ -629,8 +629,9 @@ pressed condition, one released condition and one previous key.
 `release_key_response="sfizz_live"` enables `loccN`/`hiccN`,
 `sw_previous`, and one held switch condition on `trigger=release_key`.
 The region reads the controller values and switch state at physical
-note-off, even while sustain is held. Previous-note history includes
-note-ons after the released note started. `sw_down` or `sw_up` can share
+note-off, even while sustain is held. The played note can start a physical
+release region without a matching attack region. Previous-note history
+includes note-ons after the released note started. `sw_down` or `sw_up` can share
 the region with `sw_previous`. Combining held switches with each other
 or with `sw_last` remains diagnosed because pinned sfizz uses a single
 latch for those switch conditions. Use the same profile for export.
@@ -639,8 +640,8 @@ latch for those switch conditions. Use the same profile for export.
 `trigger=release`. uFor records eligible regions for each trigger at physical
 note-off. Sustain can delay playback until pedal-up, and later changes to
 controllers, held switches or previous-note history leave that selection intact.
-Use this profile for both import and export. The reference fixtures use a
-matching attack voice and distinct played keys.
+Use this profile for both import and export. The logical-release reference
+fixtures use matching attack voices and distinct played keys.
 
 ## Controller-triggered regions
 
