@@ -1,7 +1,7 @@
 """SFZ modulation signals expressed using portable generator composition."""
 
 from fractions import Fraction
-from math import ceil, isfinite, prod
+from math import ceil, floor, isfinite, prod
 from typing import Literal
 
 from ufor import envelfo, modulation, segments
@@ -154,6 +154,7 @@ def numbered_lfos(
             default=1,
         )
         waves: list[int] = []
+        seeded_wave: ParsedOpcode | None = None
         for index in range(1, count + 1):
             suffix = str(index) if index > 1 else ''
             wave_item = (
@@ -166,15 +167,10 @@ def numbered_lfos(
                 unimplemented,
                 default=0,
             )
-            if wave is None or wave == 12:
+            if wave is None:
                 valid = False
-                if wave_item is not None and wave == 12:
-                    _add_unimplemented(
-                        unimplemented,
-                        wave_item,
-                        'Numbered sample-and-hold requires its own phase '
-                        'and trigger mapping',
-                    )
+            if wave == 12:
+                seeded_wave = wave_item
             waves.append(wave or 0)
             for name, low, high in [
                 ('ratio', 0, 100),
@@ -189,9 +185,28 @@ def numbered_lfos(
                     valid = False
         if not valid:
             continue
+        if seeded_wave is not None:
+            for field, (declaration, _) in list(depths.items()):
+                response = (
+                    pitch_response
+                    if field == 'pitch'
+                    else volume_response
+                    if field == 'volume'
+                    else filter_response
+                )
+                if response != 'portable_seeded':
+                    _add_unimplemented(
+                        unimplemented,
+                        declaration,
+                        f'{seeded_wave.opcode} requires the portable_seeded profile',
+                    )
+                    del depths[field]
+            if not depths:
+                continue
         if (
             step_levels is None
             and count == 1
+            and seeded_wave is None
             and not group.keys() & {'ratio', 'offset', 'scale'}
         ):
             body = waveform_lfo(values, prefix, output_rate, waves[0])
@@ -434,8 +449,14 @@ def subwave_lfo(
     fade = Fraction(values.get(f'{prefix}_fade', '0'))
     bodies: dict[
         str,
-        envelfo.LFO | envelfo.Envelope | envelfo.Sum | envelfo.Product | envelfo.Affine,
+        envelfo.LFO
+        | envelfo.Envelope
+        | envelfo.SampleHold
+        | envelfo.Sum
+        | envelfo.Product
+        | envelfo.Affine,
     ] = {}
+    events: list[envelfo.PatchEventConnection] = []
     subwaves: list[str] = []
     for index, wave in enumerate(waves, 1):
         suffix = str(index) if index > 1 else ''
@@ -445,6 +466,19 @@ def subwave_lfo(
         steps = step_levels if index == 1 else None
         if steps is not None:
             bodies[output] = _step_envelope(steps, rate, phase % 1, delay)
+        elif wave == 12:
+            held, ready = f'held-{index}', f'hold-ready-{index}'
+            clock, gate, connections = _seeded_subwave(
+                output, held, rate, phase % 1, delay, output_rate
+            )
+            bodies.update({output: clock, held: envelfo.SampleHold()})
+            if gate is None:
+                ready = output
+            else:
+                bodies[ready] = gate
+            events.extend(connections)
+            output = f'hold-signal-{index}'
+            bodies[output] = envelfo.Product(inputs=[held, ready])
         else:
             oscillator = waveform_lfo(
                 {'sub_freq': str(rate), 'sub_phase': str(start_phase)},
@@ -476,7 +510,55 @@ def subwave_lfo(
         bodies['activation'] = _activation(delay, fade)
         bodies['signal'] = envelfo.Product(inputs=[output, 'activation'])
         output = 'signal'
-    return envelfo.Patch(envelfos=bodies, outputs={'signal': output})
+    return envelfo.Patch(envelfos=bodies, outputs={'signal': output}, events=events)
+
+
+def _seeded_subwave(
+    clock_name: str,
+    held: str,
+    rate: Fraction,
+    phase: Fraction,
+    delay: Fraction,
+    output_rate: float,
+) -> tuple[envelfo.LFO, envelfo.Envelope | None, list[envelfo.PatchEventConnection]]:
+    start_phase = (phase - rate * delay) % 1
+    half_turn = Fraction(1, 2)
+    if not rate:
+        return (
+            envelfo.LFO(
+                rate=rate,
+                phase=phase,
+                center=float(phase > half_turn),
+                depth=0,
+                delay=delay + 1 / Fraction(output_rate),
+            ),
+            None,
+            [],
+        )
+    markers = [
+        envelfo.Marker(name='cycle', position=0),
+        envelfo.Marker(name='half', position=half_turn),
+    ]
+    clock = envelfo.LFO(rate=rate, phase=start_phase, markers=markers)
+    # Skip crossings at or before activation without queuing delayed events.
+    connections = [
+        envelfo.PatchEventConnection(
+            source=f'{clock_name}.{m.name}',
+            target=held,
+            action='sample',
+            offset=(
+                floor(start_phase + rate * delay - m.position)
+                - floor(start_phase - m.position)
+            ),
+        )
+        for m in markers
+    ]
+    if phase >= half_turn:
+        # The initial seeded draw becomes audible after the first sample.
+        ready = delay + 1 / Fraction(output_rate)
+    else:
+        ready = delay + (half_turn - phase) / rate
+    return clock, _activation(ready, Fraction(0)), connections
 
 
 def _step_envelope(
@@ -704,13 +786,16 @@ def _subwave_values(
             selected = next(
                 (w for w, d in widths.items() if d == oscillator.duty_cycle), None
             )
-            if selected is None:
-                return None
-            wave = (
-                1
-                if selected == 0 and subwave.input == f'parabolic-{index}'
-                else selected
-            )
+            if subwave.input == f'hold-signal-{index}':
+                wave = 12
+            else:
+                if selected is None:
+                    return None
+                wave = (
+                    1
+                    if selected == 0 and subwave.input == f'parabolic-{index}'
+                    else selected
+                )
             phase = (
                 oscillator.phase
                 + rate * delay

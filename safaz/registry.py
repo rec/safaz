@@ -215,6 +215,8 @@ def support_table() -> str:
         'Use `lfoN_waveX`, `lfoN_ratioX`, `lfoN_scaleX`, and `lfoN_offsetX`. '
         '`lfoN_steps` and `lfoN_stepX` replace the first subwave with '
         'up to 128 equal-duration steps. '
+        'Numbered wave 12 requires the `portable_seeded` profile and '
+        'uses an independent sample-and-hold stream for each subwave. '
         'Other numbered destinations and oscillator modifiers retain diagnostics.',
         '',
         'Pitch bend requires an explicit MIDI binding and '

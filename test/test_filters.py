@@ -1311,6 +1311,43 @@ def test_numbered_pitch_lfo_with_unmapped_subwave_retains_other_lfos() -> None:
     assert location.opcode == 'lfo2_wave9' and location.line == 1
 
 
+@pytest.mark.parametrize('phase,draws', [('0.5', False), ('0.75', True)])
+def test_numbered_sample_hold_at_zero_frequency_keeps_its_initial_state(
+    phase: str, draws: bool
+) -> None:
+    result = _compile(
+        '<region> sample=audio/glass.wav amp_veltrack=0 lfo1_pitch=100 lfo1_volume=6 '
+        f'lfo1_wave=12 lfo1_phase={phase} lfo1_delay=0.125',
+        pitch_lfo_response='portable_seeded',
+        amplitude_lfo_response='sfizz_waveforms',
+    )
+    assert result.instrument is not None
+    assert [
+        i.location.opcode
+        for i in result.unimplemented
+        if isinstance(i.location, SfzLocation)
+    ] == ['lfo1_volume']
+    slot = result.instrument.body.slots[0]
+    body = slot.envelfos['numbered-lfo-1']
+    assert isinstance(body, Patch)
+    assert [r.target.parameter for r in slot.modulation.routes] == ['tuning_cents']
+    state = patch.initial_patch(body, Fraction(0), seed=132)
+    onset = Fraction(1, 8)
+    assert (
+        patch.advance_patch(body, state, onset, next_delivery=onset + 1).values[
+            'signal'
+        ]
+        == 0
+    )
+    observations = []
+    for at in (Fraction(1, 4), Fraction(1, 2)):
+        observations.append(
+            patch.advance_patch(body, state, at, next_delivery=at + 1).values['signal']
+        )
+    assert observations[0] == observations[1]
+    assert (observations[0] != 0) == draws
+
+
 def test_filter_lfo_export_diagnoses_a_different_oscillator_shape() -> None:
     original = _compile(
         '<region> sample=audio/glass.wav cutoff=1000 fillfo_freq=2 fillfo_depth=1200',

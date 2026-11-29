@@ -73,8 +73,10 @@ claim support.
   inherited edits and resizes. They compose with later subwaves and use the
   same phase, delay and fade. A pinned sfizz fixture checks step transitions
   and cycle wraps on the pitch path alongside moving triangle and parabolic subwaves.
-  Other destinations, numbered sample-and-hold, beat clocks, and live modifiers
-  remain open.
+  Numbered sample-and-hold uses `portable_seeded` with independent subwave
+  streams. The numbered volume fixture verifies delay, phased half-cycle
+  draws, fade, and snapshot restore across both offline backends and native
+  live playback. Other destinations, beat clocks, and live modifiers remain open.
   The shared CC crossfade
   runtime does not specify those rules for other modulation targets.
 - **Articulation history and retirement.** Release-region conditions need

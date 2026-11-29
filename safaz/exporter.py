@@ -1796,8 +1796,6 @@ def _numbered_lfo_export(
     ) is None:
         return None
     values, reference, _ = lfo
-    if values.get(f'{prefix}_wave') == '12':
-        return None
     return values, reference
 
 

@@ -244,8 +244,16 @@ The first subwave's ratio, scale and offset apply to the table. At zero
 frequency, the table holds the step selected by the initial phase. An empty
 table silences the first subwave. Export writes the effective table, or the
 held level for a zero-frequency table.
+The `portable_seeded` profile for each destination also accepts wave 12 in
+numbered subwaves. Each held value starts at zero and changes at exact
+half-cycle boundaries. Starting at or above half a turn with nonzero
+frequency exposes the first seeded draw one sample after the delay. At zero
+frequency the first draw is held only when the phase starts above half a
+turn. Each subwave uses its own reproducible stream. Scale and offset apply
+before the shared fade. The portable profile uses exact phase crossings and
+uFor draw values. sfizz's sample-observed crossings use its own random stream.
 Unsupported modifiers suppress the affected LFO with located diagnostics.
-Other numbered destinations and seeded numbered waves retain diagnostics.
+Other numbered destinations retain diagnostics.
 
 Numbered `lfoN_volume` uses the same oscillator settings and requires
 `amplitude_lfo_response="sfizz_waveforms"` or `"portable_seeded"`. Signed depth
