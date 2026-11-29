@@ -643,10 +643,13 @@ controllers, held switches or previous-note history leave that selection intact.
 Use this profile for both import and export. The logical-release reference
 fixtures use matching attack voices and distinct played keys.
 
-For overlapping presses of one MIDI key, pinned sfizz uses that key's latest
-note-on velocity on both physical releases. The portable `oldest` and `newest`
-binding policies use each paired onset's velocity. The reference fixture uses
-separate velocity layers to check all three outcomes.
+`release_velocity_response="sfizz_latest_key"` uses the latest note-on
+velocity for the released key in its part. Physical note-off captures the
+velocity for region selection and playback, including tails delayed by
+sustain. The MIDI binding still pairs note-offs by its declared `oldest` or
+`newest` policy. The default `paired_onset` uses the matched onset's velocity.
+Use the same velocity profile for export. The pinned sfizz fixture checks
+overlapping presses with separate velocity layers.
 
 ## Controller-triggered regions
 

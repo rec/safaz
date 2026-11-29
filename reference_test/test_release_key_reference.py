@@ -187,10 +187,16 @@ def test_overlapping_release_key_velocities(
     for window in windows:
         assert np.max(np.abs(reference[window, 0])) <= harness.PCM_ERROR
         assert np.min(reference[window, 1]) > 100 * harness.PCM_ERROR
-    for ordering, channels in (('oldest', (0, 1)), ('newest', (1, 0))):
+    for ordering, response, channels in (
+        ('oldest', 'paired_onset', (0, 1)),
+        ('newest', 'paired_onset', (1, 0)),
+        ('oldest', 'sfizz_latest_key', (1, 1)),
+        ('newest', 'sfizz_latest_key', (1, 1)),
+    ):
         compiled = read(
             sfz,
             release_key_response='sfizz_live',
+            release_velocity_response=response,
             midi_binding=SfzMidiBindingRequest(
                 instrument=ScoreReference(path='instrument.toml'),
                 part='main',
@@ -222,8 +228,18 @@ def test_overlapping_release_key_velocities(
                 actions, 0, rate
             )
             soundfile.write(
-                folder / f'{ordering}-{backend}.wav', audio, rate, subtype='FLOAT'
+                folder / f'{ordering}-{response}-{backend}.wav',
+                audio,
+                rate,
+                subtype='FLOAT',
             )
             for window, channel in zip(windows, channels, strict=True):
                 assert np.all(audio[window, 1 - channel] == 0)
                 assert np.min(audio[window, channel]) > 100 * harness.PCM_ERROR
+                if response == 'sfizz_latest_key':
+                    np.testing.assert_allclose(
+                        audio[window] * harness.MASTER_GAIN,
+                        reference[window],
+                        rtol=0,
+                        atol=2 * harness.PCM_ERROR,
+                    )

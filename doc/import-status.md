@@ -87,6 +87,8 @@ before updating and retained through releases and silence.
 `logical_release_response="sfizz_note_off"` captures logical release
 selection at physical note-off and plays the selected release regions at
 pedal-up when sustain is held.
+`release_velocity_response="sfizz_latest_key"` captures the latest
+note-on velocity for the released key as part of that note-off.
 Export preserves the shared consumed
 range, sticky default, held conditions and previous-note conditions for the
 verified profile. `on_loccN`/`on_hiccN` now imports explicit

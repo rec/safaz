@@ -2154,6 +2154,24 @@ def test_release_key_conditions_round_trip_with_live_state_profile(held: bool) -
     assert restored_logical.instrument.body == logical.instrument.body
 
 
+@pytest.mark.parametrize('trigger', ['release_key', 'release'])
+def test_explicit_release_velocity_round_trips(trigger: str) -> None:
+    compiled = _compile(
+        f'<region> sample=audio/glass.wav key=60 trigger={trigger}',
+        release_velocity_response='sfizz_latest_key',
+    )
+    assert compiled.complete and compiled.instrument is not None
+    assert compiled.instrument.body.release_velocity_from_latest_key
+    assert not exporter.write(compiled.instrument).complete
+    exported = exporter.write(
+        compiled.instrument, release_velocity_response='sfizz_latest_key'
+    )
+    assert exported.complete
+    restored = _compile(exported.contents, release_velocity_response='sfizz_latest_key')
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body == compiled.instrument.body
+
+
 def _compile(
     text: str,
     filter_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
@@ -2170,6 +2188,9 @@ def _compile(
     timed_choke_response: Literal['diagnose', 'portable_fade'] = 'diagnose',
     release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
     logical_release_response: Literal['diagnose', 'sfizz_note_off'] = 'diagnose',
+    release_velocity_response: Literal[
+        'paired_onset', 'sfizz_latest_key'
+    ] = 'paired_onset',
 ) -> SfzCompileResult:
     return compiler.compile_instrument(
         parser.parse(text),
@@ -2197,6 +2218,7 @@ def _compile(
         timed_choke_response=timed_choke_response,
         release_key_response=release_key_response,
         logical_release_response=logical_release_response,
+        release_velocity_response=release_velocity_response,
         eq_response=eq_response,
         eq_lfo_response=eq_lfo_response,
         flex_envelope_response=flex_envelope_response,

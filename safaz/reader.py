@@ -38,6 +38,9 @@ def read(
     timed_choke_response: Literal['diagnose', 'portable_fade'] = 'diagnose',
     release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
     logical_release_response: Literal['diagnose', 'sfizz_note_off'] = 'diagnose',
+    release_velocity_response: Literal[
+        'paired_onset', 'sfizz_latest_key'
+    ] = 'paired_onset',
     filter_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
     eq_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
     eq_lfo_response: EqLfoResponse = 'diagnose',
@@ -96,6 +99,7 @@ def read(
         timed_choke_response=timed_choke_response,
         release_key_response=release_key_response,
         logical_release_response=logical_release_response,
+        release_velocity_response=release_velocity_response,
         filter_response=filter_response,
         eq_response=eq_response,
         eq_lfo_response=eq_lfo_response,

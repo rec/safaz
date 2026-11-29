@@ -109,6 +109,9 @@ def compile_instrument(
     timed_choke_response: Literal['diagnose', 'portable_fade'] = 'diagnose',
     release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
     logical_release_response: Literal['diagnose', 'sfizz_note_off'] = 'diagnose',
+    release_velocity_response: Literal[
+        'paired_onset', 'sfizz_latest_key'
+    ] = 'paired_onset',
     filter_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
     eq_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
     eq_lfo_response: EqLfoResponse = 'diagnose',
@@ -141,6 +144,8 @@ def compile_instrument(
         raise ValueError(
             f'Unknown SFZ logical-release response: {logical_release_response}'
         )
+    if release_velocity_response not in ('paired_onset', 'sfizz_latest_key'):
+        raise ValueError(f'Unknown SFZ release velocity: {release_velocity_response}')
     if filter_response not in ('diagnose', 'sfizz_rbj'):
         raise ValueError(f'Unknown SFZ filter response: {filter_response}')
     if eq_response not in ('diagnose', 'sfizz_rbj'):
@@ -407,6 +412,8 @@ def compile_instrument(
                     == 'sfizz_note_off',
                     physical_release_without_attack='release_key'
                     in release_history_triggers,
+                    release_velocity_from_latest_key=release_velocity_response
+                    == 'sfizz_latest_key',
                     settings=SampleSettings(
                         controls={
                             'sustain': controls.ControlDeclaration(

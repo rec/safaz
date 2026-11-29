@@ -97,10 +97,9 @@ claim support.
   amplitude, and EQ. Fixed linear amplitude-envelope replacement is
   qualified for note, pedal, and choke release, including release before
   sustain. Shaped stages and signed amplitude remain open.
-- **Articulation history and retirement.** Pinned sfizz uses the latest
-  note-on velocity for both physical releases when two presses of one MIDI key
-  overlap. Exact matching needs a release velocity separate from each
-  trigger's onset velocity. Repeated-note masking still needs qualification.
+- **Articulation history and retirement.** Repeated-note masking still needs
+  qualification. The latest-key velocity profile reproduces pinned sfizz's
+  physical-release layer selection for overlapping notes within one part.
   Logical release when only another compatible attack voice survives also
   needs qualification.
   The logical release profile stores selection per trigger at physical

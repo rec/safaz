@@ -69,6 +69,9 @@ def write(
     timed_choke_response: Literal['diagnose', 'portable_fade'] = 'diagnose',
     release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
     logical_release_response: Literal['diagnose', 'sfizz_note_off'] = 'diagnose',
+    release_velocity_response: Literal[
+        'paired_onset', 'sfizz_latest_key'
+    ] = 'paired_onset',
     sequence_counter: Literal['reject', 'all_note_ons'] = 'reject',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
@@ -84,6 +87,8 @@ def write(
         raise ValueError(
             f'Unknown SFZ logical-release response: {logical_release_response}'
         )
+    if release_velocity_response not in ('paired_onset', 'sfizz_latest_key'):
+        raise ValueError(f'Unknown SFZ release velocity: {release_velocity_response}')
     if sequence_counter not in ('reject', 'all_note_ons'):
         raise ValueError(f'Unknown SFZ sequence counter rule: {sequence_counter}')
     if cc_crossfade_response not in ('diagnose', 'portable_ramp', 'sfizz_endpoints'):
@@ -113,6 +118,17 @@ def write(
             'Physical-release export needs a profile matching the attack requirement',
         )
     _instrument_issues(instrument, issues)
+    latest_key_velocity = release_velocity_response == 'sfizz_latest_key'
+    if latest_key_velocity != instrument.body.release_velocity_from_latest_key and any(
+        s.trigger in (enums.TriggerKind.release, enums.TriggerKind.logical_release)
+        for s in instrument.body.slots
+    ):
+        _issue(
+            issues,
+            'body.release_velocity_from_latest_key',
+            instrument.body.release_velocity_from_latest_key,
+            'Release export needs a profile matching the velocity source',
+        )
     controllers, bend_control, control_lines, global_lines = _midi_export(
         instrument, midi_binding, issues
     )
