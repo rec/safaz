@@ -315,26 +315,25 @@ def cc_fade_points(
     ], modulation.Interpolation.linear
 
 
-def pitch_cc_points(
-    depth: float, curve: int, levels: list[float] | None = None
+def controller_points(
+    depth: float, curve: int, levels: list[float] | None = None, *, volume: bool = False
 ) -> list[modulation.Point]:
-    if levels is not None:
-        return [
-            modulation.Point(input=i / 127, amount=v * depth)
-            for i, v in enumerate(levels)
-        ]
-    if curve < 4:
-        start, end = ((0, 1), (-1, 1), (1, 0), (1, -1))[curve]
-        return [
-            modulation.Point(input=0, amount=start * depth),
-            modulation.Point(input=1, amount=end * depth),
-        ]
-    points: list[modulation.Point] = []
-    for index in range(128):
-        value = index / 127
-        gain = value * value if curve == 4 else sqrt(value if curve == 5 else 1 - value)
-        points.append(modulation.Point(input=value, amount=gain * depth))
-    return points
+    if levels is None:
+        if curve < 4:
+            levels = list(((0.0, 1.0), (-1.0, 1.0), (1.0, 0.0), (1.0, -1.0))[curve])
+        else:
+            positions = [i / 127 for i in range(128)]
+            levels = [
+                x * x if curve == 4 else sqrt(x if curve == 5 else 1 - x)
+                for x in positions
+            ]
+    return [
+        modulation.Point(
+            input=i / (len(levels) - 1),
+            amount=10 ** (depth * v / 20) if volume else depth * v,
+        )
+        for i, v in enumerate(levels)
+    ]
 
 
 def stepped_bend_points(up: float, down: float, step: float) -> list[modulation.Point]:

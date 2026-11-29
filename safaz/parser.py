@@ -20,6 +20,7 @@ from .model import (
 )
 from .registry import (
     AMP_VELOCITY_CURVE,
+    CONTINUOUS_CC,
     CONTROLLER_CONDITION,
     CONTROLLER_CROSSFADE,
     CONTROLLER_TRIGGER,
@@ -28,7 +29,6 @@ from .registry import (
     NUMBERED_LFO,
     OPCODE_ALIASES,
     PARSABLE_OPCODES,
-    PITCH_CC,
     Support,
     diagnostic_reason,
     header_support,
@@ -314,7 +314,7 @@ def _parse(
             or CONTROLLER_TRIGGER.fullmatch(canonical)
             or CONTROLLER_CROSSFADE.fullmatch(canonical)
             or NUMBERED_LFO.fullmatch(canonical)
-            or PITCH_CC.fullmatch(canonical)
+            or CONTINUOUS_CC.fullmatch(canonical)
             or (
                 EQUALIZER_BAND.fullmatch(canonical) and not canonical.startswith('eqN_')
             )

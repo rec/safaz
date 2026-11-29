@@ -39,10 +39,10 @@ from .modulators import (
     additive_parameter,
     amplitude_parameter,
     cc_fade_points,
+    controller_points,
     lfo_values,
     numbered_signal_minimum,
     numbered_source_extent,
-    pitch_cc_points,
     stepped_bend_values,
     subwave_extent,
 )
@@ -623,7 +623,8 @@ def _midi_export(
             and declaration == controls.ControlDeclaration(default=0.5)
             and any(
                 isinstance(b, processing.ControlBinding)
-                and b.name in ('pitch-cc-10', 'cc-xfin-10', 'cc-xfout-10')
+                and b.name
+                in ('pitch-cc-10', 'volume-cc-10', 'cc-xfin-10', 'cc-xfout-10')
                 and b.control == name
                 for s in document.body.slots
                 for b in s.bindings
@@ -1898,7 +1899,9 @@ def _pitch_modulation_export(
             if bend is not None:
                 values.update(bend)
                 continue
-        if cc := _pitch_cc_export(slot, route, controllers, pending_curves):
+        if cc := _continuous_cc_export(
+            slot, route, controllers, pending_curves, 'pitch'
+        ):
             if values.keys() & cc.keys():
                 return {}, [], set()
             values.update(cc)
@@ -2006,17 +2009,27 @@ def _pitch_bend_export(
     return values
 
 
-def _pitch_cc_export(
+def _continuous_cc_export(
     slot: SampleSlot,
     route: modulation.Route,
     controllers: dict[str, int],
     curves: dict[tuple[float, ...], int],
+    target: Literal['pitch', 'volume'],
 ) -> dict[str, str] | None:
+    volume = target == 'volume'
     binding = next((b for b in slot.bindings if b.name == route.source), None)
     if (
         not isinstance(binding, processing.ControlBinding)
         or (number := controllers.get(binding.control)) is None
-        or route.interpolation != modulation.Interpolation.linear
+        or route.interpolation
+        != (
+            modulation.Interpolation.exponential
+            if volume
+            else modulation.Interpolation.linear
+        )
+        or route.operation
+        != (modulation.Operation.multiply if volume else modulation.Operation.add)
+        or route.unit != (modulation.Unit.ratio if volume else modulation.Unit.cents)
         or modulation.Source(name=route.source, scope='part', minimum=0, maximum=1)
         not in slot.modulation.sources
     ):
@@ -2026,27 +2039,67 @@ def _pitch_cc_export(
         return None
     candidates = range(4) if len(route.points) == 2 else range(4, 7)
     for curve in candidates:
-        depth = route.points[0 if curve in (2, 3, 6) else -1].amount
-        if 0 < abs(depth) <= 12000 and pitch_cc_points(depth, curve) == route.points:
+        amount = route.points[0 if curve in (2, 3, 6) else -1].amount
+        depths = _gain_db_candidates(amount) if volume else [amount]
+        low, high = (-144, 48) if volume else (-12000, 12000)
+        depth = next(
+            (
+                d
+                for d in depths
+                if d
+                and low <= d <= high
+                and controller_points(d, curve, volume=volume) == route.points
+            ),
+            None,
+        )
+        if depth is not None:
             break
     else:
         if len(route.points) != 128 or any(
-            p.input != i / 127 or abs(p.amount) > 120000
-            for i, p in enumerate(route.points)
+            p.input != i / 127 for i, p in enumerate(route.points)
         ):
             return None
-        levels = tuple(p.amount for p in route.points)
+        if volume:
+            db: list[float] = []
+            for point in route.points:
+                value = next(
+                    (
+                        d
+                        for d in _gain_db_candidates(point.amount)
+                        if abs(d) <= 6000 and 10 ** (d / 20) == point.amount
+                    ),
+                    None,
+                )
+                if value is None:
+                    return None
+                db.append(value)
+            levels = tuple(db)
+        else:
+            levels = tuple(p.amount for p in route.points)
+            if any(abs(v) > 120000 for v in levels):
+                return None
         curve = curves.get(levels, len(curves) + 7)
         if curve > 255:
             return None
         curves[levels] = curve
         depth = 1.0
-    values = {f'pitch_oncc{number}': _number_text(depth)}
+    values = {f'{target}_oncc{number}': _number_text(depth)}
     if curve:
-        values[f'pitch_curvecc{number}'] = str(curve)
+        values[f'{target}_curvecc{number}'] = str(curve)
     if milliseconds:
-        values[f'pitch_smoothcc{number}'] = str(milliseconds.numerator)
+        values[f'{target}_smoothcc{number}'] = str(milliseconds.numerator)
     return values
+
+
+def _gain_db_candidates(gain: float) -> list[float]:
+    if gain <= 0:
+        return []
+    estimate = 20 * math.log10(gain)
+    return [estimate] + [
+        math.nextafter(estimate, direction, steps=distance)
+        for distance in range(1, 5)
+        for direction in (-math.inf, math.inf)
+    ]
 
 
 def _event_source(
@@ -2182,6 +2235,7 @@ def _amplitude_lfo_export(
     slot: SampleSlot,
     controllers: dict[str, int],
     cc_crossfade_response: CcCrossfadeResponse,
+    curves: dict[tuple[float, ...], int],
 ) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
     target = modulation.Target(name='processing', parameter='amplitude')
     routes = [r for r in slot.modulation.routes if r.target == target]
@@ -2189,6 +2243,7 @@ def _amplitude_lfo_export(
     generators: set[str] = set()
     supported: list[modulation.Route] = []
     fade_laws: set[str] = set()
+    pending_curves = curves.copy()
     velocity = False
     for route in routes:
         if _amplitude_velocity_route(slot, route) and not velocity:
@@ -2204,6 +2259,14 @@ def _amplitude_lfo_export(
             values.update(opcodes)
             if law:
                 fade_laws.add(law)
+            supported.append(route)
+            continue
+        if cc := _continuous_cc_export(
+            slot, route, controllers, pending_curves, 'volume'
+        ):
+            if values.keys() & cc.keys():
+                return {}, [], set()
+            values.update(cc)
             supported.append(route)
             continue
         if route.source.startswith('numbered-lfo-'):
@@ -2229,6 +2292,7 @@ def _amplitude_lfo_export(
         return {}, [], set()
     if fade_laws:
         values['xf_cccurve'] = next(iter(fade_laws))
+    curves.update(pending_curves)
     return values, supported, generators
 
 
@@ -2249,7 +2313,7 @@ def _modulation_opcodes(
         document, slot, controllers, bend_control, curves
     )
     volume, volume_routes, volume_generators = _amplitude_lfo_export(
-        document, slot, controllers, cc_crossfade_response
+        document, slot, controllers, cc_crossfade_response, curves
     )
     generators.update(pitch_generators, volume_generators)
     result = [Opcode(name=n, value=v) for n, v in (pitch | volume).items()]

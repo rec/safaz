@@ -17,19 +17,23 @@ from safaz.reader import read
 
 
 @pytest.mark.parametrize('custom', [False, True], ids=['predefined', 'custom'])
-def test_pitch_cc_curve_matches_held_sfizz_and_resumes_a_portable_ramp(
+@pytest.mark.parametrize('target', ['pitch', 'volume'])
+def test_cc_curve_matches_held_sfizz_and_resumes_a_portable_ramp(
     reference_paths: tuple[Path, Path, Path, Path],
     custom: bool,
+    target: str,
 ) -> None:
     _, executable, _, output = reference_paths
-    folder = output / f'pitch-cc-curve-{custom}'
+    folder = output / f'{target}-cc-curve-{custom}'
     note = harness.Note(tick=11)
     case = harness.Case(name='unity', notes=[note], end_tick=2500, source_channels=1)
     harness.create_inputs(case, folder)
     sfz = folder / 'instrument.sfz'
+    depth = 800 if target == 'pitch' else -12
     sfz.write_text(
         sfz.read_text()
-        + f'\npitch_oncc1=800 pitch_curvecc1={7 if custom else 4} pitch_smoothcc1=8\n'
+        + f'\n{target}_oncc1={depth} {target}_curvecc1={7 if custom else 4} '
+        + f'{target}_smoothcc1=8\n'
         + ('<curve> curve_index=7 v000=-0.5 v064=0.75 v127=0.25\n' if custom else '')
         + '<control> set_cc1=32\n'
     )
@@ -41,7 +45,8 @@ def test_pitch_cc_curve_matches_held_sfizz_and_resumes_a_portable_ramp(
     source = soundfile.read(sample, always_2d=True)[0]
     imported = read(
         sfz,
-        pitch_cc_response='portable_ramp',
+        pitch_cc_response='portable_ramp' if target == 'pitch' else 'diagnose',
+        volume_cc_response='portable_ramp' if target == 'volume' else 'diagnose',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -76,11 +81,16 @@ def test_pitch_cc_curve_matches_held_sfizz_and_resumes_a_portable_ramp(
         if custom
         else (np.arange(128) / 127) ** 2
     )
-    cents = np.interp(wheel, np.arange(128), 800 * values)
-    position = np.concatenate(([0.0], np.cumsum(2 ** (cents[:-1] / 1200))))
+    amount = np.interp(wheel, np.arange(128), depth * values)
+    if target == 'pitch':
+        position = np.concatenate(([0.0], np.cumsum(2 ** (amount[:-1] / 1200))))
+        gain = np.ones_like(amount)
+    else:
+        position = part - onset
+        gain = 10 ** (amount / 20)
     expected = np.zeros((rate, 2))
     expected[onset:] = (
-        np.interp(position, np.arange(rate), source[:, 0], right=0)[:, None]
+        (np.interp(position, np.arange(rate), source[:, 0], right=0) * gain)[:, None]
         * np.array(harness.authored_pan_gains(case))
         * harness.MASTER_GAIN
     )
@@ -108,7 +118,7 @@ def test_pitch_cc_curve_matches_held_sfizz_and_resumes_a_portable_ramp(
     if custom:
         exported = write(document, midi_binding=imported.binding)
         assert exported.complete, exported.unimplemented
-        round_trip = output / 'pitch-cc-custom-export'
+        round_trip = output / f'{target}-cc-custom-export'
         round_trip.mkdir()
         for name in (sample.name, 'performance.mid'):
             copyfile(folder / name, round_trip / name)

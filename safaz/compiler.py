@@ -2,7 +2,7 @@
 
 import re
 from fractions import Fraction
-from math import isfinite
+from math import isfinite, prod
 from pathlib import PurePosixPath
 from typing import Literal
 
@@ -51,9 +51,9 @@ from .modulators import (
     additive_parameter,
     amplitude_parameter,
     cc_fade_points,
+    controller_points,
     numbered_lfos,
     numbered_source_extent,
-    pitch_cc_points,
     selected_wave,
     stepped_bend_points,
     waveform_lfo,
@@ -69,13 +69,13 @@ from .parser import (
 from .polyphony import oversized_batch
 from .registry import (
     AMP_VELOCITY_CURVE,
+    CONTINUOUS_CC,
     CONTROLLER_CONDITION,
     CONTROLLER_CROSSFADE,
     CONTROLLER_TRIGGER,
     EQUALIZER_BAND,
     INITIAL_CONTROLLER,
     OPCODE_ALIASES,
-    PITCH_CC,
 )
 from .release import release_stage
 from .spatial import stereo_routes
@@ -103,6 +103,7 @@ def compile_instrument(
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    volume_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     midi_binding: SfzMidiBindingRequest | None = None,
 ) -> SfzCompileResult:
     """Build a native document from parsed text and caller-supplied asset facts."""
@@ -150,6 +151,8 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ CC crossfade response: {cc_crossfade_response}')
     if pitch_cc_response not in ('diagnose', 'portable_ramp'):
         raise ValueError(f'Unknown SFZ pitch CC response: {pitch_cc_response}')
+    if volume_cc_response not in ('diagnose', 'portable_ramp'):
+        raise ValueError(f'Unknown SFZ volume CC response: {volume_cc_response}')
     paths = sample_paths(source)
     if missing := [p for p in paths if p not in assets]:
         raise ValueError(f'Missing audio metadata for SFZ samples: {missing}')
@@ -199,20 +202,18 @@ def compile_instrument(
         )
     }
     controller_numbers.update(controller_defaults)
-    pitch_cc_numbers = (
-        {
-            int(m[2])
-            for r in source.regions
-            for d in r.opcodes
-            if (m := PITCH_CC.fullmatch(d.opcode))
-            and m[1] in ('cc', 'oncc')
-            and int(m[2]) <= 127
-        }
-        if pitch_cc_response == 'portable_ramp'
-        else set()
-    )
-    controller_numbers.update(pitch_cc_numbers)
-    sfizz_cc_numbers = pitch_cc_numbers.copy()
+    live_cc_responses = {'pitch': pitch_cc_response, 'volume': volume_cc_response}
+    sfizz_cc_numbers = {
+        int(m[3])
+        for r in source.regions
+        for d in r.opcodes
+        if (m := CONTINUOUS_CC.fullmatch(d.opcode))
+        and m[2] in ('cc', 'oncc')
+        and int(m[3]) <= 127
+        and live_cc_responses['pitch' if m[1] in ('pitch', 'tune') else 'volume']
+        == 'portable_ramp'
+    }
+    controller_numbers.update(sfizz_cc_numbers)
     if cc_crossfade_response == 'sfizz_endpoints':
         sfizz_cc_numbers.update(
             int(m[2])
@@ -224,7 +225,7 @@ def compile_instrument(
         n: v for n, v in {7: 100 / 127, 10: 0.5, 11: 1}.items() if n in sfizz_cc_numbers
     } | {n: v / 127 for n, v in controller_defaults.items()}
     custom_curves: dict[int, list[float] | None] = {}
-    if pitch_cc_response == 'portable_ramp':
+    if 'portable_ramp' in live_cc_responses.values():
         unimplemented = [
             i
             for i in unimplemented
@@ -274,7 +275,7 @@ def compile_instrument(
                 pitch_bend_response,
                 variation_response,
                 cc_crossfade_response,
-                pitch_cc_response,
+                live_cc_responses,
                 custom_curves,
             )
         ) is not None:
@@ -738,7 +739,7 @@ def _slot(
     pitch_bend_response: Literal['diagnose', 'sfizz_symmetric', 'portable_ramp'],
     variation_response: Literal['diagnose', 'portable_seeded'],
     cc_crossfade_response: CcCrossfadeResponse,
-    pitch_cc_response: Literal['diagnose', 'portable_ramp'],
+    live_cc_responses: dict[str, Literal['diagnose', 'portable_ramp']],
     custom_curves: dict[int, list[float] | None],
 ) -> tuple[SampleSlot, playback.Slice] | None:
     control_trigger = None
@@ -1279,7 +1280,7 @@ def _slot(
                 else modulation.Interpolation.linear,
             )
         )
-    numbered_gain = False
+    gain_modulated = False
     for number, extent, depths, oscillator in numbered:
         source = f'numbered-lfo-{number}'
         if source not in filter_sources and not depths.keys() & {
@@ -1310,7 +1311,7 @@ def _slot(
                 continue
             volume = field == 'volume'
             gain = field != 'pitch'
-            numbered_gain |= gain
+            gain_modulated |= gain
             amount = (depth / 100 if field == 'amplitude' else depth) * extent
             routes.append(
                 modulation.Route(
@@ -1361,16 +1362,22 @@ def _slot(
             )
         )
         routes.append(route)
-    for route, binding in _pitch_cc(
+    for route, binding in _continuous_cc(
         region.opcodes,
         midi_available,
-        pitch_cc_response,
+        live_cc_responses,
         custom_curves,
+        prod(
+            max(1.0, *(p.amount for p in r.points))
+            for r in routes
+            if r.target.parameter == 'amplitude'
+        ),
         unimplemented,
     ):
         sources.append(
             modulation.Source(name=route.source, scope='part', minimum=0, maximum=1)
         )
+        gain_modulated |= route.target.parameter == 'amplitude'
         routes.append(route)
         bindings.append(binding)
     pitch_routes = [r for r in routes if r.target.parameter == 'tuning_cents']
@@ -1387,7 +1394,7 @@ def _slot(
         )
         routes.append(route)
         bindings.append(binding)
-    if numbered_gain or cc_routes:
+    if gain_modulated or cc_routes:
         volume_target = modulation.Target(name='processing', parameter='amplitude')
         parameters = [p for p in parameters if p.target != volume_target]
         parameters.append(
@@ -2280,70 +2287,95 @@ def _pitch_bend(
     return route, Fraction(smooth, 1000)
 
 
-def _pitch_cc(
+def _continuous_cc(
     declarations: list[ParsedOpcode],
     midi_available: bool,
-    response: Literal['diagnose', 'portable_ramp'],
+    responses: dict[str, Literal['diagnose', 'portable_ramp']],
     custom_curves: dict[int, list[float] | None],
+    gain_ceiling: float,
     unimplemented: list[UnimplementedFeature],
 ) -> list[tuple[modulation.Route, processing.ControlBinding]]:
-    groups: dict[int, dict[str, ParsedOpcode]] = {}
+    groups: dict[tuple[str, int], dict[str, ParsedOpcode]] = {}
     for declaration in declarations:
-        if match := PITCH_CC.fullmatch(declaration.opcode):
-            field, number = match.groups()
-            groups.setdefault(int(number), {})['oncc' if field == 'cc' else field] = (
-                declaration
-            )
+        if match := CONTINUOUS_CC.fullmatch(declaration.opcode):
+            target, field, number = match.groups()
+            target = 'pitch' if target in ('pitch', 'tune') else 'volume'
+            groups.setdefault((target, int(number)), {})[
+                'oncc' if field == 'cc' else field
+            ] = declaration
     result: list[tuple[modulation.Route, processing.ControlBinding]] = []
-    for number, group in sorted(groups.items()):
+    for (target, number), group in sorted(groups.items()):
+        volume = target == 'volume'
+        low, high, unit = (-144, 48, 'dB') if volume else (-12000, 12000, 'cents')
         values = {n: d.value for n, d in group.items()}
-        depth = _number(values.get('oncc', '0'), f'pitch_oncc{number}')
+        depth = _number(values.get('oncc', '0'), f'{target}_oncc{number}')
         try:
             curve = int(values.get('curvecc', '0'))
             smooth = int(values.get('smoothcc', '0'))
         except ValueError:
             curve = smooth = -1
         reason = None
-        if response == 'diagnose':
-            reason = 'SFZ pitch CC requires pitch_cc_response="portable_ramp"'
+        if responses[target] == 'diagnose':
+            reason = f'SFZ {target} CC requires {target}_cc_response="portable_ramp"'
         elif not midi_available:
-            reason = 'SFZ pitch CC requires a shared MIDI channel binding request'
+            reason = f'SFZ {target} CC requires a shared MIDI channel binding request'
         elif not 0 <= number <= 127:
-            reason = 'SFZ pitch CC requires a standard 7-bit MIDI controller'
-        elif not -12000 <= depth <= 12000:
-            reason = 'SFZ pitch CC depth must be between -12000 and 12000 cents'
+            reason = f'SFZ {target} CC requires a standard 7-bit MIDI controller'
+        elif not low <= depth <= high:
+            reason = f'SFZ {target} CC depth must be between {low} and {high} {unit}'
         elif not 0 <= curve <= 255 or (
             curve in custom_curves and custom_curves[curve] is None
         ):
-            reason = 'SFZ pitch CC references an invalid curve'
+            reason = f'SFZ {target} CC references an invalid curve'
         elif not 0 <= smooth <= 65535:
-            reason = 'SFZ pitch CC smoothing must be 0 to 65535 whole milliseconds'
-        elif _number(values.get('stepcc', '0'), f'pitch_stepcc{number}'):
-            reason = 'SFZ pitch CC steps have no verified mapping'
+            reason = f'SFZ {target} CC smoothing must be 0 to 65535 whole milliseconds'
+        elif _number(values.get('stepcc', '0'), f'{target}_stepcc{number}'):
+            reason = f'SFZ {target} CC steps have no verified mapping'
         elif any(
-            abs(depth * level) > 120000 for level in custom_curves.get(curve) or []
+            abs(depth * level) > (6000 if volume else 120000)
+            for level in custom_curves.get(curve) or []
         ):
-            reason = 'SFZ pitch CC curve exceeds the native tuning range'
+            reason = f'SFZ {target} CC curve exceeds the native parameter range'
         if reason:
             for declaration in group.values():
                 _add_unimplemented(unimplemented, declaration, reason)
             continue
         if not depth:
             continue
-        name = f'pitch-cc-{number}'
+        points = controller_points(
+            depth,
+            curve if curve <= 6 else 0,
+            custom_curves.get(curve),
+            volume=volume,
+        )
+        if volume:
+            ceiling = gain_ceiling * max(1.0, *(p.amount for p in points))
+            if ceiling > 1e300:
+                _add_unimplemented(
+                    unimplemented,
+                    group['oncc'],
+                    'Combined SFZ volume modulators exceed the native gain range',
+                )
+                continue
+            gain_ceiling = ceiling
+        name = f'{target}-cc-{number}'
         result.append(
             (
                 modulation.Route(
                     name=name,
                     source=name,
                     target=modulation.Target(
-                        name='processing', parameter='tuning_cents'
+                        name='processing',
+                        parameter='amplitude' if volume else 'tuning_cents',
                     ),
-                    operation=modulation.Operation.add,
-                    unit=modulation.Unit.cents,
-                    points=pitch_cc_points(
-                        depth, curve if curve <= 6 else 0, custom_curves.get(curve)
-                    ),
+                    operation=modulation.Operation.multiply
+                    if volume
+                    else modulation.Operation.add,
+                    unit=modulation.Unit.ratio if volume else modulation.Unit.cents,
+                    points=points,
+                    interpolation=modulation.Interpolation.exponential
+                    if volume
+                    else modulation.Interpolation.linear,
                 ),
                 processing.ControlBinding(
                     name=name,

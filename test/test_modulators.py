@@ -23,6 +23,7 @@ def compile_modulation(
     bend: Literal['diagnose', 'sfizz_symmetric', 'portable_ramp'] = 'sfizz_symmetric',
     document: bool = False,
     pitch_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    volume_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
 ) -> SfzCompileResult:
     return compiler.compile_instrument(
         parser.parse(
@@ -48,6 +49,7 @@ def compile_modulation(
         amplitude_lfo_response=amplitude,
         pitch_bend_response=bend,
         pitch_cc_response=pitch_cc,
+        volume_cc_response=volume_cc,
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -131,6 +133,59 @@ def test_pitch_cc_preserves_curve_and_smoothing_through_export(curve: int) -> No
     assert restored.instrument.body.slots[0].bindings == slot.bindings
     assert restored.instrument.body.slots[0].modulation == slot.modulation
     assert restored.instrument.body.settings.controls['cc-10'].default == default
+
+
+@pytest.mark.parametrize('curve', range(8))
+def test_volume_cc_scales_gain_in_db_and_round_trips_with_pitch(curve: int) -> None:
+    original = compile_modulation(
+        '<curve> curve_index=7 v000=-0.5 v064=0.25 v127=1.1\n'
+        '<region> sample=a.wav loop_mode=one_shot gain_cc10=-48.5 '
+        f'volume_curvecc10={curve} '
+        'volume_smoothcc10=11 pitch_oncc10=100 amp_veltrack=0',
+        document=True,
+        midi=True,
+        pitch_cc='portable_ramp',
+        volume_cc='portable_ramp',
+    )
+    assert original.complete and original.instrument is not None
+    slot = original.instrument.body.slots[0]
+    x = 64.5 / 127
+    left, right = 64 / 127, 65 / 127
+    factor = (
+        x,
+        2 * x - 1,
+        1 - x,
+        1 - 2 * x,
+        (left**2 + right**2) / 2,
+        (left**0.5 + right**0.5) / 2,
+        ((1 - left) ** 0.5 + (1 - right) ** 0.5) / 2,
+        0.25 + 0.5 * (1.1 - 0.25) / 63,
+    )[curve]
+    resolved = {
+        p.target.parameter: p.value
+        for p in modulation.evaluate(
+            slot.modulation,
+            {
+                n: modulation.SourceValue(value=x)
+                for n in ('pitch-cc-10', 'volume-cc-10')
+            },
+        )
+    }
+    assert resolved == pytest.approx(
+        {'amplitude': 10 ** (-48.5 * factor / 20), 'tuning_cents': 100 * x}
+    )
+    exported = exporter.write(original.instrument, midi_binding=original.binding)
+    assert exported.complete, exported.unimplemented
+    restored = compile_modulation(
+        exported.contents,
+        document=True,
+        midi=True,
+        pitch_cc='portable_ramp',
+        volume_cc='portable_ramp',
+    )
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[0].bindings == slot.bindings
+    assert restored.instrument.body.slots[0].modulation == slot.modulation
 
 
 def test_sparse_pitch_cc_curves_keep_sfizz_indexing_and_round_trip() -> None:

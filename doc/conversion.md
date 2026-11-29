@@ -437,7 +437,7 @@ thresholds. sfizz spaces steps within its render block. Export recovers
 an SFZ bend range that reproduces the quantized curve, including when
 several authored ranges produce the same held values.
 
-## Live pitch CC modulation
+## Live pitch and volume CC modulation
 
 `pitch_cc_response="portable_ramp"` maps `pitch_onccN` and the legacy
 `pitch_ccN` and `tune_ccN` spellings to signed pitch depths of −12000 to
@@ -460,6 +460,14 @@ uninitialized pitch CC starts at zero except for CC 7, 10, and 11, which use
 duration, and MIDI controller. It writes custom tables with explicit indices
 and shares identical tables across regions. Nonzero pitch CC steps retain
 diagnostics.
+
+`volume_cc_response="portable_ramp"` maps `volume_onccN` and its legacy
+`gain_ccN` spelling to depths from −144 to +48 dB. The same MIDI defaults,
+custom tables, predefined curves, and per-part smoothing apply. Contributions
+add in dB and multiply velocity gain, crossfades, and other amplitude routes.
+The portable ramp interpolates the volume curve in dB before converting to
+linear gain. Export preserves representable curves and smoothing times.
+Nonzero volume CC steps retain diagnostics.
 
 ## Live CC layer crossfades
 
