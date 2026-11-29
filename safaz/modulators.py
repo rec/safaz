@@ -287,7 +287,14 @@ def amplitude_parameter(routes: list[modulation.Route]) -> modulation.Parameter:
     )
 
 
-def pitch_cc_points(depth: float, curve: int) -> list[modulation.Point]:
+def pitch_cc_points(
+    depth: float, curve: int, levels: list[float] | None = None
+) -> list[modulation.Point]:
+    if levels is not None:
+        return [
+            modulation.Point(input=i / 127, amount=v * depth)
+            for i, v in enumerate(levels)
+        ]
     if curve < 4:
         start, end = ((0, 1), (-1, 1), (1, 0), (1, -1))[curve]
         return [

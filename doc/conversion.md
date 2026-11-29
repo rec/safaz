@@ -444,16 +444,22 @@ several authored ranges produce the same held values.
 12000 cents. It requires the shared MIDI binding. Multiple controller
 contributions add to tuning, pitch bend, and pitch LFOs.
 
-`pitch_curveccN` selects one of the seven predefined sfizz curves. The
-default curve is unipolar linear. The square and square-root curves use
-linear interpolation between the 128 MIDI levels. `pitch_smoothccN` applies
+`pitch_curveccN` selects one of the seven predefined sfizz curves or a
+custom `<curve>` table with `v000` through `v127` points. Sparse tables
+interpolate linearly and default to 0 and 1 at the endpoints. Implicit table
+indices start at 7. An explicit `curve_index` can replace a predefined curve
+and switches the remaining declarations to explicit indexing. An undefined
+index uses the unipolar linear curve.
+
+`pitch_smoothccN` applies
 a part-local ramp to the controller before evaluating its curve. Held values
 follow sfizz; the portable transition is independent of renderer block size.
 Explicit `set_ccN` values override the implicit controller defaults. An
 uninitialized pitch CC starts at zero except for CC 7, 10, and 11, which use
 100/127, 0.5, and 1 respectively. Export preserves the effective curve, depth,
-duration, and MIDI controller. Custom curve tables and nonzero pitch CC
-steps retain diagnostics.
+duration, and MIDI controller. It writes custom tables with explicit indices
+and shares identical tables across regions. Nonzero pitch CC steps retain
+diagnostics.
 
 ## Live CC layer crossfades
 

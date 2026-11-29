@@ -213,17 +213,14 @@ def compile_instrument(
     control_defaults = {
         n: v for n, v in {7: 100 / 127, 10: 0.5, 11: 1}.items() if n in pitch_cc_numbers
     } | {n: v / 127 for n, v in controller_defaults.items()}
-    overridden_curves = set()
-    for issue in source.unimplemented:
-        if isinstance(issue.location, SfzLocation) and (
-            issue.location.header == 'curve' and issue.location.opcode == 'curve_index'
-        ):
-            index = re.match(r'[+-]?[0-9]+', issue.value or '')
-            try:
-                number = int(index[0]) if index else 0
-            except ValueError:
-                number = 0
-            overridden_curves.add(number if 0 <= number <= 255 else 0)
+    custom_curves: dict[int, list[float] | None] = {}
+    if pitch_cc_response == 'portable_ramp':
+        unimplemented = [
+            i
+            for i in unimplemented
+            if not isinstance(i.location, SfzLocation) or i.location.header != 'curve'
+        ]
+        custom_curves = _custom_curves(source.curves, unimplemented)
     if any(number > 127 for number in controller_numbers):
         raise ValueError('SFZ controller number must be between 0 and 127')
     binding = _midi_binding(
@@ -268,7 +265,7 @@ def compile_instrument(
                 variation_response,
                 cc_crossfade_response,
                 pitch_cc_response,
-                overridden_curves,
+                custom_curves,
             )
         ) is not None:
             slot, sample_slice = result
@@ -366,6 +363,68 @@ def compile_instrument(
         binding=binding if document is not None else None,
         unimplemented=unimplemented,
     )
+
+
+def _custom_curves(
+    sections: list[list[ParsedOpcode]], unimplemented: list[UnimplementedFeature]
+) -> dict[int, list[float] | None]:
+    result: dict[int, list[float] | None] = {}
+    implicit_index = 7
+    explicit_indexing = False
+    for section in sections:
+        index_item = next(
+            (d for d in reversed(section) if d.opcode == 'curve_index'), None
+        )
+        if index_item is None:
+            if explicit_indexing or implicit_index > 255:
+                continue
+            index = implicit_index
+            implicit_index += 1
+        else:
+            explicit_indexing = True
+            try:
+                index = int(index_item.value)
+            except ValueError:
+                index = -1
+            if not 0 <= index <= 255:
+                _add_unimplemented(
+                    unimplemented, index_item, 'SFZ curve index must be 0 to 255'
+                )
+                result[0] = None
+                continue
+        points = {0: 0.0, 127: 1.0}
+        valid = True
+        for item in section:
+            if item.opcode == 'curve_index':
+                continue
+            point = re.fullmatch(r'v([0-9]{1,3})', item.opcode)
+            if point is None or (number := int(point[1])) > 127:
+                _add_unimplemented(
+                    unimplemented, item, 'SFZ curve expects a point from v000 to v127'
+                )
+                valid = False
+                continue
+            try:
+                value = float(item.value)
+            except ValueError:
+                value = float('nan')
+            if not -1e16 <= value <= 1e16:
+                _add_unimplemented(
+                    unimplemented,
+                    item,
+                    'SFZ curve point must be finite and within ±1e16',
+                )
+                valid = False
+                continue
+            points[number] = value
+        if valid:
+            levels = _interpolated_velocity_curve(points)
+            for number, value in points.items():
+                levels[number] = value
+            result[index] = levels
+        else:
+            result[index] = None
+    return result
 
 
 def _controller_defaults(
@@ -670,7 +729,7 @@ def _slot(
     variation_response: Literal['diagnose', 'portable_seeded'],
     cc_crossfade_response: Literal['diagnose', 'portable_ramp'],
     pitch_cc_response: Literal['diagnose', 'portable_ramp'],
-    overridden_curves: set[int],
+    custom_curves: dict[int, list[float] | None],
 ) -> tuple[SampleSlot, playback.Slice] | None:
     control_trigger = None
     if any(CONTROLLER_TRIGGER.fullmatch(o.opcode) for o in region.opcodes):
@@ -1296,7 +1355,7 @@ def _slot(
         region.opcodes,
         midi_available,
         pitch_cc_response,
-        overridden_curves,
+        custom_curves,
         unimplemented,
     ):
         sources.append(
@@ -2212,7 +2271,7 @@ def _pitch_cc(
     declarations: list[ParsedOpcode],
     midi_available: bool,
     response: Literal['diagnose', 'portable_ramp'],
-    overridden_curves: set[int],
+    custom_curves: dict[int, list[float] | None],
     unimplemented: list[UnimplementedFeature],
 ) -> list[tuple[modulation.Route, processing.ControlBinding]]:
     groups: dict[int, dict[str, ParsedOpcode]] = {}
@@ -2240,12 +2299,18 @@ def _pitch_cc(
             reason = 'SFZ pitch CC requires a standard 7-bit MIDI controller'
         elif not -12000 <= depth <= 12000:
             reason = 'SFZ pitch CC depth must be between -12000 and 12000 cents'
-        elif not 0 <= curve <= 6 or curve in overridden_curves:
-            reason = 'SFZ pitch CC custom curves have no verified mapping'
+        elif not 0 <= curve <= 255 or (
+            curve in custom_curves and custom_curves[curve] is None
+        ):
+            reason = 'SFZ pitch CC references an invalid curve'
         elif not 0 <= smooth <= 65535:
             reason = 'SFZ pitch CC smoothing must be 0 to 65535 whole milliseconds'
         elif _number(values.get('stepcc', '0'), f'pitch_stepcc{number}'):
             reason = 'SFZ pitch CC steps have no verified mapping'
+        elif any(
+            abs(depth * level) > 120000 for level in custom_curves.get(curve) or []
+        ):
+            reason = 'SFZ pitch CC curve exceeds the native tuning range'
         if reason:
             for declaration in group.values():
                 _add_unimplemented(unimplemented, declaration, reason)
@@ -2263,7 +2328,9 @@ def _pitch_cc(
                     ),
                     operation=modulation.Operation.add,
                     unit=modulation.Unit.cents,
-                    points=pitch_cc_points(depth, curve),
+                    points=pitch_cc_points(
+                        depth, curve if curve <= 6 else 0, custom_curves.get(curve)
+                    ),
                 ),
                 processing.ControlBinding(
                     name=name,

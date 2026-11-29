@@ -95,6 +95,9 @@ class SfzSource(base.Model):
     instrument_metadata: dict[str, object]
     slot_metadata: dict[int, dict[str, object]]
     unimplemented: list[UnimplementedFeature]
+    curves: list[list[ParsedOpcode]] = Field(
+        default_factory=list, exclude_if=lambda v: not v
+    )
     source_lines: list[SourceLine] = Field(
         default_factory=list, exclude_if=lambda v: not v
     )

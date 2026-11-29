@@ -77,6 +77,7 @@ def write(
     emitted_switches: set[int] = set()
     has_switch_condition = False
     regions: list[list[str]] = []
+    curves: dict[tuple[float, ...], int] = {}
     slot_groups = {g.name: g for g in instrument.body.groups}
     for i, slot in enumerate(instrument.body.slots):
         group = slot_groups.get(slot.group)
@@ -94,6 +95,7 @@ def write(
             victims,
             controllers,
             bend_control,
+            curves,
             sequence_counter,
             variation_response == 'portable_seeded',
             issues,
@@ -183,6 +185,9 @@ def write(
                 global_lines.append(f'sw_default={key}')
     if control_lines:
         lines.extend(['', '<control>', *control_lines])
+    for values, index in curves.items():
+        lines.extend(['', '<curve>', f'curve_index={index}'])
+        lines.extend(f'v{i:03d}={_number_text(v)}' for i, v in enumerate(values))
     if global_lines:
         lines.extend(['', '<global>', *global_lines])
     if bend_control is not None and not any(
@@ -269,6 +274,7 @@ def _region(
     victims: dict[str, tuple[int, enums.ChokeMode]],
     controllers: dict[str, int],
     bend_control: str | None,
+    curves: dict[tuple[float, ...], int],
     sequence_counter: Literal['reject', 'all_note_ons'],
     seeded_variation: bool,
     issues: list[UnimplementedFeature],
@@ -390,6 +396,7 @@ def _region(
             generators,
             controllers,
             bend_control,
+            curves,
         )
         if o not in filters
     )
@@ -440,6 +447,7 @@ def _diagnose_omitted_slot(
         generators,
         controllers,
         bend_control,
+        {},
     )
     _slot_issues(slot, path, issues, generators)
 
@@ -1848,6 +1856,7 @@ def _pitch_modulation_export(
     slot: SampleSlot,
     controllers: dict[str, int],
     bend_control: str | None,
+    curves: dict[tuple[float, ...], int],
 ) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
     target = modulation.Target(name='processing', parameter='tuning_cents')
     routes = [r for r in slot.modulation.routes if r.target == target]
@@ -1861,6 +1870,7 @@ def _pitch_modulation_export(
         return {}, [], set()
     values: dict[str, str] = {}
     generators: set[str] = set()
+    pending_curves = curves.copy()
     for route in routes:
         if (
             route.operation != modulation.Operation.add
@@ -1872,7 +1882,7 @@ def _pitch_modulation_export(
             if bend is not None:
                 values.update(bend)
                 continue
-        if cc := _pitch_cc_export(slot, route, controllers):
+        if cc := _pitch_cc_export(slot, route, controllers, pending_curves):
             if values.keys() & cc.keys():
                 return {}, [], set()
             values.update(cc)
@@ -1935,6 +1945,7 @@ def _pitch_modulation_export(
         not in slot.modulation.parameters
     ):
         return {}, [], set()
+    curves.update(pending_curves)
     return values, routes, generators
 
 
@@ -1980,7 +1991,10 @@ def _pitch_bend_export(
 
 
 def _pitch_cc_export(
-    slot: SampleSlot, route: modulation.Route, controllers: dict[str, int]
+    slot: SampleSlot,
+    route: modulation.Route,
+    controllers: dict[str, int],
+    curves: dict[tuple[float, ...], int],
 ) -> dict[str, str] | None:
     binding = next((b for b in slot.bindings if b.name == route.source), None)
     if (
@@ -1997,15 +2011,26 @@ def _pitch_cc_export(
     candidates = range(4) if len(route.points) == 2 else range(4, 7)
     for curve in candidates:
         depth = route.points[0 if curve in (2, 3, 6) else -1].amount
-        if not 0 < abs(depth) <= 12000 or pitch_cc_points(depth, curve) != route.points:
-            continue
-        values = {f'pitch_oncc{number}': _number_text(depth)}
-        if curve:
-            values[f'pitch_curvecc{number}'] = str(curve)
-        if milliseconds:
-            values[f'pitch_smoothcc{number}'] = str(milliseconds.numerator)
-        return values
-    return None
+        if 0 < abs(depth) <= 12000 and pitch_cc_points(depth, curve) == route.points:
+            break
+    else:
+        if len(route.points) != 128 or any(
+            p.input != i / 127 or abs(p.amount) > 120000
+            for i, p in enumerate(route.points)
+        ):
+            return None
+        levels = tuple(p.amount for p in route.points)
+        curve = curves.get(levels, len(curves) + 7)
+        if curve > 255:
+            return None
+        curves[levels] = curve
+        depth = 1.0
+    values = {f'pitch_oncc{number}': _number_text(depth)}
+    if curve:
+        values[f'pitch_curvecc{number}'] = str(curve)
+    if milliseconds:
+        values[f'pitch_smoothcc{number}'] = str(milliseconds.numerator)
+    return values
 
 
 def _event_source(
@@ -2129,10 +2154,11 @@ def _modulation_opcodes(
     generators: set[str],
     controllers: dict[str, int],
     bend_control: str | None,
+    curves: dict[tuple[float, ...], int],
 ) -> list[Opcode]:
     supported: list[modulation.Route] = []
     pitch, pitch_routes, pitch_generators = _pitch_modulation_export(
-        document, slot, controllers, bend_control
+        document, slot, controllers, bend_control, curves
     )
     volume, volume_routes, volume_generators = _amplitude_lfo_export(document, slot)
     generators.update(pitch_generators, volume_generators)

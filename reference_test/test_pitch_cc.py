@@ -1,4 +1,5 @@
 from pathlib import Path
+from shutil import copyfile
 
 import harness
 import numpy as np
@@ -10,22 +11,26 @@ from middy.messages import ControlChange, NoteOn
 from ufor.interface import ScoreReference
 from ufor.samples import trace
 
+from safaz.exporter import write
 from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
 
 
+@pytest.mark.parametrize('custom', [False, True], ids=['predefined', 'custom'])
 def test_pitch_cc_curve_matches_held_sfizz_and_resumes_a_portable_ramp(
     reference_paths: tuple[Path, Path, Path, Path],
+    custom: bool,
 ) -> None:
     _, executable, _, output = reference_paths
-    folder = output / 'pitch-cc-curve'
+    folder = output / f'pitch-cc-curve-{custom}'
     note = harness.Note(tick=11)
     case = harness.Case(name='unity', notes=[note], end_tick=2500, source_channels=1)
     harness.create_inputs(case, folder)
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
         sfz.read_text()
-        + '\npitch_oncc1=800 pitch_curvecc1=4 pitch_smoothcc1=8\n'
+        + f'\npitch_oncc1=800 pitch_curvecc1={7 if custom else 4} pitch_smoothcc1=8\n'
+        + ('<curve> curve_index=7 v000=-0.5 v064=0.75 v127=0.25\n' if custom else '')
         + '<control> set_cc1=32\n'
     )
     rate = harness.RATE
@@ -66,7 +71,12 @@ def test_pitch_cc_curve_matches_held_sfizz_and_resumes_a_portable_ramp(
     part = np.arange(onset, rate)
     # The curve is piecewise linear between the 128 MIDI levels.
     wheel = 32 + (96 - 32) * np.clip((part - changed) / 384, 0, 1)
-    cents = np.interp(wheel, np.arange(128), 800 * (np.arange(128) / 127) ** 2)
+    values = (
+        np.interp(np.arange(128), [0, 64, 127], [-0.5, 0.75, 0.25])
+        if custom
+        else (np.arange(128) / 127) ** 2
+    )
+    cents = np.interp(wheel, np.arange(128), 800 * values)
     position = np.concatenate(([0.0], np.cumsum(2 ** (cents[:-1] / 1200))))
     expected = np.zeros((rate, 2))
     expected[onset:] = (
@@ -95,3 +105,15 @@ def test_pitch_cc_curve_matches_held_sfizz_and_resumes_a_portable_ramp(
     assert reference[end, 0] - reference[start, 0] == pytest.approx(
         expected[end, 0] - expected[start, 0], abs=harness.PCM_ERROR
     )
+    if custom:
+        exported = write(document, midi_binding=imported.binding)
+        assert exported.complete, exported.unimplemented
+        round_trip = output / 'pitch-cc-custom-export'
+        round_trip.mkdir()
+        for name in (sample.name, 'performance.mid'):
+            copyfile(folder / name, round_trip / name)
+        (round_trip / sfz.name).write_text(exported.contents)
+        rendered = harness.render_reference(executable, round_trip, 256)
+        assert rendered[end, 0] - rendered[start, 0] == pytest.approx(
+            expected[end, 0] - expected[start, 0], abs=harness.PCM_ERROR
+        )

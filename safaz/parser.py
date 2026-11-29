@@ -46,12 +46,13 @@ def parse(
     if include_loader is not None:
         text, source_lines = _expand_includes(text, source_name, include_loader)
     metadata, slots, metadata_issues = _metadata(text)
-    regions, control_opcodes, issues = _parse(text)
+    regions, control_opcodes, curves, issues = _parse(text)
     if not regions and not issues:
         raise ValueError('SFZ file contains no regions')
     return SfzSource(
         regions=regions,
         control_opcodes=control_opcodes,
+        curves=curves,
         instrument_metadata=metadata or {},
         slot_metadata=slots,
         unimplemented=[
@@ -188,7 +189,12 @@ def _locate_feature(
 
 def _parse(
     text: str,
-) -> tuple[list[ParsedRegion], list[ParsedOpcode], list[UnimplementedFeature]]:
+) -> tuple[
+    list[ParsedRegion],
+    list[ParsedOpcode],
+    list[list[ParsedOpcode]],
+    list[UnimplementedFeature],
+]:
     unimplemented: list[UnimplementedFeature] = []
     text = BLOCK_COMMENT.sub(_blank_comment, text)
     text = LINE_COMMENT.sub('', text)
@@ -207,6 +213,7 @@ def _parse(
     region_opcodes: list[ParsedOpcode] = []
     regions: list[ParsedRegion] = []
     control_opcodes: list[ParsedOpcode] = []
+    curves: list[list[ParsedOpcode]] = []
     variables: dict[str, str] = {}
     next_definition = 0
 
@@ -248,6 +255,8 @@ def _parse(
             finish_region()
             current = header.lower()
             current_line = line
+            if current == 'curve':
+                curves.append([])
             if header_support(current) != Support.supported:
                 unimplemented.append(
                     UnimplementedFeature(
@@ -287,6 +296,8 @@ def _parse(
             column=column,
         )
         if header_support(current) != Support.supported:
+            if current == 'curve':
+                curves[-1].append(item)
             _add_unimplemented(
                 unimplemented,
                 item,
@@ -329,7 +340,7 @@ def _parse(
             region_opcodes.append(item)
 
     finish_region()
-    return regions, control_opcodes, unimplemented
+    return regions, control_opcodes, curves, unimplemented
 
 
 def _add_unimplemented(

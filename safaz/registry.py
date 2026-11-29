@@ -242,7 +242,8 @@ def support_table() -> str:
         'Export with the MIDI binding preserves the verified bend curve.',
         '`pitch_cc_response="portable_ramp"` accepts `pitch_onccN` with '
         'the shared MIDI binding, predefined curves 0–6, and integer smoothing '
-        'times in milliseconds. Custom curve tables and CC steps retain diagnostics.',
+        'times in milliseconds. It also resolves sparse `<curve>` tables '
+        'for pitch CCs. CC steps retain diagnostics.',
         '',
         '`set_ccN` imports under `<control>` as a named-control default, '
         'including sustain for CC 64. It remains classified as '

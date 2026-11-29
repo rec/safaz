@@ -133,9 +133,41 @@ def test_pitch_cc_preserves_curve_and_smoothing_through_export(curve: int) -> No
     assert restored.instrument.body.settings.controls['cc-10'].default == default
 
 
-def test_pitch_cc_does_not_use_a_predefined_curve_that_was_overridden() -> None:
+def test_sparse_pitch_cc_curves_keep_sfizz_indexing_and_round_trip() -> None:
+    original = compile_modulation(
+        '<curve> v064=0.25\n'
+        '<curve> curve_index=1 v000=-0.5 v064=0.4 v064=0.75\n'
+        '<curve> v064=0.9\n'
+        '<region> sample=a.wav loop_mode=one_shot pitch_oncc1=900 pitch_curvecc1=1 '
+        'pitch_oncc2=900 pitch_curvecc2=1 pitch_oncc3=300 pitch_curvecc3=7 '
+        'pitch_oncc4=100 pitch_curvecc4=8 amp_veltrack=0',
+        document=True,
+        midi=True,
+        pitch_cc='portable_ramp',
+    )
+    assert original.complete and original.instrument is not None
+    slot = original.instrument.body.slots[0]
+    measured = modulation.evaluate(
+        slot.modulation,
+        {
+            f'pitch-cc-{number}': modulation.SourceValue(value=value)
+            for number, value in [(1, 64 / 127), (2, 1), (3, 32 / 127), (4, 0.5)]
+        },
+    )
+    assert measured[0].value == pytest.approx(900 * 0.75 + 900 + 300 * 0.125 + 50)
+    exported = exporter.write(original.instrument, midi_binding=original.binding)
+    assert exported.complete, exported.unimplemented
+    assert exported.contents.count('<curve>') == 2
+    restored = compile_modulation(
+        exported.contents, document=True, midi=True, pitch_cc='portable_ramp'
+    )
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[0].modulation == slot.modulation
+
+
+def test_invalid_pitch_cc_curve_does_not_fall_back_to_a_predefined_curve() -> None:
     result = compile_modulation(
-        '<curve> curve_index=1 v000=0 v127=0.5\n'
+        '<curve> curve_index=1 v000=0 v127=nan\n'
         '<region> sample=a.wav pitch_oncc1=900 pitch_curvecc1=1 pitch_oncc2=300 '
         'amp_veltrack=0',
         document=True,
@@ -146,7 +178,7 @@ def test_pitch_cc_does_not_use_a_predefined_curve_that_was_overridden() -> None:
     assert [r.name for r in result.instrument.body.slots[0].modulation.routes] == [
         'pitch-cc-2'
     ]
-    assert any('custom curves' in i.reason for i in result.unimplemented)
+    assert any('invalid curve' in i.reason for i in result.unimplemented)
 
 
 @pytest.mark.parametrize(
