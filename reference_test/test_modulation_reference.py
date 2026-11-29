@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from shutil import copyfile
 
 import expectations
 import harness
@@ -16,19 +17,23 @@ from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
 
 
-def test_numbered_lfo_shifts_both_filter_cutoffs_in_cents(
+@pytest.mark.parametrize('resonance', [False, True], ids=['cutoff', 'cutoff-and-q'])
+def test_numbered_lfo_modulates_both_filters(
+    resonance: bool,
     reference_paths: tuple[Path, Path, Path, Path],
 ) -> None:
     _, executable, _, output = reference_paths
     rate = harness.RATE
     note = harness.Note(tick=11)
     case = harness.Case(name='unity', notes=[note], end_tick=2500)
-    folder = output / 'numbered-filter-cutoff'
+    folder = output / f'numbered-filter-resonance-{resonance}'
     harness.create_inputs(case, folder)
     sfz = folder / 'instrument.sfz'
+    base_sfz = sfz.read_text()
     sfz.write_text(
-        sfz.read_text() + '\ncutoff=900 cutoff2=3600 fil_type=lpf_2p fil2_type=lpf_2p '
+        base_sfz + '\ncutoff=900 cutoff2=3600 fil_type=lpf_2p fil2_type=lpf_2p '
         'lfo1_phase=0.25 lfo1_cutoff=1200 lfo1_cutoff2=-1200\n'
+        + ('lfo1_resonance=6 lfo1_resonance2=12\n' if resonance else '')
     )
     sample = folder / 'a.wav'
     source = np.column_stack(
@@ -63,13 +68,23 @@ def test_numbered_lfo_shifts_both_filter_cutoffs_in_cents(
         ],
         seed=0,
     ).actions
-    response = float(
-        abs(transfer(FilterSpec(response='lpf_2p'), 1800, np.array([1500]), rate)[0])
+    response = np.prod(
+        [
+            abs(
+                transfer(
+                    FilterSpec(response='lpf_2p', resonance=d),
+                    1800,
+                    np.array([1500]),
+                    rate,
+                )[0]
+            )
+            for d in ((6, 12) if resonance else (0, 0))
+        ]
     )
     expected = (
         0.125
         / np.sqrt(2)
-        * response**2
+        * response
         * harness.MASTER_GAIN
         * harness.authored_pan_gains(case)[0]
     )
@@ -84,6 +99,17 @@ def test_numbered_lfo_shifts_both_filter_cutoffs_in_cents(
             expected, abs=harness.PCM_ERROR
         )
     reference = harness.render_reference(executable, folder, 256)
+    if resonance:
+        static = output / 'numbered-filter-static-control'
+        static.mkdir()
+        copyfile(sample, static / sample.name)
+        copyfile(folder / 'performance.mid', static / 'performance.mid')
+        (static / sfz.name).write_text(
+            base_sfz + '\ncutoff=1800 cutoff2=1800 fil_type=lpf_2p fil2_type=lpf_2p '
+            'resonance=6 resonance2=12\n'
+        )
+        control = harness.render_reference(executable, static, 256)
+        expected = float(np.sqrt(np.mean(control[window, 0] ** 2)))
     assert np.sqrt(np.mean(reference[window, 0] ** 2)) == pytest.approx(
         expected, abs=harness.PCM_ERROR
     )

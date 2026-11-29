@@ -208,7 +208,8 @@ def support_table() -> str:
         'Numbered `lfoN_pitch` and `lfoN_volume` routes use the same explicit '
         'waveform choice with an SFZ 2 triangle default, authored phase and '
         'fixed timing. `lfoN_cutoff` and `lfoN_cutoff2` target supported '
-        'static filters with the numbered waveform profile. One oscillator '
+        'static filters with the numbered waveform profile. `lfoN_resonance` '
+        'and `lfoN_resonance2` map resonance modulation to Q. One oscillator '
         'can drive multiple destinations. '
         'Other numbered destinations and oscillator modifiers retain diagnostics.',
         '',
@@ -953,10 +954,14 @@ TEMPLATES = {
     if any(c in k for c in 'NX*')
 }
 NUMBERED_LFO = re.compile(
-    r'lfo(\d+)_(freq\w*|phase\w*|delay\w*|fade\w*|wave\d*|pitch\w*|volume\w*|cutoff\w*|'
+    r'lfo(\d+)_(freq\w*|phase\w*|delay\w*|fade\w*|wave\d*|pitch\w*|volume\w*|'
+    r'cutoff\w*|resonance\w*|'
     r'beats\w*|steps|step\d+\w*|count|offset\d*|ratio\d*|scale\d*)'
 )
 NUMBERED_LFO_FIELDS = {
+    'resonance',
+    'resonance1',
+    'resonance2',
     'cutoff',
     'cutoff1',
     'cutoff2',

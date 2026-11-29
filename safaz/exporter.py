@@ -1388,12 +1388,17 @@ def _filter_opcodes(
     ):
         for index, (filter, _) in enumerate(filters):
             prefix = 'fil2' if index else 'fil'
-            tracking, routes, references = _filter_cutoff_opcodes(
-                slot, filter, prefix, output_rate
-            )
-            values.update(tracking)
-            exported_routes.extend(routes)
-            generators.update(references)
+            for resonance in (False, True):
+                tracking, routes, references = _filter_modulation_opcodes(
+                    slot,
+                    filter,
+                    prefix,
+                    output_rate,
+                    resonance=resonance,
+                )
+                values.update(tracking)
+                exported_routes.extend(routes)
+                generators.update(references)
     return (
         [Opcode(name=n, value=v) for n, v in values.items()],
         exported_routes,
@@ -1401,37 +1406,45 @@ def _filter_opcodes(
     )
 
 
-def _filter_cutoff_opcodes(
+def _filter_modulation_opcodes(
     slot: SampleSlot,
     filter: processing.ResonantFilter,
     prefix: str,
     output_rate: float,
+    *,
+    resonance: bool,
 ) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
-    target = modulation.Target(name=f'filter-{filter.name}', parameter='cutoff_hz')
+    target = modulation.Target(
+        name=f'filter-{filter.name}', parameter='q' if resonance else 'cutoff_hz'
+    )
     routes = [r for r in slot.modulation.routes if r.target == target]
     if not routes:
         return {}, [], set()
     generators: set[str] = set()
     values: dict[str, str] = {}
     bounds: dict[str, tuple[float, float]] = {}
-    cutoff = filter.cutoff_hz
-    low = high = cutoff
-    upper = cutoff_limit(output_rate)
+    base = filter.q if resonance else filter.cutoff_hz
+    low = high = base
+    floor, upper = (0.001, 1000) if resonance else (1, cutoff_limit(output_rate))
     for route in routes:
         minimum = min(p.amount for p in route.points)
         maximum = max(p.amount for p in route.points)
-        if not 1 <= cutoff * minimum <= cutoff * maximum <= upper:
+        if not floor <= base * minimum <= base * maximum <= upper:
             return {}, [], set()
-        if (key := _filter_key_tracking(slot, route)) is not None:
+        if not resonance and (key := _filter_key_tracking(slot, route)) is not None:
             tracking, center = key
             values[f'{prefix}_keytrack'] = str(tracking)
             values[f'{prefix}_keycenter'] = str(center)
             kind = 'key'
         elif route.source.startswith('numbered-lfo-'):
-            destination = 'cutoff' if prefix == 'fil' else 'cutoff2'
+            destination = (
+                ('resonance' if prefix == 'fil' else 'resonance2')
+                if resonance
+                else ('cutoff' if prefix == 'fil' else 'cutoff2')
+            )
             if (
                 lfo := _numbered_lfo_export(
-                    slot, route, output_rate, cutoff=destination
+                    slot, route, output_rate, filter_destination=destination
                 )
             ) is None:
                 return {}, [], set()
@@ -1439,6 +1452,8 @@ def _filter_cutoff_opcodes(
             values.update(opcodes)
             generators.add(reference)
             kind = route.source
+        elif resonance:
+            return {}, [], set()
         elif _filter_exponential_route(route):
             if slot.trigger != enums.TriggerKind.start:
                 return {}, [], set()
@@ -1478,15 +1493,15 @@ def _filter_cutoff_opcodes(
             minimum, maximum = bounds[kind]
             low *= minimum
             high *= maximum
-    if not 1 <= low <= high <= upper:
+    if not floor <= low <= high <= upper:
         return {}, [], set()
     parameter = modulation.Parameter(
         target=target,
-        unit=modulation.Unit.hz,
+        unit=modulation.Unit.ratio if resonance else modulation.Unit.hz,
         scope=Scope.voice,
-        minimum=min(cutoff, low),
-        maximum=max(cutoff, high),
-        default=cutoff,
+        minimum=min(base, low),
+        maximum=max(base, high),
+        default=base,
     )
     if parameter not in slot.modulation.parameters:
         return {}, [], set()
@@ -1613,7 +1628,8 @@ def _lfo_export(
     prefix: str,
     output_rate: float,
     *,
-    cutoff: Literal['cutoff', 'cutoff2'] | None = None,
+    filter_destination: Literal['cutoff', 'cutoff2', 'resonance', 'resonance2']
+    | None = None,
 ) -> tuple[dict[str, str], str, float] | None:
     numbered = prefix.startswith('lfo')
     if (
@@ -1638,7 +1654,7 @@ def _lfo_export(
         return None
     negative, positive = (p.amount for p in route.points)
     volume = numbered and route.target.parameter == 'amplitude'
-    if prefix == 'pitchlfo' or (numbered and not volume and cutoff is None):
+    if prefix == 'pitchlfo' or (numbered and not volume and filter_destination is None):
         limit = 12000 if numbered else 1200
         if (
             route.operation != modulation.Operation.add
@@ -1657,17 +1673,20 @@ def _lfo_export(
         ):
             return None
         is_gain = prefix == 'amplfo' or volume
-        base, scale = (10, 20) if is_gain else (2, 1200)
+        resonance = filter_destination in ('resonance', 'resonance2')
+        base, scale = (10, 20) if is_gain or resonance else (2, 1200)
         low, high = (
             (-144, 48)
             if volume
             else (-10, 10)
             if is_gain
             else (-12000, 12000)
-            if cutoff
+            if filter_destination and not resonance
+            else (0, 96)
+            if resonance
             else (-1200, 1200)
         )
-        logarithm = math.log10 if is_gain else math.log2
+        logarithm = math.log10 if base == 10 else math.log2
         estimate = scale * (logarithm(positive) - logarithm(negative)) / 2
         depth = next(
             (
@@ -1706,7 +1725,9 @@ def _lfo_export(
     values = lfo_values(body, prefix, output_rate, extent=extent)
     if values is None:
         return None
-    suffix = cutoff or ('volume' if volume else 'pitch' if numbered else 'depth')
+    suffix = filter_destination or (
+        'volume' if volume else 'pitch' if numbered else 'depth'
+    )
     return (
         values | {f'{prefix}_{suffix}': _number_text(depth)},
         binding.reference,
@@ -1719,7 +1740,8 @@ def _numbered_lfo_export(
     route: modulation.Route,
     output_rate: float,
     *,
-    cutoff: Literal['cutoff', 'cutoff2'] | None = None,
+    filter_destination: Literal['cutoff', 'cutoff2', 'resonance', 'resonance2']
+    | None = None,
 ) -> tuple[dict[str, str], str] | None:
     number = route.source.removeprefix('numbered-lfo-')
     if (
@@ -1736,7 +1758,11 @@ def _numbered_lfo_export(
     ):
         return None
     prefix = f'lfo{number}'
-    if (lfo := _lfo_export(slot, route, prefix, output_rate, cutoff=cutoff)) is None:
+    if (
+        lfo := _lfo_export(
+            slot, route, prefix, output_rate, filter_destination=filter_destination
+        )
+    ) is None:
         return None
     values, reference, _ = lfo
     if values.get(f'{prefix}_wave') == '12':

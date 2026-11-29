@@ -1129,6 +1129,66 @@ def test_numbered_cutoff_lfos_round_trip_independent_filters_and_shared_source()
     assert restored.instrument.body.slots[0].modulation == slot.modulation
 
 
+def test_numbered_resonance_routes_round_trip_with_independent_cutoff() -> None:
+    text = (
+        '<global> lfo1_phase=0.125 lfo1_resonance1=12 lfo1_resonance2=6\n'
+        '<region> sample=audio/glass.wav cutoff=1000 cutoff2=5000 '
+        'resonance=3 resonance2=8 lfo1_cutoff=300 amp_veltrack=0'
+    )
+    original = _compile(
+        text, filter_response='sfizz_rbj', filter_lfo_response='sfizz_waveforms'
+    )
+    assert original.complete and original.instrument is not None
+    slot = original.instrument.body.slots[0]
+    values = modulation.evaluate(
+        slot.modulation, {'numbered-lfo-1': modulation.SourceValue(value=0.5)}
+    )
+    assert {
+        v.target.name: v.value for v in values if v.target.parameter == 'q'
+    } == pytest.approx(
+        {
+            'filter-sfz-filter-1': 10 ** (9 / 20),
+            'filter-sfz-filter-2': 10 ** (11 / 20),
+        }
+    )
+    exported = exporter.write(original.instrument)
+    assert exported.complete, exported.unimplemented
+    assert exported.contents.count('lfo1_freq=') == 1
+    assert (
+        'lfo1_resonance=12' in exported.contents
+        and 'lfo1_resonance2=6' in exported.contents
+    )
+    restored = _compile(
+        exported.contents,
+        filter_response='sfizz_rbj',
+        filter_lfo_response='sfizz_waveforms',
+    )
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[0].modulation == slot.modulation
+
+
+def test_numbered_resonance_overflow_keeps_cutoff_modulation() -> None:
+    result = _compile(
+        '<global> lfo1_phase=0.125 lfo1_resonance=15\n'
+        '<region> sample=audio/glass.wav cutoff=1000 resonance=40 '
+        'lfo2_resonance=15 lfo1_cutoff=300',
+        filter_response='sfizz_rbj',
+        filter_lfo_response='sfizz_waveforms',
+    )
+    assert result.instrument is not None
+    slot = result.instrument.body.slots[0]
+    assert [
+        r.target.parameter
+        for r in slot.modulation.routes
+        if r.source.startswith('numbered-lfo-')
+    ] == ['cutoff_hz']
+    assert [
+        (i.location.opcode, i.location.line)
+        for i in result.unimplemented
+        if isinstance(i.location, SfzLocation)
+    ] == [('lfo1_resonance', 1), ('lfo2_resonance', 2)]
+
+
 def test_combined_numbered_cutoff_overflow_retains_valid_pitch_route() -> None:
     result = _compile(
         '<global> lfo1_freq=2 lfo1_cutoff=700\n'

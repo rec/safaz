@@ -12,7 +12,7 @@ Pitch LFOs require `pitch_lfo_response="sfizz_parabolic"`. Fixed frequency (0-20
 
 Amplitude LFOs require `amplitude_lfo_response="sfizz_parabolic"`. Signed depth (-10 to 10 dB) becomes multiplicative gain, including velocity gain. Delay and fade shape the parabolic signal before dB-to-gain conversion. Export recognizes the exact shape with or without a representable velocity gain route. Other triggers remain diagnosed.
 The `sfizz_waveforms` option on each LFO response handles explicit sfizz `fillfo_wave`, `pitchlfo_wave` and `amplfo_wave` values 0–7. This includes bipolar triangle, parabolic, ramp and saw, and unipolar pulses. The `portable_seeded` LFO option also accepts wave 12 with initial silence and seeded half-cycle sample-and-hold.
-Numbered `lfoN_pitch` and `lfoN_volume` routes use the same explicit waveform choice with an SFZ 2 triangle default, authored phase and fixed timing. `lfoN_cutoff` and `lfoN_cutoff2` target supported static filters with the numbered waveform profile. One oscillator can drive multiple destinations. Other numbered destinations and oscillator modifiers retain diagnostics.
+Numbered `lfoN_pitch` and `lfoN_volume` routes use the same explicit waveform choice with an SFZ 2 triangle default, authored phase and fixed timing. `lfoN_cutoff` and `lfoN_cutoff2` target supported static filters with the numbered waveform profile. `lfoN_resonance` and `lfoN_resonance2` map resonance modulation to Q. One oscillator can drive multiple destinations. Other numbered destinations and oscillator modifiers retain diagnostics.
 
 Pitch bend requires an explicit MIDI binding and `pitch_bend_response="sfizz_symmetric"`. `bend_up` and `bend_down` map signed cents with center zero; the bottom two MIDI wheel values share the negative endpoint, matching sfizz. Unsmoothed continuous bend (`bend_smooth=0`, `bend_step=1`) is supported. Other smoothing, steps, nonordinary triggers and mixed channel ranges remain diagnosed. No bend is added to instruments without explicit bend declarations.
 Export with the MIDI binding preserves the verified bend curve.
@@ -285,8 +285,8 @@ Static stereo `width` and `position` use the mathematical sfizz pan law. Input p
 | Opcode | `lfoN_pan` | SFZ v2 | new_model |
 | Opcode | `lfoN_phase` | SFZ v2 | ambiguous |
 | Opcode | `lfoN_pitch` | SFZ v2 | ambiguous |
-| Opcode | `lfoN_resonance` | SFZ v2 | new_model |
-| Opcode | `lfoN_resonance2` | SFZ v2 | new_model |
+| Opcode | `lfoN_resonance` | SFZ v2 | ambiguous |
+| Opcode | `lfoN_resonance2` | SFZ v2 | ambiguous |
 | Opcode | `lfoN_smooth` | SFZ v2 | new_model |
 | Opcode | `lfoN_steps` | SFZ v2 | new_model |
 | Opcode | `lfoN_stepX` | SFZ v2 | new_model |

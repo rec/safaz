@@ -253,6 +253,14 @@ cutoff bounds, the affected filter keeps its static cutoff and each removed
 route receives a diagnostic. Other destinations of a shared oscillator can
 continue to run.
 
+`lfoN_resonance` (also spelled `lfoN_resonance1`) and `lfoN_resonance2`
+use the same profiles for first- and second-filter resonance. Depth is
+0–96 dB. The oscillator's signed output modulates Q by
+`10^(depth * signal / 20)`. Safaz checks the combined Q range against the
+pinned filter's unclamped range of 0.001–1000. An out-of-range Q group
+retains static resonance and reports the removed routes. Cutoff and Q can
+share an oscillator and are checked independently.
+
 `fillfo_freq` imports fixed frequency from 0 to 20 Hz; `fillfo_depth` imports
 signed depth from -1200 to 1200 cents. Both default to zero, which makes the
 LFO inactive without creating an envelfo. Both waveforms start at zero rising

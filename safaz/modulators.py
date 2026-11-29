@@ -69,7 +69,11 @@ def numbered_lfos(
     numbered = [d for n, d in declarations.items() if NUMBERED_LFO.fullmatch(n)]
     for declaration in sorted(numbered, key=lambda d: (d.line, d.column)):
         if match := NUMBERED_LFO.fullmatch(declaration.opcode):
-            field = {'wave1': 'wave', 'cutoff1': 'cutoff'}.get(match[2], match[2])
+            field = {
+                'wave1': 'wave',
+                'cutoff1': 'cutoff',
+                'resonance1': 'resonance',
+            }.get(match[2], match[2])
             groups.setdefault(int(match[1]), {})[field] = declaration
     result: list[
         tuple[
@@ -92,6 +96,8 @@ def numbered_lfos(
             ('volume', volume_response, 'amplitude_lfo_response', -144, 48),
             ('cutoff', filter_response, 'filter_lfo_response', -12000, 12000),
             ('cutoff2', filter_response, 'filter_lfo_response', -12000, 12000),
+            ('resonance', filter_response, 'filter_lfo_response', 0, 96),
+            ('resonance2', filter_response, 'filter_lfo_response', 0, 96),
         ):
             if (declaration := group.get(field)) is None:
                 continue

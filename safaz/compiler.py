@@ -967,9 +967,14 @@ def _slot(
         control_trigger is None and values.get('trigger', 'attack') == 'attack',
         unimplemented,
     )
-    numbered_cutoffs: dict[str, tuple[ParsedOpcode, modulation.Route]] = {}
+    numbered_filters: dict[str, tuple[ParsedOpcode, modulation.Route]] = {}
     for number, _, depths, _ in numbered:
-        for field, index in (('cutoff', 1), ('cutoff2', 2)):
+        for field, index in (
+            ('cutoff', 1),
+            ('cutoff2', 2),
+            ('resonance', 1),
+            ('resonance2', 2),
+        ):
             if (setting := depths.get(field)) is None:
                 continue
             declaration, depth = setting
@@ -978,25 +983,28 @@ def _slot(
                 _add_unimplemented(
                     unimplemented,
                     declaration,
-                    'SFZ numbered cutoff LFO requires a supported static filter',
+                    f'SFZ numbered {field} LFO requires a supported static filter',
                 )
                 continue
             source = f'numbered-lfo-{number}'
             name = f'{source}-{field}'
-            numbered_cutoffs[name] = (
+            resonance = field.startswith('resonance')
+            base, scale = (10, 20) if resonance else (2, 1200)
+            numbered_filters[name] = (
                 declaration,
                 modulation.Route(
                     name=name,
                     source=source,
                     target=modulation.Target(
-                        name=f'filter-{filter_name}', parameter='cutoff_hz'
+                        name=f'filter-{filter_name}',
+                        parameter='q' if resonance else 'cutoff_hz',
                     ),
                     operation=modulation.Operation.multiply,
                     unit=modulation.Unit.ratio,
                     interpolation=modulation.Interpolation.exponential,
                     points=[
-                        modulation.Point(input=-1, amount=2 ** (-depth / 1200)),
-                        modulation.Point(input=1, amount=2 ** (depth / 1200)),
+                        modulation.Point(input=-1, amount=base ** (-depth / scale)),
+                        modulation.Point(input=1, amount=base ** (depth / scale)),
                     ],
                 ),
             )
@@ -1010,7 +1018,7 @@ def _slot(
         filter_lfo_response,
         filter_wave,
         envelope,
-        numbered_cutoffs,
+        numbered_filters,
         unimplemented,
     )
     parameters.extend(filter_parameters)
@@ -1058,9 +1066,9 @@ def _slot(
             )
             bindings.append(processing.EventBinding(name='velocity', kind='velocity'))
         routes.extend(velocity_routes)
-    retained_cutoffs = [r for r in filter_routes if r.name in numbered_cutoffs]
-    routes.extend(retained_cutoffs)
-    cutoff_sources = {r.source for r in retained_cutoffs}
+    retained_numbered_filters = [r for r in filter_routes if r.name in numbered_filters]
+    routes.extend(retained_numbered_filters)
+    filter_sources = {r.source for r in retained_numbered_filters}
     if key_routes:
         sources.append(
             modulation.Source(name='key', scope='voice', minimum=0, maximum=127)
@@ -1162,7 +1170,7 @@ def _slot(
     numbered_volume = False
     for number, wave, depths, oscillator in numbered:
         source = f'numbered-lfo-{number}'
-        if source not in cutoff_sources and not depths.keys() & {'pitch', 'volume'}:
+        if source not in filter_sources and not depths.keys() & {'pitch', 'volume'}:
             continue
         generators[source] = oscillator
         extent = 2 if wave == 1 else 1
@@ -1700,7 +1708,7 @@ def _filter_tracking_modulation(
     filter_lfo_response: FilterLfoResponse,
     filter_wave: int | None,
     envelope: envelfo.Envelope | None,
-    numbered_cutoffs: dict[str, tuple[ParsedOpcode, modulation.Route]],
+    numbered_filters: dict[str, tuple[ParsedOpcode, modulation.Route]],
     unimplemented: list[UnimplementedFeature],
 ) -> tuple[list[modulation.Parameter], list[modulation.Route]]:
     parameters: list[modulation.Parameter] = []
@@ -1830,49 +1838,59 @@ def _filter_tracking_modulation(
                 is not None
             ):
                 candidates.append(lfo_route)
-        if filter is not None:
-            candidates.extend(
-                r
-                for _, r in numbered_cutoffs.values()
-                if r.target.name == f'filter-{filter.name}'
-            )
-        if filter is None or not candidates:
+        if filter is None:
             continue
-        low = high = filter.cutoff_hz
-        for route in candidates:
-            low *= min(p.amount for p in route.points)
-            high *= max(p.amount for p in route.points)
-        if not 1 <= low <= high <= upper:
-            for route in candidates:
-                name = (
-                    track_name
-                    if route.source == 'key'
-                    else velocity_name
-                    if route.source == 'velocity'
-                    else 'fileg_depth'
-                    if route.source == 'filter-envelope'
-                    else 'fillfo_depth'
+        numbered = [
+            r
+            for _, r in numbered_filters.values()
+            if r.target.name == f'filter-{filter.name}'
+        ]
+        candidates.extend(r for r in numbered if r.target.parameter == 'cutoff_hz')
+        resonance = [r for r in numbered if r.target.parameter == 'q']
+        for group, base, floor, ceiling, unit, label in (
+            (candidates, filter.cutoff_hz, 1, upper, modulation.Unit.hz, 'cutoff'),
+            (resonance, filter.q, 0.001, 1000, modulation.Unit.ratio, 'resonance'),
+        ):
+            if not group:
+                continue
+            low = high = base
+            for route in group:
+                low *= min(p.amount for p in route.points)
+                high *= max(p.amount for p in route.points)
+            if not floor <= low <= high <= ceiling:
+                for route in group:
+                    name = (
+                        track_name
+                        if route.source == 'key'
+                        else velocity_name
+                        if route.source == 'velocity'
+                        else 'fileg_depth'
+                        if route.source == 'filter-envelope'
+                        else 'fillfo_depth'
+                    )
+                    declaration = (
+                        numbered_filters[route.name][0]
+                        if route.name in numbered_filters
+                        else declarations[name]
+                    )
+                    _add_unimplemented(
+                        unimplemented,
+                        declaration,
+                        f'Combined SFZ {label} modulation exceeds the verified '
+                        'unclamped filter range; retaining only the static filter',
+                    )
+                continue
+            parameters.append(
+                modulation.Parameter(
+                    target=group[0].target,
+                    unit=unit,
+                    scope=Scope.voice,
+                    minimum=min(base, low),
+                    maximum=max(base, high),
+                    default=base,
                 )
-                _add_unimplemented(
-                    unimplemented,
-                    numbered_cutoffs[route.name][0]
-                    if route.name in numbered_cutoffs
-                    else declarations[name],
-                    'Combined SFZ cutoff modulation exceeds the verified '
-                    'unclamped filter range; retaining only the static filter',
-                )
-            continue
-        parameters.append(
-            modulation.Parameter(
-                target=candidates[0].target,
-                unit=modulation.Unit.hz,
-                scope=Scope.voice,
-                minimum=min(filter.cutoff_hz, low),
-                maximum=max(filter.cutoff_hz, high),
-                default=filter.cutoff_hz,
             )
-        )
-        routes.extend(candidates)
+            routes.extend(group)
     return parameters, routes
 
 
