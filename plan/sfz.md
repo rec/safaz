@@ -97,7 +97,18 @@ claim support.
   amplitude, and EQ. Fixed linear amplitude-envelope replacement is
   qualified for note, pedal, and choke release, including release before
   sustain. Shaped stages and signed amplitude remain open.
-- **Articulation history and retirement.** Repeated-note masking still needs
+- **Articulation history and retirement.** The pinned repeated-note fixture
+  verifies that `note_polyphony=1` counts matching voices by group and key.
+  With default masking or `note_selfmask=on`, a louder voice survives a
+  quieter repeat even when the count exceeds the limit. A later repeat that
+  can mask the quiet voice retires it. With `note_selfmask=off`, the oldest
+  matching voice and its sibling layer in another group retire together.
+  With a limit of two and both voices eligible, masking retires the quieter
+  voice and the disabled mode retires the older voice. A different key in the
+  same group continues through both modes. The
+  planner needs per-key occupancy, velocity-ranked victim selection,
+  sibling-layer retirement, and a release tail for the selected voices.
+  Equal-velocity ties and interaction with group limits still need
   qualification. The latest-key velocity profile reproduces pinned sfizz's
   physical-release layer selection for overlapping notes within one part.
   Logical release when only another compatible attack voice survives also
