@@ -13,3 +13,7 @@ add_subdirectory("${SFIZZ_SOURCE}" sfizz)
 add_executable(envelope_probe main.cpp)
 target_compile_features(envelope_probe PRIVATE cxx_std_17)
 target_link_libraries(envelope_probe PRIVATE sfizz::internal)
+
+add_executable(midi_pressure_probe midi_pressure.cpp)
+target_compile_features(midi_pressure_probe PRIVATE cxx_std_17)
+target_link_libraries(midi_pressure_probe PRIVATE sfizz::static)

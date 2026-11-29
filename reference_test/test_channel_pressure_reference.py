@@ -1,0 +1,159 @@
+import subprocess
+from pathlib import Path
+
+import harness
+import mido
+import numpy as np
+import pytest
+import soundfile
+from enge import midi, sample_instrument
+from enge.performance import MidiConverter
+from ufor.assets import RelativeFileLocation
+from ufor.interface import ScoreReference
+from ufor.samples import trace
+
+from safaz.model import SfzMidiBindingRequest
+from safaz.reader import read
+
+
+@pytest.mark.parametrize('trigger', ['attack', 'release_key', 'release'])
+def test_channel_pressure_selects_layers_at_the_trigger_boundary(
+    trigger: str,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    _, _, _, output = reference_paths
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Channel pressure requires the pinned sfizz pressure probe')
+    folder = output / f'channel-pressure-{trigger}'
+    folder.mkdir()
+    attack = (
+        '<region> sample=silent.wav loop_mode=loop_continuous '
+        'loop_start=0 loop_end=1023\n'
+        if trigger == 'release'
+        else ''
+    )
+    path = folder / 'instrument.sfz'
+    path.write_text(
+        '<control> set_cc7=127\n'
+        '<global> key=60 amp_veltrack=0 pitch_keytrack=0\n'
+        + attack
+        + f'<region> sample=pulse.wav trigger={trigger} loop_mode=one_shot '
+        'lochanaft=64 hichanaft=95\n'
+    )
+    rate = harness.RATE
+    silent = np.zeros((rate, 2))
+    pulse = silent.copy()
+    pulse[:1024, 0] = 0.125
+    soundfile.write(folder / 'silent.wav', silent, rate, subtype='PCM_16')
+    soundfile.write(folder / 'pulse.wav', pulse, rate, subtype='PCM_16')
+    performance = mido.MidiFile(type=0, ticks_per_beat=960)
+    track = performance.add_track()
+    track.append(mido.MetaMessage('set_tempo', tempo=500_000))
+    expected = []
+    windows = []
+    for pressure in (None, 63, 64, 95, 96, 127, 0):
+        track.append(
+            mido.Message(
+                'control_change',
+                control=64,
+                value=127 if trigger == 'release' else 0,
+                time=100,
+            )
+        )
+        if trigger != 'attack':
+            track.append(mido.Message('note_on', note=60, velocity=127, time=10))
+        if pressure is not None:
+            track.append(mido.Message('aftertouch', value=pressure, time=10))
+        if trigger == 'attack':
+            track.append(mido.Message('note_on', note=60, velocity=127, time=10))
+        else:
+            track.append(mido.Message('note_off', note=60, time=40))
+        if trigger == 'release':
+            track.append(mido.Message('aftertouch', value=0, time=10))
+            track.append(mido.Message('control_change', control=64, value=0, time=10))
+        frame = 25 * sum(m.time for m in track)
+        windows.append(slice(frame + 64, frame + 512))
+        if pressure in (64, 95):
+            expected.append(frame)
+        if trigger == 'attack':
+            track.append(mido.Message('note_off', note=60, time=60))
+    track.append(mido.Message('control_change', control=1, value=0, time=200))
+    midi_path = folder / 'performance.mid'
+    performance.save(midi_path)
+    compiled = read(
+        path,
+        release_key_response='sfizz_live',
+        logical_release_response='sfizz_note_off',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert compiled.complete and compiled.instrument is not None, compiled.unimplemented
+    assert compiled.binding is not None
+    document = compiled.instrument
+    converter = MidiConverter(
+        source='channel-pressure-test', binding=compiled.binding, instrument=document
+    )
+    events = midi.read_midi(midi_path, converters=[converter]).parts['main']
+    actions = trace.prepare(document.body, events, seed=0).actions
+    assert (
+        sample_instrument.prepare_trace(document.body, events, seed=0).actions
+        == actions
+    )
+    pulse_name = document.body.slots[-1].name
+    assert [
+        a.tick
+        for a in actions
+        if isinstance(a, trace.VoiceStart) and a.template == pulse_name
+    ] == expected
+    assets = {}
+    for asset in document.assets:
+        assert isinstance(asset.location, RelativeFileLocation)
+        assets[asset.name] = soundfile.read(
+            folder / asset.location.path, always_2d=True
+        )[0]
+    prepared = sample_instrument.prepare(document, assets)
+    direct_events = []
+    tick = 0
+    for message in track:
+        tick += message.time
+        if message.type in ('note_on', 'note_off'):
+            kind = 'n' if message.type == 'note_on' else 'f'
+            direct_events.append(
+                f'{25 * tick} {kind} {message.note} {message.velocity}'
+            )
+        elif message.type == 'control_change':
+            direct_events.append(f'{25 * tick} c {message.control} {message.value}')
+        elif message.type == 'aftertouch':
+            direct_events.append(f'{25 * tick} p {message.value} 0')
+    events_path = folder / 'events.txt'
+    events_path.write_text('\n'.join(direct_events) + '\n')
+    reference_path = folder / 'stereo.f32'
+    subprocess.run(
+        [str(Path(probe).resolve()), str(path), str(events_path), str(reference_path)],
+        check=True,
+        timeout=120,
+    )
+    reference = np.fromfile(reference_path, dtype=np.float32).reshape(-1, 2)
+    assert reference.shape == (2 * rate, 2)
+    soundfile.write(folder / 'reference.wav', reference, rate, subtype='FLOAT')
+    assert [
+        np.max(np.abs(reference[window])) > 100 * harness.PCM_ERROR
+        for window in windows
+    ] == [window.start - 64 in expected for window in windows]
+    for backend in ('numpy', 'native'):
+        audio = sample_instrument.OfflineSampler(prepared, backend).advance(
+            actions, 0, 2 * rate
+        )
+        soundfile.write(folder / f'{backend}.wav', audio, rate, subtype='FLOAT')
+        for window in windows:
+            np.testing.assert_allclose(
+                audio[window] * harness.MASTER_GAIN,
+                reference[window],
+                rtol=0,
+                atol=2 * harness.PCM_ERROR,
+            )

@@ -15,9 +15,9 @@ spans uFor, enveLFO, enge and safaz. See [the design](../doc/filter-envelope-des
 
 1. Scope richer filter-envelope modifiers, including flexible envelope shapes
    and live stage parameters.
-2. Scope aftertouch, additional LFO and CC destinations, and live modifiers.
-   Player-specific gain smoothing and within-block controller step timing
-   still need verified mappings.
+2. Scope polyphonic aftertouch, additional LFO and CC destinations, and
+   live modifiers. Player-specific gain smoothing and within-block
+   controller step timing still need verified mappings.
 3. Remaining articulation rules: richer controller-trigger combinations,
    repeated-note masking and release-tail termination. Specify portable rules
    before importing them.
@@ -56,9 +56,10 @@ claim support.
 - **Filter envelopes and expressive controls.** Specify whether each modifier is
   sampled at voice start or evaluated while a voice sounds. uFor and the
   consumer must agree on parameter targets, interpolation, release capture
-  and snapshot state. The pinned enge MIDI adapter ignores channel and
-  polyphonic key pressure. Aftertouch needs an input contract that maps their
-  distinct scopes. Any additional controller destination needs verified
+  and snapshot state. Channel pressure binds to a part control and supports
+  note and profiled release selection. Polyphonic key pressure still needs
+  a separate per-key input and selection contract. Channel pressure
+  modulation and additional controller destinations need verified
   endpoints, defaults and inheritance. The deterministic legacy LFO waveforms
   and seeded random sample-and-hold have explicit profiles. Numbered LFOs
   now support fixed deterministic pitch, volume, and two-filter cutoff and

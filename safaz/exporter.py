@@ -134,8 +134,8 @@ def write(
             instrument.body.release_velocity_from_latest_key,
             'Release export needs a profile matching the velocity source',
         )
-    controllers, bend_control, control_lines, global_lines = _midi_export(
-        instrument, midi_binding, issues
+    controllers, bend_control, pressure_control, control_lines, global_lines = (
+        _midi_export(instrument, midi_binding, issues)
     )
     timed_fades = timed_choke_response == 'portable_fade'
     limits = _polyphony_limits(instrument, polyphony_overflow, timed_fades, issues)
@@ -200,7 +200,9 @@ def write(
             slot, articulations, switches, i, issues, release_history
         )
         conditions.extend(
-            _controller_conditions(slot, controllers, i, issues, release_history)
+            _controller_conditions(
+                slot, controllers, pressure_control, i, issues, release_history
+            )
         )
         fades = _crossfade_opcodes(
             slot, f'body.slots[{i}]', controllers, cc_crossfade_response, issues
@@ -280,6 +282,15 @@ def write(
     ):
         _issue(
             issues, 'midi_binding', bend_control, 'No region can export the MIDI bend'
+        )
+    if pressure_control is not None and not any(
+        line.startswith('lochanaft=') for region in regions for line in region
+    ):
+        _issue(
+            issues,
+            'midi_binding',
+            pressure_control,
+            'No region can export the MIDI channel pressure binding',
         )
     for region in regions:
         lines.extend(['', *region])
@@ -645,7 +656,7 @@ def _midi_export(
     document: SampleInstrumentScore,
     binding: PerformanceBindingScore | None,
     issues: list[UnimplementedFeature],
-) -> tuple[dict[str, int], str | None, list[str], list[str]]:
+) -> tuple[dict[str, int], str | None, str | None, list[str], list[str]]:
     settings = document.body.settings
     if binding is None:
         if settings.controls != {'sustain': controls.ControlDeclaration()}:
@@ -655,7 +666,7 @@ def _midi_export(
                 settings.controls,
                 'Named instrument controls require an external SFZ input binding',
             )
-        return {}, None, [], []
+        return {}, None, None, [], []
     midi = binding.body.midi[0]
     channels = sorted(midi.channels)
     if (
@@ -676,7 +687,7 @@ def _midi_export(
             binding,
             'SFZ needs contiguous MIDI channels and unscaled CC bindings',
         )
-        return {}, None, [], []
+        return {}, None, None, [], []
     numbers = {c.control: c.number for c in midi.controllers}
     bend_control = None
     if (bend := midi.pitch_bend) is not None:
@@ -694,10 +705,23 @@ def _midi_export(
             )
         else:
             bend_control = bend.control
+    pressure_control = midi.channel_pressure
+    if pressure_control is not None and (
+        settings.controls.get(pressure_control) != controls.ControlDeclaration()
+        or pressure_control in numbers
+        or pressure_control == bend_control
+    ):
+        _issue(
+            issues,
+            'midi_binding',
+            pressure_control,
+            'SFZ channel pressure needs a separate unipolar control with zero default',
+        )
+        pressure_control = None
     result: dict[str, int] = {}
     defaults: list[str] = []
     for name, declaration in settings.controls.items():
-        if name == bend_control:
+        if name in (bend_control, pressure_control):
             continue
         number = numbers.get(name)
         if name == 'sustain' and declaration == controls.ControlDeclaration():
@@ -768,18 +792,43 @@ def _midi_export(
         if (channels[0], channels[-1]) != (1, 16)
         else []
     )
-    return result, bend_control, defaults, global_lines
+    return result, bend_control, pressure_control, defaults, global_lines
 
 
 def _controller_conditions(
     slot: SampleSlot,
     controllers: dict[str, int],
+    pressure_control: str | None,
     index: int,
     issues: list[UnimplementedFeature],
     release_history: bool,
 ) -> list[Opcode]:
     result: list[Opcode] = []
     for i, condition in enumerate(slot.control_conditions):
+        if condition.control == pressure_control:
+            pressure = _condition_range(condition)
+            if (
+                pressure is not None
+                and (slot.trigger == enums.TriggerKind.start or release_history)
+                and sum(c.control == pressure_control for c in slot.control_conditions)
+                == 1
+            ):
+                low, high = pressure
+                result.extend(
+                    [
+                        Opcode(name='lochanaft', value=str(low)),
+                        Opcode(name='hichanaft', value=str(high)),
+                    ]
+                )
+            else:
+                _issue(
+                    issues,
+                    f'body.slots[{index}].control_conditions[{i}]',
+                    condition,
+                    'SFZ channel pressure needs one 7-bit range '
+                    'on a note or profiled release',
+                )
+            continue
         bounds = _controller_range(condition, controllers)
         if (
             bounds is None
@@ -812,18 +861,22 @@ def _controller_range(
     condition: selection.ControlCondition, controllers: dict[str, int]
 ) -> tuple[int, int, int] | None:
     number = controllers.get(condition.control)
+    bounds = _condition_range(condition)
+    return (number, *bounds) if number is not None and bounds is not None else None
+
+
+def _condition_range(condition: selection.ControlCondition) -> tuple[int, int] | None:
     low, high = map(
         _velocity_number, (condition.minimum_value, condition.maximum_value)
     )
     if (
-        number is None
-        or low is None
+        low is None
         or high is None
         or not 0 <= low <= high <= 127
         or (low / 127, high / 127) != (condition.minimum_value, condition.maximum_value)
     ):
         return None
-    return number, low, high
+    return low, high
 
 
 def _control_trigger_export(

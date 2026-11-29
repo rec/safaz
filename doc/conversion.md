@@ -624,6 +624,21 @@ range for consumed latched switches. Each sticky articulation must have one
 switch key and appear in an exported region. A note-on region can export one
 pressed condition, one released condition and one previous key.
 
+## Channel pressure conditions
+
+`lochanaft` and `hichanaft` select regions using the latest MIDI 1 channel
+pressure on the part. With an explicit MIDI binding request, safaz adds a
+separate unipolar control named `channel-pressure`. Its initial value is
+zero. Bounds are inclusive integers from 0 through 127. Missing lower and
+upper bounds default to 0 and 127 respectively. Export requires the MIDI
+binding and writes both bounds.
+
+Note-on regions read pressure as they start. Release regions require the
+corresponding release history profile below. With `sfizz_note_off`, a
+logical release uses the pressure at physical note-off even if sustain
+delays playback. The pinned sfizz comparison uses the
+[MIDI pressure probe](../reference_test/envelope_probe/README.md#channel-pressure).
+
 ## Release conditions
 
 `release_key_response="sfizz_live"` enables `loccN`/`hiccN`,

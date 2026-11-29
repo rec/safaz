@@ -295,6 +295,11 @@ def support_table() -> str:
         'Conflicting initial values remain diagnosed. Export with a MIDI binding '
         'preserves exact 7-bit defaults.',
         '',
+        '`lochanaft` and `hichanaft` use the latest MIDI channel pressure '
+        'through a part control with a MIDI binding. Both 7-bit endpoints '
+        'are inclusive. The matching release history profile is required '
+        'for either release trigger.',
+        '',
         '`sw_down` and `sw_up` require a shared consumed switch range; '
         '`sw_previous` tracks every prior note-on in the part. '
         '`release_key_response="sfizz_live"` supports current controller '
@@ -424,11 +429,13 @@ PARSABLE_OPCODES = {
     'fil2_veltrack',
     'group',
     'hichan',
+    'hichanaft',
     'hikey',
     'hirand',
     'hivel',
     'key',
     'lochan',
+    'lochanaft',
     'lokey',
     'lorand',
     'loop_end',
@@ -557,6 +564,8 @@ AMBIGUOUS_OPCODES = {
     'seq_position',
 }
 CONDITIONAL_BINDING_OPCODES = {
+    'lochanaft',
+    'hichanaft',
     'xf_cccurve',
     'lochan',
     'hichan',

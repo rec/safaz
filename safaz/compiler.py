@@ -371,7 +371,10 @@ def compile_instrument(
     )
     document = None
     has_bend = any(b.name == 'pitch-bend' for s in slots for b in s.bindings)
-    if has_bend and binding is not None:
+    has_pressure = any(
+        c.control == 'channel-pressure' for s in slots for c in s.control_conditions
+    )
+    if (has_bend or has_pressure) and binding is not None:
         binding = binding.model_copy(
             update={
                 'body': binding.body.model_copy(
@@ -380,6 +383,11 @@ def compile_instrument(
                             m.model_copy(
                                 update={
                                     'pitch_bend': MidiPitchBend(control='pitch-bend')
+                                    if has_bend
+                                    else None,
+                                    'channel_pressure': 'channel-pressure'
+                                    if has_pressure
+                                    else None,
                                 }
                             )
                             for m in binding.body.midi
@@ -442,6 +450,11 @@ def compile_instrument(
                                 )
                             }
                             if has_bend
+                            else {}
+                        )
+                        | (
+                            {'channel-pressure': controls.ControlDeclaration()}
+                            if has_pressure
                             else {}
                         ),
                         sustain=selection.Sustain(control='sustain'),
@@ -1091,6 +1104,40 @@ def _slot(
                     )
         else:
             kwargs['control_conditions'] = conditions
+    if pressure := [declarations[n] for n in ('lochanaft', 'hichanaft') if n in values]:
+        reason = None
+        if not midi_available:
+            reason = 'SFZ channel pressure needs a MIDI binding'
+        elif release_trigger and not release_history:
+            reason = 'SFZ release pressure needs a matching release history profile'
+        elif control_trigger is not None or values.get('trigger') not in (
+            None,
+            'attack',
+            'release',
+            'release_key',
+        ):
+            reason = 'SFZ channel pressure condition needs a note or profiled release'
+        else:
+            low = _integer(
+                values.get('lochanaft', '0'), 'lochanaft', minimum=0, maximum=127
+            )
+            high = _integer(
+                values.get('hichanaft', '127'), 'hichanaft', minimum=0, maximum=127
+            )
+            if low > high:
+                reason = 'SFZ channel pressure requires an increasing range'
+            else:
+                conditions.append(
+                    selection.ControlCondition(
+                        control='channel-pressure',
+                        minimum_value=low / 127,
+                        maximum_value=high / 127,
+                    )
+                )
+                kwargs['control_conditions'] = conditions
+        if reason is not None:
+            for opcode in pressure:
+                _add_unimplemented(unimplemented, opcode, reason)
     if 'seq_length' in values or 'seq_position' in values:
         if sequence_counter == 'reject' or values.get('trigger') not in (
             None,

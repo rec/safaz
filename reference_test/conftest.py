@@ -81,6 +81,9 @@ def reference_report(
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption('--sfizz-source', help='Unmodified pinned sfizz checkout')
     parser.addoption('--sfizz-render', help='Upstream sfizz_render executable')
+    parser.addoption(
+        '--sfizz-pressure-probe', help='Pinned sfizz channel pressure client'
+    )
     parser.addoption('--sfizz-build', help='Build directory containing CMakeCache.txt')
     parser.addoption(
         '--sfizz-envelope-probe', help='Diagnostic client of frozen sfizz classes'

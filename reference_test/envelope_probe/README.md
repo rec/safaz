@@ -80,3 +80,19 @@ The merge ends at the prediction's authored horizon, matching the existing
 comparison interval. This diagnostic does not replace any acceptance assertion.
 Requests, class traces, process status, source provenance, probe hash, WAVs and
 reports are generated evidence. All code and build instructions live here.
+
+## Channel pressure
+
+The upstream `sfizz_render` executable discards MIDI channel pressure.
+`midi_pressure_probe` delivers the fixture's authored sample-frame events
+directly to the unmodified sfizz synth. It renders two seconds of stereo
+float audio at 48 kHz. The fixture records the direct events, the MIDI input
+used by enge, and all three WAVs.
+
+With the same clean checkout and CMake configuration above, build the
+`midi_pressure_probe` target and set `--sfizz-pressure-probe` to its
+executable when running `reference_test/test_channel_pressure_reference.py`.
+Use a writable copy of the pinned checkout when the original is read-only,
+since sfizz's CMake configuration writes generated headers in the checkout.
+With all submodules already present, `-DSFIZZ_GIT_SUBMODULE_CHECK=OFF`
+keeps configuration from updating their metadata.
