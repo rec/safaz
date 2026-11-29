@@ -17,16 +17,19 @@ from safaz.reader import read
 
 
 @pytest.mark.parametrize('trigger', ['attack', 'release_key', 'release'])
-def test_channel_pressure_selects_layers_at_the_trigger_boundary(
+@pytest.mark.parametrize('polyaft', [False, True], ids=['channel', 'key'])
+def test_pressure_selects_layers_at_the_trigger_boundary(
     trigger: str,
+    polyaft: bool,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
     _, _, _, output = reference_paths
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
-        pytest.skip('Channel pressure requires the pinned sfizz pressure probe')
-    folder = output / f'channel-pressure-{trigger}'
+        pytest.skip('Aftertouch requires the pinned sfizz pressure probe')
+    family = 'polyaft' if polyaft else 'chanaft'
+    folder = output / f'{family}-{trigger}'
     folder.mkdir()
     attack = (
         '<region> sample=silent.wav loop_mode=loop_continuous '
@@ -40,7 +43,7 @@ def test_channel_pressure_selects_layers_at_the_trigger_boundary(
         '<global> key=60 amp_veltrack=0 pitch_keytrack=0\n'
         + attack
         + f'<region> sample=pulse.wav trigger={trigger} loop_mode=one_shot '
-        'lochanaft=64 hichanaft=95\n'
+        f'lo{family}=64 hi{family}=95\n'
     )
     rate = harness.RATE
     silent = np.zeros((rate, 2))
@@ -64,14 +67,24 @@ def test_channel_pressure_selects_layers_at_the_trigger_boundary(
         )
         if trigger != 'attack':
             track.append(mido.Message('note_on', note=60, velocity=127, time=10))
+        if polyaft:
+            track.append(mido.Message('polytouch', note=61, value=80, time=0))
         if pressure is not None:
-            track.append(mido.Message('aftertouch', value=pressure, time=10))
+            track.append(
+                mido.Message('polytouch', note=60, value=pressure, time=10)
+                if polyaft
+                else mido.Message('aftertouch', value=pressure, time=10)
+            )
         if trigger == 'attack':
             track.append(mido.Message('note_on', note=60, velocity=127, time=10))
         else:
             track.append(mido.Message('note_off', note=60, time=40))
         if trigger == 'release':
-            track.append(mido.Message('aftertouch', value=0, time=10))
+            track.append(
+                mido.Message('polytouch', note=60, value=0, time=10)
+                if polyaft
+                else mido.Message('aftertouch', value=0, time=10)
+            )
             track.append(mido.Message('control_change', control=64, value=0, time=10))
         frame = 25 * sum(m.time for m in track)
         windows.append(slice(frame + 64, frame + 512))
@@ -96,7 +109,7 @@ def test_channel_pressure_selects_layers_at_the_trigger_boundary(
     assert compiled.binding is not None
     document = compiled.instrument
     converter = MidiConverter(
-        source='channel-pressure-test', binding=compiled.binding, instrument=document
+        source='midi-pressure-test', binding=compiled.binding, instrument=document
     )
     events = midi.read_midi(midi_path, converters=[converter]).parts['main']
     actions = trace.prepare(document.body, events, seed=0).actions
@@ -116,7 +129,6 @@ def test_channel_pressure_selects_layers_at_the_trigger_boundary(
         assets[asset.name] = soundfile.read(
             folder / asset.location.path, always_2d=True
         )[0]
-    prepared = sample_instrument.prepare(document, assets)
     direct_events = []
     tick = 0
     for message in track:
@@ -130,6 +142,8 @@ def test_channel_pressure_selects_layers_at_the_trigger_boundary(
             direct_events.append(f'{25 * tick} c {message.control} {message.value}')
         elif message.type == 'aftertouch':
             direct_events.append(f'{25 * tick} p {message.value} 0')
+        elif message.type == 'polytouch':
+            direct_events.append(f'{25 * tick} k {message.note} {message.value}')
     events_path = folder / 'events.txt'
     events_path.write_text('\n'.join(direct_events) + '\n')
     reference_path = folder / 'stereo.f32'
@@ -145,6 +159,7 @@ def test_channel_pressure_selects_layers_at_the_trigger_boundary(
         np.max(np.abs(reference[window])) > 100 * harness.PCM_ERROR
         for window in windows
     ] == [window.start - 64 in expected for window in windows]
+    prepared = sample_instrument.prepare(document, assets)
     for backend in ('numpy', 'native'):
         audio = sample_instrument.OfflineSampler(prepared, backend).advance(
             actions, 0, 2 * rate

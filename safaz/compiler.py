@@ -374,7 +374,8 @@ def compile_instrument(
     has_pressure = any(
         c.control == 'channel-pressure' for s in slots for c in s.control_conditions
     )
-    if (has_bend or has_pressure) and binding is not None:
+    has_key_pressure = any(s.key_pressure is not None for s in slots)
+    if (has_bend or has_pressure or has_key_pressure) and binding is not None:
         binding = binding.model_copy(
             update={
                 'body': binding.body.model_copy(
@@ -388,6 +389,7 @@ def compile_instrument(
                                     'channel_pressure': 'channel-pressure'
                                     if has_pressure
                                     else None,
+                                    'polyphonic_pressure': has_key_pressure,
                                 }
                             )
                             for m in binding.body.midi
@@ -397,6 +399,11 @@ def compile_instrument(
             }
         )
     if slots:
+        input_kinds: list[
+            Literal['trigger', 'release', 'control_change', 'key_pressure']
+        ] = ['trigger', 'release', 'control_change']
+        if has_key_pressure:
+            input_kinds.append('key_pressure')
         document = SampleInstrumentScore.model_validate(
             dict(
                 name=name,
@@ -408,7 +415,7 @@ def compile_instrument(
                         name='performance',
                         stream=EventType(
                             timebase=output_timebase.name,
-                            kinds=['trigger', 'release', 'control_change'],
+                            kinds=input_kinds,
                         ),
                         binding=PerformanceBinding(),
                     )
@@ -1104,10 +1111,14 @@ def _slot(
                     )
         else:
             kwargs['control_conditions'] = conditions
-    if pressure := [declarations[n] for n in ('lochanaft', 'hichanaft') if n in values]:
+    for family, kind in (('chanaft', 'channel'), ('polyaft', 'polyphonic')):
+        lower, upper = f'lo{family}', f'hi{family}'
+        pressure = [declarations[n] for n in (lower, upper) if n in values]
+        if not pressure:
+            continue
         reason = None
         if not midi_available:
-            reason = 'SFZ channel pressure needs a MIDI binding'
+            reason = f'SFZ {kind} pressure needs a MIDI binding'
         elif release_trigger and not release_history:
             reason = 'SFZ release pressure needs a matching release history profile'
         elif control_trigger is not None or values.get('trigger') not in (
@@ -1116,17 +1127,13 @@ def _slot(
             'release',
             'release_key',
         ):
-            reason = 'SFZ channel pressure condition needs a note or profiled release'
+            reason = f'SFZ {kind} pressure condition needs a note or profiled release'
         else:
-            low = _integer(
-                values.get('lochanaft', '0'), 'lochanaft', minimum=0, maximum=127
-            )
-            high = _integer(
-                values.get('hichanaft', '127'), 'hichanaft', minimum=0, maximum=127
-            )
+            low = _integer(values.get(lower, '0'), lower, minimum=0, maximum=127)
+            high = _integer(values.get(upper, '127'), upper, minimum=0, maximum=127)
             if low > high:
-                reason = 'SFZ channel pressure requires an increasing range'
-            else:
+                reason = f'SFZ {kind} pressure requires an increasing range'
+            elif family == 'chanaft':
                 conditions.append(
                     selection.ControlCondition(
                         control='channel-pressure',
@@ -1135,6 +1142,10 @@ def _slot(
                     )
                 )
                 kwargs['control_conditions'] = conditions
+            else:
+                kwargs['key_pressure'] = selection.KeyPressureRange(
+                    minimum=low / 127, maximum=high / 127
+                )
         if reason is not None:
             for opcode in pressure:
                 _add_unimplemented(unimplemented, opcode, reason)

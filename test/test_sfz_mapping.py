@@ -1391,13 +1391,16 @@ def test_note_polyphony_reports_unqualified_combinations(
 @pytest.mark.parametrize(
     ('bounds', 'low', 'high'),
     [
-        ('lochanaft=64 hichanaft=95', 64, 95),
-        ('hichanaft=40', 0, 40),
-        ('lochanaft=110', 110, 127),
+        ('lo{kind}=64 hi{kind}=95', 64, 95),
+        ('hi{kind}=40', 0, 40),
+        ('lo{kind}=110', 110, 127),
     ],
 )
-def test_channel_pressure_limits_round_trip(bounds: str, low: int, high: int) -> None:
-    source = f'<region> sample=sample.wav key=60 {bounds}'
+@pytest.mark.parametrize('kind', ['chanaft', 'polyaft'])
+def test_pressure_limits_round_trip(
+    kind: str, bounds: str, low: int, high: int
+) -> None:
+    source = f'<region> sample=sample.wav key=60 {bounds.format(kind=kind)}'
     missing = _compile(source)
     assert not missing.complete
     assert all('MIDI binding' in issue.reason for issue in missing.unimplemented)
@@ -1410,10 +1413,23 @@ def test_channel_pressure_limits_round_trip(bounds: str, low: int, high: int) ->
     assert (
         result.complete and result.instrument is not None and result.binding is not None
     )
-    assert result.binding.body.midi[0].channel_pressure == 'channel-pressure'
-    (condition,) = result.instrument.body.slots[0].control_conditions
-    assert condition.control == 'channel-pressure'
-    assert (condition.minimum_value, condition.maximum_value) == (low / 127, high / 127)
+    slot = result.instrument.body.slots[0]
+    if kind == 'polyaft':
+        assert result.binding.body.midi[0].polyphonic_pressure
+        assert result.instrument.inputs[0].stream.model_dump()['kinds'] == [
+            'trigger',
+            'release',
+            'control_change',
+            'key_pressure',
+        ]
+        assert slot.key_pressure is not None
+        minimum, maximum = slot.key_pressure.minimum, slot.key_pressure.maximum
+    else:
+        assert result.binding.body.midi[0].channel_pressure == 'channel-pressure'
+        (condition,) = slot.control_conditions
+        assert condition.control == 'channel-pressure'
+        minimum, maximum = condition.minimum_value, condition.maximum_value
+    assert (minimum, maximum) == (low / 127, high / 127)
     assert not exporter.write(result.instrument).complete
     output = exporter.write(result.instrument, midi_binding=result.binding)
     assert output.complete, output.unimplemented

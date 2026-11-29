@@ -299,6 +299,8 @@ def support_table() -> str:
         'through a part control with a MIDI binding. Both 7-bit endpoints '
         'are inclusive. The matching release history profile is required '
         'for either release trigger.',
+        '`lopolyaft` and `hipolyaft` use the same bounds and release profiles, '
+        'with the latest pressure tracked separately for each part and key.',
         '',
         '`sw_down` and `sw_up` require a shared consumed switch range; '
         '`sw_previous` tracks every prior note-on in the part. '
@@ -431,12 +433,14 @@ PARSABLE_OPCODES = {
     'hichan',
     'hichanaft',
     'hikey',
+    'hipolyaft',
     'hirand',
     'hivel',
     'key',
     'lochan',
     'lochanaft',
     'lokey',
+    'lopolyaft',
     'lorand',
     'loop_end',
     'loop_count',
@@ -566,6 +570,8 @@ AMBIGUOUS_OPCODES = {
 CONDITIONAL_BINDING_OPCODES = {
     'lochanaft',
     'hichanaft',
+    'lopolyaft',
+    'hipolyaft',
     'xf_cccurve',
     'lochan',
     'hichan',

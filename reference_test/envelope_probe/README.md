@@ -83,7 +83,7 @@ reports are generated evidence. All code and build instructions live here.
 
 ## Channel pressure
 
-The upstream `sfizz_render` executable discards MIDI channel pressure.
+The upstream `sfizz_render` executable discards MIDI channel and polyphonic pressure.
 `midi_pressure_probe` delivers the fixture's authored sample-frame events
 directly to the unmodified sfizz synth. It renders two seconds of stereo
 float audio at 48 kHz. The fixture records the direct events, the MIDI input

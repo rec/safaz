@@ -44,6 +44,7 @@ int main(int argc, char** argv)
                 case 'f': sfizz_send_note_off(synth, offset, first, second); break;
                 case 'c': sfizz_send_cc(synth, offset, first, second); break;
                 case 'p': sfizz_send_channel_aftertouch(synth, offset, first); break;
+                case 'k': sfizz_send_poly_aftertouch(synth, offset, first, second); break;
                 default: return 1;
             }
             pending = readEvent();

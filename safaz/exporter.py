@@ -134,9 +134,14 @@ def write(
             instrument.body.release_velocity_from_latest_key,
             'Release export needs a profile matching the velocity source',
         )
-    controllers, bend_control, pressure_control, control_lines, global_lines = (
-        _midi_export(instrument, midi_binding, issues)
-    )
+    (
+        controllers,
+        bend_control,
+        pressure_control,
+        polyphonic_pressure,
+        control_lines,
+        global_lines,
+    ) = _midi_export(instrument, midi_binding, issues)
     timed_fades = timed_choke_response == 'portable_fade'
     limits = _polyphony_limits(instrument, polyphony_overflow, timed_fades, issues)
     groups, victims = _choke_groups(instrument, limits, timed_fades, issues)
@@ -204,6 +209,28 @@ def write(
                 slot, controllers, pressure_control, i, issues, release_history
             )
         )
+        if (key_pressure := slot.key_pressure) is not None:
+            bounds = _condition_range(key_pressure.minimum, key_pressure.maximum)
+            if (
+                polyphonic_pressure
+                and bounds is not None
+                and (slot.trigger == enums.TriggerKind.start or release_history)
+            ):
+                low, high = bounds
+                conditions.extend(
+                    [
+                        Opcode(name='lopolyaft', value=str(low)),
+                        Opcode(name='hipolyaft', value=str(high)),
+                    ]
+                )
+            else:
+                _issue(
+                    issues,
+                    f'body.slots[{i}].key_pressure',
+                    key_pressure,
+                    'SFZ polyphonic pressure needs a MIDI binding and a 7-bit '
+                    'range on a note or profiled release',
+                )
         fades = _crossfade_opcodes(
             slot, f'body.slots[{i}]', controllers, cc_crossfade_response, issues
         )
@@ -291,6 +318,15 @@ def write(
             'midi_binding',
             pressure_control,
             'No region can export the MIDI channel pressure binding',
+        )
+    if polyphonic_pressure and not any(
+        line.startswith('lopolyaft=') for region in regions for line in region
+    ):
+        _issue(
+            issues,
+            'midi_binding',
+            polyphonic_pressure,
+            'No region can export the MIDI polyphonic pressure binding',
         )
     for region in regions:
         lines.extend(['', *region])
@@ -656,7 +692,7 @@ def _midi_export(
     document: SampleInstrumentScore,
     binding: PerformanceBindingScore | None,
     issues: list[UnimplementedFeature],
-) -> tuple[dict[str, int], str | None, str | None, list[str], list[str]]:
+) -> tuple[dict[str, int], str | None, str | None, bool, list[str], list[str]]:
     settings = document.body.settings
     if binding is None:
         if settings.controls != {'sustain': controls.ControlDeclaration()}:
@@ -666,7 +702,7 @@ def _midi_export(
                 settings.controls,
                 'Named instrument controls require an external SFZ input binding',
             )
-        return {}, None, None, [], []
+        return {}, None, None, False, [], []
     midi = binding.body.midi[0]
     channels = sorted(midi.channels)
     if (
@@ -687,7 +723,7 @@ def _midi_export(
             binding,
             'SFZ needs contiguous MIDI channels and unscaled CC bindings',
         )
-        return {}, None, None, [], []
+        return {}, None, None, False, [], []
     numbers = {c.control: c.number for c in midi.controllers}
     bend_control = None
     if (bend := midi.pitch_bend) is not None:
@@ -792,7 +828,14 @@ def _midi_export(
         if (channels[0], channels[-1]) != (1, 16)
         else []
     )
-    return result, bend_control, pressure_control, defaults, global_lines
+    return (
+        result,
+        bend_control,
+        pressure_control,
+        midi.polyphonic_pressure,
+        defaults,
+        global_lines,
+    )
 
 
 def _controller_conditions(
@@ -806,7 +849,9 @@ def _controller_conditions(
     result: list[Opcode] = []
     for i, condition in enumerate(slot.control_conditions):
         if condition.control == pressure_control:
-            pressure = _condition_range(condition)
+            pressure = _condition_range(
+                condition.minimum_value, condition.maximum_value
+            )
             if (
                 pressure is not None
                 and (slot.trigger == enums.TriggerKind.start or release_history)
@@ -861,19 +906,17 @@ def _controller_range(
     condition: selection.ControlCondition, controllers: dict[str, int]
 ) -> tuple[int, int, int] | None:
     number = controllers.get(condition.control)
-    bounds = _condition_range(condition)
+    bounds = _condition_range(condition.minimum_value, condition.maximum_value)
     return (number, *bounds) if number is not None and bounds is not None else None
 
 
-def _condition_range(condition: selection.ControlCondition) -> tuple[int, int] | None:
-    low, high = map(
-        _velocity_number, (condition.minimum_value, condition.maximum_value)
-    )
+def _condition_range(minimum: float, maximum: float) -> tuple[int, int] | None:
+    low, high = map(_velocity_number, (minimum, maximum))
     if (
         low is None
         or high is None
         or not 0 <= low <= high <= 127
-        or (low / 127, high / 127) != (condition.minimum_value, condition.maximum_value)
+        or (low / 127, high / 127) != (minimum, maximum)
     ):
         return None
     return low, high
