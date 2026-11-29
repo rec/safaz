@@ -26,6 +26,8 @@ from .filters import (
     FILTER_RESPONSES,
     cutoff_limit,
     eq_bandwidth,
+    eq_resonance,
+    eq_velocity_in_range,
     inverse_value,
     nearby_values,
 )
@@ -403,7 +405,8 @@ def _region(
         document, slot, path, issues, controllers, curves
     )
     opcodes.extend(filters)
-    opcodes.extend(_eq_opcodes(document, slot, path, issues))
+    equalizer, eq_routes = _eq_opcodes(document, slot, path, issues)
+    opcodes.extend(equalizer)
     opcodes.extend(
         o
         for o in _modulation_opcodes(
@@ -411,7 +414,7 @@ def _region(
             slot,
             path,
             issues,
-            filter_routes + envelope_routes,
+            filter_routes + envelope_routes + eq_routes,
             generators,
             controllers,
             bend_control,
@@ -456,7 +459,7 @@ def _diagnose_omitted_slot(
             local,
             'One SFZ pan opcode cannot distinguish simultaneous pan and balance',
         )
-    _eq_opcodes(document, slot, path, issues)
+    _, eq_routes = _eq_opcodes(document, slot, path, issues)
     _, envelope_routes = _envelope_opcodes(document, slot, path, issues)
     _, filter_routes, generators = _filter_opcodes(
         document, slot, path, issues, controllers, {}
@@ -466,7 +469,7 @@ def _diagnose_omitted_slot(
         slot,
         path,
         issues,
-        filter_routes + envelope_routes,
+        filter_routes + envelope_routes + eq_routes,
         generators,
         controllers,
         bend_control,
@@ -1290,7 +1293,7 @@ def _envelope_opcodes(
     ):
         base = constant if name == 'release' else values[f'ampeg_{name}']
         target = modulation.Target(name='envelope', parameter=parameter)
-        route = _envelope_velocity_route(slot, target, base)
+        route = _additive_velocity_route(slot, target, base, modulation.Unit.seconds)
         if route is None:
             continue
         amount = route.points[1].amount
@@ -1306,8 +1309,8 @@ def _envelope_opcodes(
     return [Opcode(name=n, value=_number_text(v)) for n, v in values.items()], routes
 
 
-def _envelope_velocity_route(
-    slot: SampleSlot, target: modulation.Target, base: float
+def _additive_velocity_route(
+    slot: SampleSlot, target: modulation.Target, base: float, unit: modulation.Unit
 ) -> modulation.Route | None:
     routes = [r for r in slot.modulation.routes if r.target == target]
     if len(routes) != 1:
@@ -1315,7 +1318,7 @@ def _envelope_velocity_route(
     route = routes[0]
     if (
         route.operation != modulation.Operation.add
-        or route.unit != modulation.Unit.seconds
+        or route.unit != unit
         or route.interpolation != modulation.Interpolation.linear
         or [p.input for p in route.points] != [0, 1]
         or route.points[0].amount != 0
@@ -1327,7 +1330,7 @@ def _envelope_velocity_route(
         return None
     parameter = modulation.Parameter(
         target=target,
-        unit=modulation.Unit.seconds,
+        unit=unit,
         scope=Scope.voice,
         minimum=min(base, end),
         maximum=max(base, end),
@@ -1341,7 +1344,7 @@ def _eq_opcodes(
     slot: SampleSlot,
     path: str,
     issues: list[UnimplementedFeature],
-) -> list[Opcode]:
+) -> tuple[list[Opcode], list[modulation.Route]]:
     local = slot.processing
     common = document.body.settings.processing
     bands = [
@@ -1355,16 +1358,25 @@ def _eq_opcodes(
         ),
     ]
     if not bands:
-        return []
+        return [], []
     rate = _output_rate(document)
     order = (
         local.filter_order if local.filters or local.equalizer else common.filter_order
     )
     result: list[Opcode] = []
+    routes: list[modulation.Route] = []
     for index, (band, location) in enumerate(bands, 1):
         bandwidth = None
         if 1 <= band.frequency_hz <= cutoff_limit(rate):
-            bandwidth = eq_bandwidth(band.frequency_hz, band.resonance, rate)
+            if band.resonance is not None:
+                bandwidth = eq_bandwidth(band.frequency_hz, band.resonance, rate)
+            elif (
+                band.bandwidth_octaves is not None
+                and 0.01 <= band.bandwidth_octaves <= 4
+                and eq_resonance(band.frequency_hz, band.bandwidth_octaves, rate)
+                > 0.001
+            ):
+                bandwidth = band.bandwidth_octaves
         if (
             index > 3
             or order != processing.FilterOrder.after_amplitude
@@ -1389,7 +1401,29 @@ def _eq_opcodes(
         response = next(n for n, r in EQ_RESPONSES.items() if r == band.response)
         if response != 'peak':
             result.append(Opcode(name=f'eq{index}_type', value=response))
-    return result
+        if index > len(local.equalizer):
+            continue
+        for name, field, unit, default in (
+            ('vel2freq', 'frequency_hz', modulation.Unit.hz, band.frequency_hz),
+            ('vel2gain', 'gain_db', modulation.Unit.db, band.gain_db),
+        ):
+            if field == 'frequency_hz' and band.bandwidth_octaves is None:
+                continue
+            route = _additive_velocity_route(
+                slot,
+                modulation.Target(name=f'eq-{band.name}', parameter=field),
+                default,
+                unit,
+            )
+            if route is None:
+                continue
+            depth = route.points[1].amount
+            if depth and eq_velocity_in_range(field, default, depth, bandwidth, rate):
+                result.append(
+                    Opcode(name=f'eq{index}_{name}', value=_number_text(depth))
+                )
+                routes.append(route)
+    return result, routes
 
 
 def _filter_opcodes(

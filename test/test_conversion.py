@@ -306,7 +306,7 @@ def test_sfz_registry_drives_unsupported_diagnostics(
 
 
 def test_sfz_registry_covers_the_pinned_standard_and_generates_its_table() -> None:
-    assert len(registry.STANDARD_OPCODES) == 453
+    assert len(registry.STANDARD_OPCODES) == 457
     assert all(
         registry.opcode_support(n)[1] is not None for n in registry.STANDARD_OPCODES
     )

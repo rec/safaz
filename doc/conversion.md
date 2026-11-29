@@ -325,7 +325,7 @@ and the static two-filter mapping without asserting complete playback equivalenc
 The [keyboard tracking fixture](../conformance/filter-key-tracking.sfz) covers
 inherited tracking, independent centers, and a per-region zero override.
 
-## Static EQ
+## EQ
 
 Select `eq_response="sfizz_rbj"` on import. The profile covers EQ bands 1
 through 3 with `eqN_type=peak` (the default), `lshelf` or `hshelf`,
@@ -341,8 +341,14 @@ The compiler applies pinned sfizz's DSP limits of 60 dB maximum gain,
 calculates Q at the declared output rate. The EQ cascade follows amplitude
 and the resonant filter cascade.
 Export writes explicit frequencies and shelf types. It recovers bandwidth
-from the native Q at the same rate. Note and CC modulation and native
-pre-amplitude EQ retain diagnostics.
+from native Q at the same rate when the band uses Q.
+
+`eqN_vel2freq` adds Hz and `eqN_vel2gain` adds dB in proportion to note-on
+velocity divided by 127. The legacy spellings `eqN_veltofreq` and
+`eqN_veltogain` share the same inheritance and override rules. A band with
+velocity-driven frequency keeps its bandwidth constant in octaves.
+Velocities that would cross a pinned sfizz DSP limit retain a diagnostic
+for that route. CC modulation and native pre-amplitude EQ retain diagnostics.
 
 ## Amplifier envelope velocity
 

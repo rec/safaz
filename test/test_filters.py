@@ -76,6 +76,52 @@ def test_static_equalizer_round_trips_effective_dsp_limits() -> None:
     assert restored.instrument.body.slots[0].processing == settings
 
 
+def test_velocity_eq_round_trips_inherited_depths_at_constant_octave_width() -> None:
+    compiled = _compile(
+        '<global> eq1_freq=1200 eq1_type=lshelf eq1_bw=1.3 eq01_veltofreq=850 '
+        'eq1_veltogain=9 <region> sample=audio/glass.wav eq1_vel2freq=400 '
+        'eq2_gain=3 eq2_freq=2500 eq2_vel2gain=-6',
+        eq_response='sfizz_rbj',
+    )
+    assert compiled.complete and compiled.instrument is not None
+    slot = compiled.instrument.body.slots[0]
+    first, second = slot.processing.equalizer
+    assert first.bandwidth_octaves == 1.3
+    assert first.gain_db == 0
+    assert second.resonance is not None
+    assert [
+        r.points[1].amount
+        for r in slot.modulation.routes
+        if r.target.name.startswith('eq-')
+    ] == [400, 9, -6]
+    exported = exporter.write(compiled.instrument)
+    assert exported.complete, exported.unimplemented
+    restored = _compile(exported.contents, eq_response='sfizz_rbj')
+    assert restored.complete and restored.instrument is not None
+    result = restored.instrument.body.slots[0]
+    assert result.processing.equalizer == slot.processing.equalizer
+    assert result.modulation == slot.modulation
+    assert result.bindings == slot.bindings
+
+
+def test_velocity_eq_diagnoses_clipping_and_keeps_independent_gain_route() -> None:
+    compiled = _compile(
+        '<region> sample=audio/glass.wav eq1_freq=19500 eq1_bw=4 eq1_gain=5 '
+        'eq1_vel2freq=500 eq1_vel2gain=12',
+        eq_response='sfizz_rbj',
+    )
+    assert not compiled.complete and compiled.instrument is not None
+    slot = compiled.instrument.body.slots[0]
+    assert [
+        r.target.parameter
+        for r in slot.modulation.routes
+        if r.target.name.startswith('eq-')
+    ] == ['gain_db']
+    (issue,) = compiled.unimplemented
+    assert isinstance(issue.location, SfzLocation)
+    assert issue.location.opcode == 'eq1_vel2freq'
+
+
 @pytest.mark.parametrize(
     ('settings', 'response', 'message'),
     [

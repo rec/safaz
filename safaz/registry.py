@@ -176,8 +176,9 @@ def support_table() -> str:
         'Export writes up to two supported static filters in this order. '
         'Static peaking and shelf EQ require `eq_response="sfizz_rbj"`. Up to '
         'three ordered bands use digital octave-bandwidth correction and run '
-        'after the amplitude envelope and resonant filters. EQ modulation '
-        'remains diagnosed. Export recovers representable widths at the same rate. '
+        'after the amplitude envelope and resonant filters. Frequency and gain '
+        'can latch from velocity. Live EQ modulation remains diagnosed. '
+        'Export recovers representable widths at the same rate. '
         'Basic first-filter LFOs additionally require '
         '`filter_lfo_response="sfizz_parabolic"` or `"sfizz_triangle"`. Fixed '
         'frequency and signed depth use a voice-local waveform starting at zero '
@@ -530,7 +531,7 @@ CONTINUOUS_CC_ALIASES = {
     'resonance1': 'resonance',
 }
 INITIAL_CONTROLLER = re.compile(r'set_cc(\d+)')
-EQUALIZER_BAND = re.compile(r'eq(\d+|N)_(freq|bw|gain|type)')
+EQUALIZER_BAND = re.compile(r'eq(\d+|N)_(freq|bw|gain|type|vel(?:2|to)(?:freq|gain))')
 STANDARD_OPCODES: dict[str, tuple[str, str]] = {
     '#define': ('SFZ v2', 'Instrument Settings'),
     'amp_attack': ('SFZ v2', 'Modulation/Envelope Generators'),
@@ -693,6 +694,10 @@ STANDARD_OPCODES: dict[str, tuple[str, str]] = {
     'eqN_gain': ('SFZ v1', 'Performance Parameters/EQ'),
     'eqN_gain_onccX': ('SFZ v2', 'Performance Parameters/EQ'),
     'eqN_type': ('SFZ v2', 'Performance Parameters/EQ'),
+    'eqN_vel2freq': ('SFZ v2', 'Performance Parameters/EQ'),
+    'eqN_vel2gain': ('SFZ v2', 'Performance Parameters/EQ'),
+    'eqN_veltofreq': ('SFZ v1', 'Performance Parameters/EQ'),
+    'eqN_veltogain': ('SFZ v1', 'Performance Parameters/EQ'),
     'fil_attack': ('SFZ v2', 'Modulation/Envelope Generators'),
     'fil_decay': ('SFZ v2', 'Modulation/Envelope Generators'),
     'fil_delay': ('SFZ v2', 'Modulation/Envelope Generators'),

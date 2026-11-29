@@ -38,6 +38,7 @@ from .filters import (
     FILTER_RESPONSES,
     cutoff_limit,
     eq_resonance,
+    eq_velocity_in_range,
 )
 from .model import (
     ParsedOpcode,
@@ -774,6 +775,9 @@ def _slot(
     last_pitch_keycenter = -1
     for position, item in enumerate(region.opcodes):
         opcode = OPCODE_ALIASES.get(item.opcode, item.opcode)
+        if eq_name := EQUALIZER_BAND.fullmatch(opcode):
+            number, field = eq_name.groups()
+            opcode = f'eq{int(number)}_{field.replace("velto", "vel2")}'
         value = item.value
         values[opcode] = value
         declarations[opcode] = item
@@ -1001,7 +1005,10 @@ def _slot(
     ):
         processing_values['filters'] = filters
         processing_values['filter_order'] = processing.FilterOrder.after_amplitude
-    if equalizer := _equalizer(declarations, output_rate, eq_response, unimplemented):
+    equalizer, eq_parameters, eq_routes = _equalizer(
+        declarations, output_rate, eq_response, unimplemented
+    )
+    if equalizer:
         processing_values['equalizer'] = equalizer
         processing_values['filter_order'] = processing.FilterOrder.after_amplitude
     slot_processing = processing.Processing.model_validate(processing_values)
@@ -1038,6 +1045,14 @@ def _slot(
             )
             bindings.append(processing.EventBinding(name='velocity', kind='velocity'))
         routes.append(pitch_velocity)
+    if eq_routes:
+        if not any(s.name == 'velocity' for s in sources):
+            sources.append(
+                modulation.Source(name='velocity', scope='voice', minimum=0, maximum=1)
+            )
+            bindings.append(processing.EventBinding(name='velocity', kind='velocity'))
+        parameters.extend(eq_parameters)
+        routes.extend(eq_routes)
     for parameter_name, base, amount in _velocity_envelope_times(values, slot_envelope):
         if not any(source.name == 'velocity' for source in sources):
             sources.append(
@@ -1744,13 +1759,17 @@ def _equalizer(
     rate: float,
     response: Literal['diagnose', 'sfizz_rbj'],
     unimplemented: list[UnimplementedFeature],
-) -> list[processing.EqualizerBand]:
+) -> tuple[
+    list[processing.EqualizerBand], list[modulation.Parameter], list[modulation.Route]
+]:
     bands: dict[int, dict[str, ParsedOpcode]] = {}
     for name, declaration in declarations.items():
         if match := EQUALIZER_BAND.fullmatch(name):
             number, field = match.groups()
             bands.setdefault(int(number), {})[field] = declaration
     result: list[processing.EqualizerBand] = []
+    parameters: list[modulation.Parameter] = []
+    routes: list[modulation.Route] = []
     fill_default = True
     for index, default in enumerate((50, 500, 5000), 1):
         band = bands.pop(index, {})
@@ -1773,17 +1792,58 @@ def _equalizer(
             reason = 'Unsupported SFZ equalizer type'
         elif not -96 <= gain <= 96 or not 0.001 <= bandwidth <= 4:
             reason = 'SFZ equalizer gain or bandwidth is outside the verified range'
-        elif not gain:
+        elif not gain and not ({'vel2gain', 'vel2freq'} & values.keys()):
             continue
         elif not 1 <= frequency <= cutoff_limit(rate):
             reason = 'SFZ equalizer frequency is outside the verified output-rate range'
         else:
+            name = f'sfz-eq-{index}'
+            bandwidth = max(0.01, bandwidth)
+            octave_width = None
+            band_routes = []
+            for opcode, field, unit, base in (
+                ('vel2freq', 'frequency_hz', modulation.Unit.hz, frequency),
+                ('vel2gain', 'gain_db', modulation.Unit.db, gain),
+            ):
+                if (declaration := band.get(opcode)) is None:
+                    continue
+                depth = _number(declaration.value, declaration.opcode)
+                if not depth:
+                    continue
+                if not eq_velocity_in_range(field, base, depth, bandwidth, rate):
+                    _add_unimplemented(
+                        unimplemented,
+                        declaration,
+                        'SFZ EQ velocity exceeds the verified range',
+                    )
+                    continue
+                if field == 'frequency_hz':
+                    octave_width = bandwidth
+                route = modulation.Route(
+                    name=f'{name}-{opcode}',
+                    source='velocity',
+                    target=modulation.Target(name=f'eq-{name}', parameter=field),
+                    operation=modulation.Operation.add,
+                    unit=unit,
+                    points=[
+                        modulation.Point(input=0, amount=0),
+                        modulation.Point(input=1, amount=depth),
+                    ],
+                )
+                parameters.append(additive_parameter([route], base))
+                band_routes.append(route)
+            routes.extend(band_routes)
+            if not (gain or band_routes):
+                continue
             result.append(
                 processing.EqualizerBand(
-                    name=f'sfz-eq-{index}',
+                    name=name,
                     frequency_hz=frequency,
                     gain_db=min(EQ_MAX_GAIN_DB, gain),
-                    resonance=eq_resonance(frequency, bandwidth, rate),
+                    resonance=eq_resonance(frequency, bandwidth, rate)
+                    if octave_width is None
+                    else None,
+                    bandwidth_octaves=octave_width,
                     response=band_response,
                 )
             )
@@ -1795,7 +1855,7 @@ def _equalizer(
             _add_unimplemented(
                 unimplemented, declaration, 'SFZ EQ supports bands 1 to 3'
             )
-    return result
+    return result, parameters, routes
 
 
 def _filters(

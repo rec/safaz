@@ -32,6 +32,19 @@ def eq_bandwidth(frequency: float, resonance: float, rate: float) -> float | Non
     )
 
 
+def eq_velocity_in_range(
+    field: str, base: float, depth: float, bandwidth: float, rate: float
+) -> bool:
+    end = base + depth
+    if field == 'gain_db':
+        return -96 <= depth <= 96 and -120 <= min(base, end) <= max(base, end) <= 60
+    return (
+        -30000 <= depth <= 30000
+        and 1 <= min(base, end) <= max(base, end) <= cutoff_limit(rate)
+        and eq_resonance(max(base, end), bandwidth, rate) > 0.001
+    )
+
+
 def nearby_values(value: float) -> Iterator[float]:
     """Try adjacent floats when inverting a rounded SFZ lookup."""
     yield value

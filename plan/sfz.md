@@ -20,8 +20,8 @@ spans uFor, enveLFO, enge and safaz. See [the design](../doc/filter-envelope-des
 3. Remaining articulation rules: release-region controller/keyswitch history,
    richer controller-trigger combinations, repeated-note masking and release-tail
    termination. Specify portable rules before importing them.
-4. Note- or controller-driven EQ modulation. Static peaking and shelf
-   responses share a verified digital bandwidth mapping.
+4. Live EQ modulation. Peaking and shelf responses share a verified digital
+   bandwidth mapping and can latch frequency and gain from note velocity.
 
 Each feature needs precise defaults, bounds, inheritance, source-located
 diagnostics and focused regressions. A portable concept must be useful outside
@@ -104,10 +104,10 @@ claim support.
   input ramp interpolates the 7-bit gains and survives snapshot restore.
   Continuous analytic square-root curves between MIDI values and sfizz's
   block interpolation and 16-frame gain smoothing remain open.
-- **Equalizer.** Modulated EQ needs target preparation and a verified
-  time-varying coefficient and state contract. Pinned sfizz latches
-  per-note velocity contributions to frequency and gain. Live modulation
-  additionally targets bandwidth and updates smoothed coefficients.
+- **Equalizer.** Live EQ needs time-varying coefficient preparation and a
+  verified state contract. Pinned sfizz targets frequency, gain, and
+  bandwidth and updates smoothed coefficients. The onset-only profile
+  matches verified velocity ranges without entering the DSP clamps.
 
 ## Additional work beyond the prompt
 

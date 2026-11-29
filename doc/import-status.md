@@ -101,7 +101,8 @@ unsupported types, and other filter modulation remain diagnosed.
 Static peaking and shelf EQ import with `eq_response="sfizz_rbj"`. Up to three
 bands round-trip at the same output rate. enge applies them after the
 resonant cascade. A pinned sfizz render checks boost, cut, and unity gain
-at the center and on both sides. Dynamic EQ modifiers remain diagnosed.
+at the center and on both sides. Velocity can change each band's center
+frequency and gain at onset. Live EQ modifiers remain diagnosed.
 Keyboard tracking now imports `fil_keytrack`/`fil_keycenter` and their
 second-filter counterparts through the existing integer-key modulation model.
 The explicit `sfizz_rbj` choice remains required. Tracking is verified over
@@ -133,7 +134,8 @@ waveforms for legacy filter, pitch, and amplitude LFOs. It preserves unipolar
 pulses and bipolar rising and falling saws as portable oscillator shapes.
 The `portable_seeded` LFO profile adds wave 12 using a voice-local SampleHold
 and exact half-cycle events, with verified native live snapshot replay.
-The pinned SFZ v1/v2 registry classifies 453 opcodes and the standard headers,
+The pinned SFZ v1/v2 registry classifies 457 opcode spellings and the standard
+headers,
 drives unsupported-feature diagnostics, and generates the
 [support table](../doc/sfz-support.md). SFZ 2 `#define` values expand
 at use sites with recursive and undefined variables rejected. Unsupported
