@@ -1050,6 +1050,43 @@ def test_numbered_pitch_lfo_requires_waveform_opt_in() -> None:
     assert location.opcode == 'lfo2_pitch' and location.line == 1
 
 
+def test_numbered_pitch_and_volume_share_wave_and_round_trip_with_legacy_gain() -> None:
+    text = (
+        '<global> lfo3_freq=10 lfo3_wave=1 lfo3_phase=0.125 lfo3_volume=-50\n'
+        '<region> sample=audio/glass.wav lfo3_pitch=40 lfo1_volume=4 '
+        'lfo1_phase=0.125 amplfo_freq=2 amplfo_depth=3 volume=-3'
+    )
+    original = _compile(
+        text,
+        pitch_lfo_response='sfizz_waveforms',
+        amplitude_lfo_response='sfizz_waveforms',
+    )
+    assert original.complete and original.instrument is not None
+    slot = original.instrument.body.slots[0]
+    assert set(slot.envelfos) == {
+        'sfz-amplitude-lfo',
+        'numbered-lfo-1',
+        'numbered-lfo-3',
+    }
+    assert {
+        r.target.parameter
+        for r in slot.modulation.routes
+        if r.source == 'numbered-lfo-3'
+    } == {'tuning_cents', 'amplitude'}
+    exported = exporter.write(original.instrument)
+    assert exported.complete, exported.unimplemented
+    assert exported.contents.count('lfo3_freq=') == 1
+    assert 'lfo3_volume=-50' in exported.contents
+    restored = _compile(
+        exported.contents,
+        pitch_lfo_response='sfizz_waveforms',
+        amplitude_lfo_response='sfizz_waveforms',
+    )
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[0].envelfos == slot.envelfos
+    assert restored.instrument.body.slots[0].modulation == slot.modulation
+
+
 def test_numbered_pitch_lfo_with_unmapped_subwave_retains_other_lfos() -> None:
     result = _compile(
         '<global> lfo2_freq=4 lfo2_pitch=50 lfo2_wave2=7\n'

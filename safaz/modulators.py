@@ -1,14 +1,14 @@
 """SFZ modulation signals expressed using portable generator composition."""
 
 from fractions import Fraction
-from math import ceil, isfinite
+from math import ceil, isfinite, prod
 from typing import Literal
 
-from ufor import envelfo, segments
+from ufor import envelfo, modulation, segments
 
 from .model import ParsedOpcode, UnimplementedFeature
 from .parser import _add_unimplemented
-from .registry import NUMBERED_LFO, NUMBERED_PITCH_FIELDS
+from .registry import NUMBERED_LFO, NUMBERED_LFO_FIELDS
 
 LfoResponse = Literal[
     'diagnose', 'sfizz_parabolic', 'sfizz_waveforms', 'portable_seeded'
@@ -54,22 +54,23 @@ def selected_wave(
     return None
 
 
-def numbered_pitch_lfos(
+def numbered_lfos(
     declarations: dict[str, ParsedOpcode],
-    response: LfoResponse,
+    pitch_response: LfoResponse,
+    volume_response: LfoResponse,
     output_rate: float,
     ordinary_attack: bool,
     unimplemented: list[UnimplementedFeature],
-) -> list[tuple[int, int, float, envelfo.LFO | envelfo.Patch]]:
+) -> list[tuple[int, int, dict[str, float], envelfo.LFO | envelfo.Patch]]:
     groups: dict[int, dict[str, ParsedOpcode]] = {}
     numbered = [d for n, d in declarations.items() if NUMBERED_LFO.fullmatch(n)]
     for declaration in sorted(numbered, key=lambda d: (d.line, d.column)):
         if match := NUMBERED_LFO.fullmatch(declaration.opcode):
             field = 'wave' if match[2] == 'wave1' else match[2]
             groups.setdefault(int(match[1]), {})[field] = declaration
-    result: list[tuple[int, int, float, envelfo.LFO | envelfo.Patch]] = []
-    for number, group in groups.items():
-        unsupported = [d for n, d in group.items() if n not in NUMBERED_PITCH_FIELDS]
+    result: list[tuple[int, int, dict[str, float], envelfo.LFO | envelfo.Patch]] = []
+    for number, group in sorted(groups.items()):
+        unsupported = [d for n, d in group.items() if n not in NUMBERED_LFO_FIELDS]
         if unsupported:
             for declaration in unsupported:
                 _add_unimplemented(
@@ -78,23 +79,31 @@ def numbered_pitch_lfos(
                     'SFZ numbered LFO modifier has no implemented portable mapping',
                 )
             continue
-        if 'pitch' not in group:
-            continue
-        reason = None
-        if not 1 <= number < 2**32:
-            reason = 'SFZ numbered LFO index must be a positive 32-bit integer'
-        elif not ordinary_attack:
-            reason = 'SFZ numbered pitch LFO supports only ordinary note-on triggers'
-        elif response not in ('sfizz_waveforms', 'portable_seeded'):
-            reason = (
-                'SFZ numbered pitch LFO requires pitch_lfo_response="sfizz_waveforms"'
-            )
-        if reason:
-            _add_unimplemented(unimplemented, group['pitch'], reason)
+        depths: dict[str, float] = {}
+        for field, response, choice, low, high in (
+            ('pitch', pitch_response, 'pitch_lfo_response', -12000, 12000),
+            ('volume', volume_response, 'amplitude_lfo_response', -144, 48),
+        ):
+            if (declaration := group.get(field)) is None:
+                continue
+            reason = None
+            if not 1 <= number < 2**32:
+                reason = 'SFZ numbered LFO index must be a positive 32-bit integer'
+            elif not ordinary_attack:
+                reason = 'SFZ numbered LFO supports only ordinary note-on triggers'
+            elif response not in ('sfizz_waveforms', 'portable_seeded'):
+                reason = f'SFZ numbered LFO requires {choice}="sfizz_waveforms"'
+            if reason:
+                _add_unimplemented(unimplemented, declaration, reason)
+            elif depth := _numbered_value(declaration, low, high, unimplemented):
+                depths[field] = depth
+        if not depths:
             continue
         prefix = f'lfo{number}'
         canonical = {f'{prefix}_{n}': d for n, d in group.items()}
-        wave = selected_wave(canonical, prefix, response, unimplemented, default=0)
+        wave = selected_wave(
+            canonical, prefix, 'portable_seeded', unimplemented, default=0
+        )
         if wave is None:
             continue
         if wave == 12:
@@ -111,26 +120,62 @@ def numbered_pitch_lfos(
             ('freq', 0, 100),
             ('delay', 0, 30),
             ('fade', 0, 30),
-            ('pitch', -12000, 12000),
             ('phase', 0, 1),
         ]:
             opcode = f'{prefix}_{name}'
-            value = float(values.get(opcode, '0'))
-            if not isfinite(value):
-                raise ValueError(f'{opcode} must be finite')
-            if not low <= value <= high:
-                _add_unimplemented(
-                    unimplemented,
-                    canonical[opcode],
-                    f'{opcode} is outside the verified {low}-{high} range',
-                )
+            if (item := canonical.get(opcode)) is not None and _numbered_value(
+                item, low, high, unimplemented
+            ) is None:
                 valid = False
-        depth = float(values[f'{prefix}_pitch'])
-        if valid and depth:
+        if valid:
             result.append(
-                (number, wave, depth, waveform_lfo(values, prefix, output_rate, wave))
+                (number, wave, depths, waveform_lfo(values, prefix, output_rate, wave))
             )
     return result
+
+
+def additive_parameter(
+    routes: list[modulation.Route],
+    base: float,
+) -> modulation.Parameter:
+    return modulation.Parameter(
+        target=routes[0].target,
+        unit=routes[0].unit,
+        scope='voice',
+        minimum=base + sum(min(0, *(p.amount for p in r.points)) for r in routes),
+        maximum=base + sum(max(0, *(p.amount for p in r.points)) for r in routes),
+        default=base,
+    )
+
+
+def amplitude_parameter(routes: list[modulation.Route]) -> modulation.Parameter:
+    return modulation.Parameter(
+        target=modulation.Target(name='processing', parameter='amplitude'),
+        unit=modulation.Unit.ratio,
+        scope='voice',
+        minimum=0,
+        maximum=prod(max(1, *(p.amount for p in r.points)) for r in routes),
+        default=1,
+    )
+
+
+def _numbered_value(
+    declaration: ParsedOpcode,
+    low: int,
+    high: int,
+    unimplemented: list[UnimplementedFeature],
+) -> float | None:
+    value = float(declaration.value)
+    if not isfinite(value):
+        raise ValueError(f'{declaration.opcode} must be finite')
+    if low <= value <= high:
+        return value
+    _add_unimplemented(
+        unimplemented,
+        declaration,
+        f'{declaration.opcode} is outside the verified {low}-{high} range',
+    )
+    return None
 
 
 def accepted_lfo(

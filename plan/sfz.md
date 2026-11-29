@@ -62,9 +62,10 @@ claim support.
   distinct scopes. Controller curves need verified endpoints, defaults and
   precedence across inherited sections. The deterministic legacy LFO waveforms
   and seeded random sample-and-hold have explicit profiles. Numbered LFOs
-  now support fixed deterministic pitch modulation, including multiple LFOs
-  with independent phase and timing. Other destinations, subwave and step
-  composition, beat clocks, and live modifiers remain open.
+  now support fixed deterministic pitch and volume modulation, including
+  shared sources and multiple LFOs with independent phase and timing. Other
+  destinations, subwave and step composition, beat clocks, and live modifiers
+  remain open.
   The shared CC crossfade
   runtime does not specify those rules for other modulation targets.
 - **Articulation history and retirement.** Release-region conditions need

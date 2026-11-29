@@ -32,7 +32,7 @@ def opcode_support(name: str) -> tuple[Support, str | None, str | None]:
         or CONTROLLER_CONDITION.fullmatch(canonical)
         or CONTROLLER_TRIGGER.fullmatch(canonical)
         or CONTROLLER_CROSSFADE.fullmatch(canonical)
-        or _numbered_pitch_option(canonical)
+        or _numbered_lfo_option(canonical)
         or EQUALIZER_BAND.fullmatch(canonical)
         or name == 'amp_velcurve_N'
         or AMP_VELOCITY_CURVE.fullmatch(canonical)
@@ -42,7 +42,7 @@ def opcode_support(name: str) -> tuple[Support, str | None, str | None]:
         if (
             canonical in AMBIGUOUS_OPCODES
             or EQUALIZER_BAND.fullmatch(canonical)
-            or _numbered_pitch_option(canonical)
+            or _numbered_lfo_option(canonical)
         ):
             return Support.ambiguous, version, category
         if (
@@ -78,9 +78,9 @@ def header_support(name: str) -> Support:
     return HEADERS.get(name, Support.vendor_extension)
 
 
-def _numbered_pitch_option(name: str) -> bool:
+def _numbered_lfo_option(name: str) -> bool:
     prefix, _, field = name.partition('_')
-    return field in NUMBERED_PITCH_FIELDS and (
+    return field in NUMBERED_LFO_FIELDS and (
         prefix == 'lfoN' or NUMBERED_LFO.fullmatch(name) is not None
     )
 
@@ -205,8 +205,9 @@ def support_table() -> str:
         'This includes bipolar triangle, parabolic, ramp and saw, and '
         'unipolar pulses. The `portable_seeded` LFO option also accepts wave 12 '
         'with initial silence and seeded half-cycle sample-and-hold.',
-        'Numbered `lfoN_pitch` routes use the same explicit waveform choice '
-        'with an SFZ 2 triangle default, authored phase and fixed timing. '
+        'Numbered `lfoN_pitch` and `lfoN_volume` routes use the same explicit '
+        'waveform choice with an SFZ 2 triangle default, authored phase and '
+        'fixed timing. One oscillator can drive both destinations. '
         'Other numbered destinations and oscillator modifiers retain diagnostics.',
         '',
         'Pitch bend requires an explicit MIDI binding and '
@@ -950,7 +951,16 @@ TEMPLATES = {
     if any(c in k for c in 'NX*')
 }
 NUMBERED_LFO = re.compile(
-    r'lfo(\d+)_(freq\w*|phase\w*|delay\w*|fade\w*|wave\d*|pitch\w*|'
+    r'lfo(\d+)_(freq\w*|phase\w*|delay\w*|fade\w*|wave\d*|pitch\w*|volume\w*|'
     r'beats\w*|steps|step\d+\w*|count|offset\d*|ratio\d*|scale\d*)'
 )
-NUMBERED_PITCH_FIELDS = {'freq', 'phase', 'delay', 'fade', 'wave', 'wave1', 'pitch'}
+NUMBERED_LFO_FIELDS = {
+    'freq',
+    'phase',
+    'delay',
+    'fade',
+    'wave',
+    'wave1',
+    'pitch',
+    'volume',
+}

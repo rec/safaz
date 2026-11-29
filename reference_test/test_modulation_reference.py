@@ -15,19 +15,22 @@ from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
 
 
-def test_numbered_static_pitch_waves_match_sfizz_playback_rate(
+@pytest.mark.parametrize('volume', [False, True], ids=['pitch', 'pitch-and-volume'])
+def test_numbered_static_pitch_and_volume_match_sfizz(
+    volume: bool,
     reference_paths: tuple[Path, Path, Path, Path],
 ) -> None:
     _, executable, _, output = reference_paths
-    note = harness.Note(tick=11)
+    note = harness.Note(tick=11, velocity=64 if volume else 127)
     case = harness.Case(name='unity', notes=[note], end_tick=2500)
-    folder = output / 'numbered-pitch-rate'
+    folder = output / f'numbered-static-volume-{volume}'
     harness.create_inputs(case, folder)
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
         sfz.read_text()
         + '\nlfo1_wave=7 lfo1_phase=0.25 lfo1_pitch=120 '
         + 'lfo2_phase=0.125 lfo2_pitch=-40\n'
+        + ('lfo1_volume=6 lfo2_volume=-4\n' if volume else '')
     )
     sample = folder / 'a.wav'
     source = np.column_stack(
@@ -37,6 +40,7 @@ def test_numbered_static_pitch_waves_match_sfizz_playback_rate(
     result = read(
         sfz,
         pitch_lfo_response='sfizz_waveforms',
+        amplitude_lfo_response='sfizz_waveforms',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -57,6 +61,7 @@ def test_numbered_static_pitch_waves_match_sfizz_playback_rate(
                 part='main',
                 trigger_id='note',
                 key=note.key,
+                velocity=note.velocity / 127,
                 pitch_hz=440 * 2 ** ((note.key - 69) / 12),
             )
         ],
@@ -64,7 +69,13 @@ def test_numbered_static_pitch_waves_match_sfizz_playback_rate(
     ).actions
     start, end = 1024, 8192
     step = 2 ** ((120 * 0.5 - 40 * 0.5) / 1200)
-    gain = harness.MASTER_GAIN * harness.authored_pan_gains(case)[0]
+    volume_db = 6 * 0.5 - 4 * 0.5 if volume else 0
+    gain = (
+        harness.MASTER_GAIN
+        * harness.authored_pan_gains(case)[0]
+        * (note.velocity / 127) ** 2
+        * 10 ** (volume_db / 20)
+    )
     expected_rise = step * (end - start) * gain / harness.RATE
     for backend in ('numpy', 'native'):
         audio = sample_instrument.OfflineSampler(definition, backend).advance(

@@ -33,7 +33,7 @@ from .model import (
     UnimplementedFeature,
     _channel_routes,
 )
-from .modulators import lfo_values
+from .modulators import additive_parameter, amplitude_parameter, lfo_values
 from .polyphony import oversized_batch
 from .spatial import stereo_opcodes
 
@@ -1590,11 +1590,15 @@ def _filter_envelope_export(
 def _lfo_export(
     slot: SampleSlot, route: modulation.Route, prefix: str, output_rate: float
 ) -> tuple[dict[str, str], str, float] | None:
+    numbered = prefix.startswith('lfo')
     if (
         slot.trigger != enums.TriggerKind.start
         or slot.control_trigger is not None
         or slot.event_connections
-        or sum(r.source == route.source for r in slot.modulation.routes) != 1
+        or (
+            not numbered
+            and sum(r.source == route.source for r in slot.modulation.routes) != 1
+        )
         or [p.input for p in route.points] != [-1, 1]
     ):
         return None
@@ -1608,14 +1612,15 @@ def _lfo_export(
     ):
         return None
     negative, positive = (p.amount for p in route.points)
-    numbered = prefix.startswith('lfo')
-    if prefix == 'pitchlfo' or numbered:
+    volume = numbered and route.target.parameter == 'amplitude'
+    if prefix == 'pitchlfo' or (numbered and not volume):
+        limit = 12000 if numbered else 1200
         if (
             route.operation != modulation.Operation.add
             or route.unit != modulation.Unit.cents
             or route.interpolation != modulation.Interpolation.linear
             or negative != -positive
-            or not 0 < abs(positive) <= (12000 if numbered else 1200)
+            or not 0 < abs(positive) <= limit
         ):
             return None
         depth = positive
@@ -1626,14 +1631,17 @@ def _lfo_export(
             or route.interpolation != modulation.Interpolation.exponential
         ):
             return None
-        base, scale, limit = (10, 20, 10) if prefix == 'amplfo' else (2, 1200, 1200)
-        logarithm = math.log10 if prefix == 'amplfo' else math.log2
+        is_gain = prefix == 'amplfo' or volume
+        base, scale = (10, 20) if is_gain else (2, 1200)
+        low, high = (-144, 48) if volume else (-10, 10) if is_gain else (-1200, 1200)
+        logarithm = math.log10 if is_gain else math.log2
         estimate = scale * (logarithm(positive) - logarithm(negative)) / 2
         depth = next(
             (
                 d
                 for d in nearby_values(estimate)
-                if 0 < abs(d) <= limit
+                if d
+                and low <= d <= high
                 and base ** (d / scale) == positive
                 and base ** (-d / scale) == negative
             ),
@@ -1665,7 +1673,7 @@ def _lfo_export(
     values = lfo_values(body, prefix, output_rate, extent=extent)
     if values is None:
         return None
-    suffix = 'pitch' if numbered else 'depth'
+    suffix = 'volume' if volume else 'pitch' if numbered else 'depth'
     return (
         values | {f'{prefix}_{suffix}': _number_text(depth)},
         binding.reference,
@@ -1673,28 +1681,32 @@ def _lfo_export(
     )
 
 
-def _processing_lfo_export(
-    document: SampleInstrumentScore, slot: SampleSlot, route: modulation.Route
+def _numbered_lfo_export(
+    slot: SampleSlot,
+    route: modulation.Route,
+    output_rate: float,
 ) -> tuple[dict[str, str], str] | None:
-    if route.target != modulation.Target(name='processing', parameter='amplitude'):
+    number = route.source.removeprefix('numbered-lfo-')
+    if (
+        number == route.source
+        or not number.isascii()
+        or not number.isdecimal()
+        or not 1 <= int(number) < 2**32
+        or number != str(int(number))
+        or sum(
+            r.source == route.source and r.target == route.target
+            for r in slot.modulation.routes
+        )
+        != 1
+    ):
         return None
-    if (lfo := _lfo_export(slot, route, 'amplfo', _output_rate(document))) is None:
+    prefix = f'lfo{number}'
+    if (lfo := _lfo_export(slot, route, prefix, output_rate)) is None:
         return None
-    values, reference, depth = lfo
-    others = [
-        r for r in slot.modulation.routes if r.target == route.target and r != route
-    ]
-    if len(others) > 1 or any(not _amplitude_velocity_route(slot, r) for r in others):
+    values, reference, _ = lfo
+    if values.get(f'{prefix}_wave') == '12':
         return None
-    parameter = modulation.Parameter(
-        target=route.target,
-        unit=modulation.Unit.ratio,
-        scope=Scope.voice,
-        minimum=0,
-        maximum=10 ** (abs(depth) / 20),
-        default=1,
-    )
-    return (values, reference) if parameter in slot.modulation.parameters else None
+    return values, reference
 
 
 def _pitch_modulation_export(
@@ -1726,20 +1738,12 @@ def _pitch_modulation_export(
                 continue
         if len(route.points) != 2:
             return {}, [], set()
-        suffix = route.source.removeprefix('numbered-lfo-')
-        if (
-            suffix != route.source
-            and suffix.isascii()
-            and suffix.isdecimal()
-            and 1 <= int(suffix) < 2**32
-            and suffix == str(int(suffix))
-        ):
-            numbered = _lfo_export(
-                slot, route, f'lfo{int(suffix)}', _output_rate(document)
-            )
-            if numbered is None or numbered[0].get(f'lfo{int(suffix)}_wave') == '12':
+        if route.source.startswith('numbered-lfo-'):
+            if (
+                numbered := _numbered_lfo_export(slot, route, _output_rate(document))
+            ) is None:
                 return {}, [], set()
-            opcodes, reference, _ = numbered
+            opcodes, reference = numbered
             values.update(opcodes)
             generators.add(reference)
             continue
@@ -1782,16 +1786,10 @@ def _pitch_modulation_export(
             generators.add(reference)
         else:
             return {}, [], set()
-    base = slot.processing.tuning_cents
-    parameter = modulation.Parameter(
-        target=target,
-        unit=modulation.Unit.cents,
-        scope=Scope.voice,
-        minimum=base + sum(min(0, *(p.amount for p in r.points)) for r in routes),
-        maximum=base + sum(max(0, *(p.amount for p in r.points)) for r in routes),
-        default=base,
-    )
-    if parameter not in slot.modulation.parameters:
+    if (
+        additive_parameter(routes, slot.processing.tuning_cents)
+        not in slot.modulation.parameters
+    ):
         return {}, [], set()
     return values, routes, generators
 
@@ -1891,6 +1889,42 @@ def _key_gain_export(
     )
 
 
+def _amplitude_lfo_export(
+    document: SampleInstrumentScore,
+    slot: SampleSlot,
+) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
+    target = modulation.Target(name='processing', parameter='amplitude')
+    routes = [r for r in slot.modulation.routes if r.target == target]
+    values: dict[str, str] = {}
+    generators: set[str] = set()
+    supported: list[modulation.Route] = []
+    velocity = False
+    for route in routes:
+        if _amplitude_velocity_route(slot, route) and not velocity:
+            velocity = True
+            continue
+        if route.source.startswith('numbered-lfo-'):
+            if (
+                lfo := _numbered_lfo_export(slot, route, _output_rate(document))
+            ) is None:
+                return {}, [], set()
+            opcodes, reference = lfo
+        elif (
+            'amplfo_depth' not in values
+            and (legacy := _lfo_export(slot, route, 'amplfo', _output_rate(document)))
+            is not None
+        ):
+            opcodes, reference, _ = legacy
+        else:
+            return {}, [], set()
+        values.update(opcodes)
+        generators.add(reference)
+        supported.append(route)
+    if not supported or amplitude_parameter(routes) not in slot.modulation.parameters:
+        return {}, [], set()
+    return values, supported, generators
+
+
 def _modulation_opcodes(
     document: SampleInstrumentScore,
     slot: SampleSlot,
@@ -1904,10 +1938,11 @@ def _modulation_opcodes(
     pitch, pitch_routes, pitch_generators = _pitch_modulation_export(
         document, slot, bend_control
     )
-    generators.update(pitch_generators)
-    result = [Opcode(name=n, value=v) for n, v in pitch.items()]
+    volume, volume_routes, volume_generators = _amplitude_lfo_export(document, slot)
+    generators.update(pitch_generators, volume_generators)
+    result = [Opcode(name=n, value=v) for n, v in (pitch | volume).items()]
     for i, curve in enumerate(slot.modulation.routes):
-        if curve in exported_routes or curve in pitch_routes:
+        if curve in exported_routes or curve in pitch_routes or curve in volume_routes:
             continue
         if _amplitude_velocity_route(slot, curve):
             supported.append(curve)
@@ -1915,17 +1950,12 @@ def _modulation_opcodes(
         if (gain := _key_gain_export(document, slot, curve)) is not None:
             result.extend(gain)
             continue
-        if (lfo := _processing_lfo_export(document, slot, curve)) is not None:
-            values, reference = lfo
-            generators.add(reference)
-            result.extend(Opcode(name=n, value=v) for n, v in values.items())
-        else:
-            _issue(
-                issues,
-                f'{path}.modulation.routes[{i}]',
-                curve,
-                'Modulation route has no implemented exact SFZ mapping',
-            )
+        _issue(
+            issues,
+            f'{path}.modulation.routes[{i}]',
+            curve,
+            'Modulation route has no implemented exact SFZ mapping',
+        )
     if len(supported) > 1:
         for curve in supported:
             _issue(

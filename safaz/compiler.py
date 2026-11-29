@@ -45,7 +45,9 @@ from .modulators import (
     FilterLfoResponse,
     LfoResponse,
     accepted_lfo,
-    numbered_pitch_lfos,
+    additive_parameter,
+    amplitude_parameter,
+    numbered_lfos,
     selected_wave,
     waveform_lfo,
 )
@@ -1111,9 +1113,11 @@ def _slot(
                 else modulation.Interpolation.linear,
             )
         )
-    for number, wave, depth, oscillator in numbered_pitch_lfos(
+    numbered_volume = False
+    for number, wave, depths, oscillator in numbered_lfos(
         declarations,
         pitch_lfo_response,
+        amplitude_lfo_response,
         output_rate,
         control_trigger is None and values.get('trigger', 'attack') == 'attack',
         unimplemented,
@@ -1133,19 +1137,34 @@ def _slot(
                 output='signal' if isinstance(oscillator, envelfo.Patch) else None,
             )
         )
-        routes.append(
-            modulation.Route(
-                name=source,
-                source=source,
-                target=modulation.Target(name='processing', parameter='tuning_cents'),
-                operation=modulation.Operation.add,
-                unit=modulation.Unit.cents,
-                points=[
-                    modulation.Point(input=-1, amount=-depth),
-                    modulation.Point(input=1, amount=depth),
-                ],
+        for field, depth in depths.items():
+            volume = field == 'volume'
+            numbered_volume |= volume
+            routes.append(
+                modulation.Route(
+                    name=f'{source}-volume' if volume else source,
+                    source=source,
+                    target=modulation.Target(
+                        name='processing',
+                        parameter='amplitude' if volume else 'tuning_cents',
+                    ),
+                    operation=modulation.Operation.multiply
+                    if volume
+                    else modulation.Operation.add,
+                    unit=modulation.Unit.ratio if volume else modulation.Unit.cents,
+                    points=[
+                        modulation.Point(
+                            input=-1, amount=10 ** (-depth / 20) if volume else -depth
+                        ),
+                        modulation.Point(
+                            input=1, amount=10 ** (depth / 20) if volume else depth
+                        ),
+                    ],
+                    interpolation=modulation.Interpolation.exponential
+                    if volume
+                    else modulation.Interpolation.linear,
+                )
             )
-        )
     if bend := _pitch_bend(
         values,
         declarations,
@@ -1165,18 +1184,14 @@ def _slot(
         routes.append(bend)
     pitch_routes = [r for r in routes if r.target.parameter == 'tuning_cents']
     if pitch_routes:
-        base = slot_processing.tuning_cents
-        lower = sum(min(0, *(p.amount for p in r.points)) for r in pitch_routes)
-        upper = sum(max(0, *(p.amount for p in r.points)) for r in pitch_routes)
         parameters.append(
-            modulation.Parameter(
-                target=modulation.Target(name='processing', parameter='tuning_cents'),
-                unit=modulation.Unit.cents,
-                scope=Scope.voice,
-                minimum=base + lower,
-                maximum=base + upper,
-                default=base,
-            )
+            additive_parameter(pitch_routes, slot_processing.tuning_cents)
+        )
+    if numbered_volume:
+        volume_target = modulation.Target(name='processing', parameter='amplitude')
+        parameters = [p for p in parameters if p.target != volume_target]
+        parameters.append(
+            amplitude_parameter([r for r in routes if r.target == volume_target])
         )
     if generators:
         kwargs['envelfos'] = generators

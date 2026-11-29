@@ -232,9 +232,16 @@ phase. `lfoN_phase` is in turns from 0 to 1, and `lfoN_delay` and `lfoN_fade`
 accept 0–30 seconds. The default wave is triangle. `lfoN_wave` and its first
 subwave spelling `lfoN_wave1` accept deterministic waveforms 0–7. Unsupported
 modifiers on a numbered LFO retain located diagnostics and suppress that LFO's
-pitch contribution. Other numbered destinations and seeded numbered waves
+pitch or volume contribution. Other numbered destinations and seeded numbered waves
 remain diagnosed. Export preserves the authored LFO numbers and their
 representable wave, phase, timing, and depth.
+
+Numbered `lfoN_volume` uses the same oscillator settings and requires
+`amplitude_lfo_response="sfizz_waveforms"` or `"portable_seeded"`. Signed depth
+from −144 to +48 dB becomes a gain multiplier of `10^(depth * signal / 20)`.
+Multiple volume routes multiply with velocity gain and legacy `amplfo_*`.
+A numbered LFO can drive pitch and volume from the same oscillator. Export
+writes the oscillator settings once and preserves both destinations.
 
 `fillfo_freq` imports fixed frequency from 0 to 20 Hz; `fillfo_depth` imports
 signed depth from -1200 to 1200 cents. Both default to zero, which makes the
