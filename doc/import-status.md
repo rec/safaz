@@ -129,6 +129,9 @@ Export round-trips the verified triangle
 and its delay/fade patch, including supported combinations of cutoff routes.
 Sampler preparation now reuses the existing Patch expansion and
 retains Patch identities in snapshots.
+The `sfizz_waveforms` profile also imports and exports explicit deterministic
+waveforms for legacy filter, pitch, and amplitude LFOs. It preserves unipolar
+pulses and bipolar rising and falling saws as portable oscillator shapes.
 The pinned SFZ v1/v2 registry classifies 453 opcodes and the standard headers,
 drives unsupported-feature diagnostics, and generates the
 [support table](../doc/sfz-support.md). SFZ 2 `#define` values expand

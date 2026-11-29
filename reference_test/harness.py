@@ -379,7 +379,9 @@ def run_native_case(
         if case.filter_profile and case.filter_profile.envelope
         else 'diagnose',
         filter_lfo_response=(
-            'sfizz_parabolic'
+            'sfizz_waveforms'
+            if case.filter_profile.filters[0].lfo_wave is not None
+            else 'sfizz_parabolic'
             if case.filter_profile.filters[0].lfo_shape == 'parabolic'
             else 'sfizz_triangle'
         )

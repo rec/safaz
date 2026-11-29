@@ -188,6 +188,10 @@ def support_table() -> str:
         'velocity gain. Delay and fade shape the parabolic signal before dB-to-gain '
         'conversion. Export recognizes the exact shape with or without a '
         'representable velocity gain route. Other triggers remain diagnosed.',
+        'The `sfizz_waveforms` option on each LFO response handles explicit '
+        'sfizz `fillfo_wave`, `pitchlfo_wave` and `amplfo_wave` values 0–7. '
+        'This includes bipolar triangle, parabolic, ramp and saw, and '
+        'unipolar pulses. Random sample-and-hold remains diagnosed.',
         '',
         'Pitch bend requires an explicit MIDI binding and '
         '`pitch_bend_response="sfizz_symmetric"`. `bend_up` and `bend_down` '
@@ -301,6 +305,7 @@ PARSABLE_OPCODES = {
     'fillfo_depth',
     'fillfo_delay',
     'fillfo_fade',
+    'fillfo_wave',
     'fileg_delay',
     'fileg_attack',
     'fileg_hold',
@@ -313,10 +318,12 @@ PARSABLE_OPCODES = {
     'pitchlfo_depth',
     'pitchlfo_delay',
     'pitchlfo_fade',
+    'pitchlfo_wave',
     'amplfo_freq',
     'amplfo_depth',
     'amplfo_delay',
     'amplfo_fade',
+    'amplfo_wave',
     'fil2_type',
     'fil2_keytrack',
     'fil2_keycenter',
@@ -422,10 +429,12 @@ AMBIGUOUS_OPCODES = {
     'amplfo_depth',
     'amplfo_delay',
     'amplfo_fade',
+    'amplfo_wave',
     'pitchlfo_freq',
     'pitchlfo_depth',
     'pitchlfo_delay',
     'pitchlfo_fade',
+    'pitchlfo_wave',
     'cutoff',
     'cutoff2',
     'fil_type',
@@ -436,6 +445,7 @@ AMBIGUOUS_OPCODES = {
     'fillfo_depth',
     'fillfo_delay',
     'fillfo_fade',
+    'fillfo_wave',
     'fil2_type',
     'fil2_keytrack',
     'fil2_keycenter',

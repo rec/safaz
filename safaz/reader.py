@@ -17,7 +17,7 @@ from ufor.time import Rate, Timebase
 from .assets import inspect_audio, open_sample
 from .compiler import compile_instrument
 from .model import SfzCompileResult, SfzMidiBindingRequest
-from .modulators import FilterLfoResponse
+from .modulators import FilterLfoResponse, LfoResponse
 from .parser import parse, sample_paths
 
 
@@ -33,8 +33,8 @@ def read(
     eq_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
     filter_lfo_response: FilterLfoResponse = 'diagnose',
     filter_envelope_response: Literal['diagnose', 'portable_exponential'] = 'diagnose',
-    pitch_lfo_response: Literal['diagnose', 'sfizz_parabolic'] = 'diagnose',
-    amplitude_lfo_response: Literal['diagnose', 'sfizz_parabolic'] = 'diagnose',
+    pitch_lfo_response: LfoResponse = 'diagnose',
+    amplitude_lfo_response: LfoResponse = 'diagnose',
     pitch_bend_response: Literal['diagnose', 'sfizz_symmetric'] = 'diagnose',
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
     cc_crossfade_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',

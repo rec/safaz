@@ -17,7 +17,7 @@ from ufor.time import Rate, Timebase
 
 from safaz import compiler, exporter, parser, registry
 from safaz.model import SfzCompileResult, SfzLocation
-from safaz.modulators import FilterLfoResponse
+from safaz.modulators import FilterLfoResponse, LfoResponse
 
 
 @pytest.mark.parametrize('rate', [44100, 48000, 96000])
@@ -870,6 +870,98 @@ def test_filter_lfo_starts_zero_rising_and_maps_signed_depth(
     assert restored.instrument.body.slots[0].modulation == slot.modulation
 
 
+@pytest.mark.parametrize(
+    ('wave', 'early', 'middle'),
+    [
+        (0, 0.5, 0),
+        (1, 0.75, 0),
+        (2, 1, 1),
+        (3, 1, 0),
+        (4, 1, 0),
+        (5, 0, 0),
+        (6, -0.75, 0),
+        (7, 0.75, 0),
+    ],
+)
+def test_sfizz_explicit_lfo_waveforms_preserve_signal_and_round_trip(
+    wave: int, early: float, middle: float
+) -> None:
+    result = _compile(
+        f'<global> fillfo_wave={wave}\n'
+        '<region> sample=audio/glass.wav cutoff=1000 fillfo_freq=2 fillfo_depth=600',
+        filter_response='sfizz_rbj',
+        filter_lfo_response='sfizz_waveforms',
+    )
+    assert result.complete and result.instrument is not None
+    slot = result.instrument.body.slots[0]
+    body = slot.envelfos['sfz-filter-lfo']
+    for time, expected in [(Fraction(1, 16), early), (Fraction(1, 4), middle)]:
+        if isinstance(body, Patch):
+            value = patch.advance_patch(
+                body,
+                patch.initial_patch(body, Fraction(0)),
+                time,
+                next_delivery=time + 1,
+            ).values['signal']
+        else:
+            value = envelfo_at(body, initial_envelfo(body, Fraction(0)), time).value
+        assert value == pytest.approx(expected)
+    exported = exporter.write(result.instrument)
+    assert exported.complete, exported.unimplemented
+    restored = _compile(
+        exported.contents,
+        filter_response='sfizz_rbj',
+        filter_lfo_response='sfizz_waveforms',
+    )
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[0].envelfos == slot.envelfos
+
+
+def test_sfizz_explicit_pitch_and_amplitude_waves_round_trip() -> None:
+    result = _compile(
+        '<region> sample=audio/glass.wav pitchlfo_freq=2 pitchlfo_depth=-30 '
+        'pitchlfo_wave=4 amplfo_freq=3 amplfo_depth=3 amplfo_wave=7',
+        pitch_lfo_response='sfizz_waveforms',
+        amplitude_lfo_response='sfizz_waveforms',
+    )
+    assert result.complete and result.instrument is not None
+    exported = exporter.write(result.instrument)
+    assert exported.complete, exported.unimplemented
+    assert 'pitchlfo_wave=4' in exported.contents
+    assert 'amplfo_wave=7' in exported.contents
+    restored = _compile(
+        exported.contents,
+        pitch_lfo_response='sfizz_waveforms',
+        amplitude_lfo_response='sfizz_waveforms',
+    )
+    assert restored.complete and restored.instrument is not None
+    assert (
+        restored.instrument.body.slots[0].envelfos
+        == result.instrument.body.slots[0].envelfos
+    )
+
+
+@pytest.mark.parametrize(
+    ('profile', 'wave'), [('sfizz_parabolic', 3), ('sfizz_waveforms', 12)]
+)
+def test_sfizz_unselected_waveform_diagnoses_inherited_opcode(
+    profile: FilterLfoResponse,
+    wave: int,
+) -> None:
+    result = _compile(
+        f'<global> fillfo_wave={wave}\n'
+        '<region> sample=audio/glass.wav cutoff=1000 fillfo_freq=2 fillfo_depth=600',
+        filter_response='sfizz_rbj',
+        filter_lfo_response=profile,
+    )
+    assert result.instrument is not None
+    assert not result.instrument.body.slots[0].envelfos
+    assert len(result.unimplemented) == 1
+    location = result.unimplemented[0].location
+    assert isinstance(location, SfzLocation)
+    assert location.opcode == 'fillfo_wave' and location.line == 1
+
+
 def test_filter_lfo_export_diagnoses_a_different_oscillator_shape() -> None:
     original = _compile(
         '<region> sample=audio/glass.wav cutoff=1000 fillfo_freq=2 fillfo_depth=1200',
@@ -1140,6 +1232,8 @@ def _compile(
     rate: int = 48_000,
     filter_lfo_response: FilterLfoResponse = 'diagnose',
     eq_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
+    pitch_lfo_response: LfoResponse = 'diagnose',
+    amplitude_lfo_response: LfoResponse = 'diagnose',
 ) -> SfzCompileResult:
     return compiler.compile_instrument(
         parser.parse(text),
@@ -1160,5 +1254,7 @@ def _compile(
         output_channels=['left', 'right'],
         filter_response=filter_response,
         filter_lfo_response=filter_lfo_response,
+        pitch_lfo_response=pitch_lfo_response,
+        amplitude_lfo_response=amplitude_lfo_response,
         eq_response=eq_response,
     )

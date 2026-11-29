@@ -205,6 +205,16 @@ to select the pinned player's v1 parabolic waveform. The existing
 `filter_lfo_response="sfizz_triangle"` profile preserves the portable triangle
 convention. Both `compile_instrument` and `read` accept either choice.
 
+Select `sfizz_waveforms` on `filter_lfo_response`, `pitch_lfo_response`, or
+`amplitude_lfo_response` to enable the corresponding sfizz `*_wave` extension.
+Without an explicit wave, this profile uses the legacy parabolic default.
+Wave 0 is the zero-rising triangle and wave 1 is the parabolic approximation.
+Waves 2–5 are unipolar pulses with widths of 75%, 50%, 25%, and 12.5%.
+Waves 6 and 7 are bipolar rising and falling saws. Pulse and saw phase start
+at the beginning of the waveform after delay. Fade scales each waveform before
+depth is applied. Export writes the explicit wave opcode for nondefault shapes.
+Wave 12 (random sample-and-hold) and other values retain located diagnostics.
+
 `fillfo_freq` imports fixed frequency from 0 to 20 Hz; `fillfo_depth` imports
 signed depth from -1200 to 1200 cents. Both default to zero, which makes the
 LFO inactive without creating an envelfo. Both waveforms start at zero rising

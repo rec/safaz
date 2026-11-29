@@ -44,12 +44,12 @@ std::vector<float> lowpass(int rate, int block, float cutoff, float depth,
 int runLfo(const char* requestPath, const char* tracePath)
 {
     std::ifstream request(requestPath);
-    int rate, block, frames, triggerDelay;
+    int rate, block, frames, triggerDelay, wave;
     float cutoff, depth;
     sfz::LFODescription description;
-    if (!(request >> rate >> block >> frames >> triggerDelay >> cutoff >> depth >> description.freq)
+    if (!(request >> rate >> block >> frames >> triggerDelay >> cutoff >> depth >> description.freq >> wave)
         || rate <= 0 || block <= 0 || frames <= 0 || triggerDelay < 0
-        || triggerDelay >= block) {
+        || triggerDelay >= block || wave < 0 || wave > 7) {
         std::cerr << "invalid LFO probe request\n";
         return 2;
     }
@@ -64,7 +64,7 @@ int runLfo(const char* requestPath, const char* tracePath)
     resources.setSampleRate(rate);
     resources.setSamplesPerBlock(block);
     sfz::LFO oscillator(resources);
-    description.sub[0].wave = sfz::LFOWave::Sine; // SFZ v1 default
+    description.sub[0].wave = static_cast<sfz::LFOWave>(wave);
     oscillator.configure(&description);
     oscillator.setSampleRate(rate);
     oscillator.start(triggerDelay);

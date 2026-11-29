@@ -19,6 +19,7 @@ class FilterSpec(BaseModel, frozen=True):
     lfo_delay: float = 0
     lfo_fade: float = 0
     lfo_shape: Literal['triangle', 'parabolic'] = 'triangle'
+    lfo_wave: int | None = None
 
 
 class FilterProfile(BaseModel, frozen=True):
@@ -49,6 +50,8 @@ def declarations(profile: FilterProfile) -> str:
                     f'fillfo_depth={spec.lfo_depth:g}',
                 ]
             )
+        if spec.lfo_wave is not None:
+            result.append(f'fillfo_wave={spec.lfo_wave}')
         if spec.lfo_delay or spec.lfo_fade:
             result.extend(
                 [f'fillfo_delay={spec.lfo_delay:g}', f'fillfo_fade={spec.lfo_fade:g}']
@@ -66,9 +69,19 @@ def cutoffs(
     gate = (age >= np.ceil(spec.lfo_delay * rate) / rate).astype(float)
     if spec.lfo_fade:
         gate *= np.minimum(1, delayed_age / spec.lfo_fade)
-    if spec.lfo_shape == 'parabolic':
-        phase = 2 * ((spec.lfo_frequency * delayed_age) % 1) - 1
-        lfo = -4 * phase * (1 - np.abs(phase))
+    phase = (spec.lfo_frequency * delayed_age) % 1
+    if spec.lfo_wave in (2, 3, 4, 5):
+        duty = {2: 0.75, 3: 0.5, 4: 0.25, 5: 0.125}[spec.lfo_wave]
+        lfo = (phase < duty).astype(float)
+    elif spec.lfo_wave == 6:
+        lfo = 2 * phase - 1
+    elif spec.lfo_wave == 7:
+        lfo = 1 - 2 * phase
+    elif spec.lfo_wave == 1 or (
+        spec.lfo_wave is None and spec.lfo_shape == 'parabolic'
+    ):
+        x = 2 * phase - 1
+        lfo = -4 * x * (1 - np.abs(x))
     else:
         lfo = 1 - 4 * np.abs((spec.lfo_frequency * delayed_age + 0.25) % 1 - 0.5)
     cents = (

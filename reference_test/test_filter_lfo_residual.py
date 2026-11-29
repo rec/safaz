@@ -9,6 +9,47 @@ import soundfile
 from filter_oracle import FilterProfile, FilterSpec, cutoffs, render
 
 
+@pytest.mark.parametrize('wave', range(8))
+def test_explicit_sfizz_lfo_waveforms_render_the_authored_phase(
+    wave: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    pytestconfig: pytest.Config,
+) -> None:
+    _, _, _, output = reference_paths
+    note = harness.Note(tick=11)
+    # A 4096-frame period is exact in the pinned float phase accumulator.
+    spec = FilterSpec(
+        response='lpf_2p',
+        lfo_frequency=harness.RATE / 4096,
+        lfo_depth=600,
+        lfo_wave=wave,
+    )
+    case = harness.Case(
+        name=f'filter-lfo-wave-{wave}',
+        notes=[note],
+        end_tick=2000,
+        source_channels=1,
+        filter_profile=FilterProfile(filters=[spec]),
+    )
+    block = 256
+    for backend in ('numpy', 'native'):
+        folder = output / f'{case.name}-{backend}'
+        expected = harness.create_inputs(case, folder)
+        rendered = harness.run_native_case(case, folder, backend, block, expected)
+        comparison = harness.compare(rendered[: len(expected)], expected)
+        assert comparison['passed'], comparison
+
+    if probe := pytestconfig.getoption('--sfizz-envelope-probe'):
+        frequency = cutoffs(spec, note.key, 1, 8192, harness.RATE)
+        portable = 2 * np.log2(frequency / spec.cutoff)
+        trace = run_lfo_probe(
+            Path(probe), folder, spec, block, 0, np.zeros_like(portable), portable
+        )
+        np.testing.assert_allclose(
+            trace[:, 0], portable, rtol=0, atol=harness.FLOAT_ERROR
+        )
+
+
 @pytest.mark.parametrize('block', [64, 256, 257])
 def test_constant_cutoff_isolates_timing_from_filter_lfo_residual(
     block: int,
@@ -140,6 +181,7 @@ def run_lfo_probe(
         spec.cutoff,
         spec.lfo_depth,
         spec.lfo_frequency,
+        spec.lfo_wave if spec.lfo_wave is not None else 1,
     ]
     with request.open('w') as stream:
         stream.write(' '.join(str(v) for v in header) + '\n')

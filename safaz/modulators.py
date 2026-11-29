@@ -9,14 +9,45 @@ from ufor import envelfo, segments
 from .model import ParsedOpcode, UnimplementedFeature
 from .parser import _add_unimplemented
 
-FilterLfoResponse = Literal['diagnose', 'sfizz_triangle', 'sfizz_parabolic']
+LfoResponse = Literal['diagnose', 'sfizz_parabolic', 'sfizz_waveforms']
+FilterLfoResponse = Literal[
+    'diagnose', 'sfizz_triangle', 'sfizz_parabolic', 'sfizz_waveforms'
+]
+
+
+def selected_wave(
+    declarations: dict[str, ParsedOpcode],
+    prefix: str,
+    response: FilterLfoResponse,
+    unimplemented: list[UnimplementedFeature],
+) -> int | None:
+    if (item := declarations.get(f'{prefix}_wave')) is None:
+        return 0 if response == 'sfizz_triangle' else 1
+    if response == 'sfizz_triangle' and item.value == '0':
+        return 0
+    if response == 'sfizz_waveforms':
+        try:
+            wave = int(item.value)
+        except ValueError:
+            raise ValueError(
+                f'{item.opcode} must be an integer: {item.value}'
+            ) from None
+        if 0 <= wave <= 7:
+            return wave
+    reason = (
+        'SFZ LFO waveform requires a portable deterministic oscillator'
+        if response == 'sfizz_waveforms'
+        else 'An explicit SFZ LFO waveform requires the sfizz_waveforms profile'
+    )
+    _add_unimplemented(unimplemented, item, reason)
+    return None
 
 
 def accepted_lfo(
     values: dict[str, str],
     declarations: dict[str, ParsedOpcode],
     prefix: str,
-    response: Literal['diagnose', 'sfizz_parabolic'],
+    response: LfoResponse,
     depth_limit: float,
     control_triggered: bool,
     unimplemented: list[UnimplementedFeature],
@@ -53,7 +84,7 @@ def accepted_lfo(
             'pitch_lfo_response' if prefix == 'pitchlfo' else 'amplitude_lfo_response'
         )
         reason = (
-            f'SFZ LFO requires {choice}="sfizz_parabolic" '
+            f'SFZ LFO requires {choice}="sfizz_parabolic" or "sfizz_waveforms" '
             'to accept waveform, phase and depth conventions'
         )
     if reason is not None:
@@ -62,16 +93,25 @@ def accepted_lfo(
     return True
 
 
-def triangle_lfo(
-    values: dict[str, str], prefix: str, output_rate: float
+def waveform_lfo(
+    values: dict[str, str], prefix: str, output_rate: float, wave: int
 ) -> envelfo.LFO | envelfo.Patch:
+    if wave == 1:
+        return parabolic_lfo(values, prefix, output_rate)
     rate = Fraction(values[f'{prefix}_freq'])
     delay = Fraction(
         ceil(Fraction(values.get(f'{prefix}_delay', '0')) * output_rate)
     ) / Fraction(output_rate)
     fade = Fraction(values.get(f'{prefix}_fade', '0'))
+    pulse = wave in PULSE_WIDTHS
+    phase = (Fraction(1, 4) if wave == 0 else Fraction(0)) - rate * delay
     oscillator = envelfo.LFO(
-        shape='triangle', rate=rate, phase=(Fraction(1, 4) - rate * delay) % 1
+        shape='square' if pulse else 'triangle',
+        rate=rate,
+        phase=phase % 1,
+        duty_cycle=PULSE_WIDTHS[wave] if pulse else TRIANGLE_WIDTHS[wave],
+        center=0.5 if pulse else 0,
+        depth=0.5 if pulse else 1,
     )
     if not delay and not fade:
         return oscillator
@@ -101,7 +141,7 @@ def parabolic_lfo(
     delay = Fraction(
         ceil(Fraction(values.get(f'{prefix}_delay', '0')) * output_rate)
     ) / Fraction(output_rate)
-    triangle = triangle_lfo(values, prefix, output_rate)
+    triangle = waveform_lfo(values, prefix, output_rate, 0)
     bodies = (
         triangle.model_dump()['envelfos']
         if isinstance(triangle, envelfo.Patch)
@@ -122,7 +162,7 @@ def parabolic_lfo(
 
 
 def lfo_values(
-    body: envelfo.EnveLFO, prefix: str, output_rate: float, *, parabolic: bool
+    body: envelfo.EnveLFO, prefix: str, output_rate: float, *, extent: int
 ) -> dict[str, str] | None:
     oscillator = (
         body.envelfos.get('oscillator') if isinstance(body, envelfo.Patch) else body
@@ -166,8 +206,13 @@ def lfo_values(
             return None
         values[f'{prefix}_delay'] = repr(delay_value)
         values[f'{prefix}_fade'] = fade_text
-    build = parabolic_lfo if parabolic else triangle_lfo
-    return values if build(values, prefix, output_rate) == body else None
+    waves = (*TRIANGLE_WIDTHS, *PULSE_WIDTHS) if extent == 1 else (1,)
+    for wave in waves:
+        if waveform_lfo(values, prefix, output_rate, wave) == body:
+            if wave != 1:
+                values[f'{prefix}_wave'] = str(wave)
+            return values
+    return None
 
 
 def _decimal(value: Fraction) -> str | None:
@@ -184,3 +229,12 @@ def _decimal(value: Fraction) -> str | None:
     digits = max(twos, fives)
     scaled = value.numerator * 2 ** (digits - twos) * 5 ** (digits - fives)
     return f'{scaled}e-{digits}' if digits else str(scaled)
+
+
+PULSE_WIDTHS = {
+    2: Fraction(3, 4),
+    3: Fraction(1, 2),
+    4: Fraction(1, 4),
+    5: Fraction(1, 8),
+}
+TRIANGLE_WIDTHS = {0: Fraction(1, 2), 6: Fraction(1), 7: Fraction(0)}

@@ -41,7 +41,13 @@ from .model import (
     UnimplementedFeature,
     _channel_routes,
 )
-from .modulators import FilterLfoResponse, accepted_lfo, parabolic_lfo, triangle_lfo
+from .modulators import (
+    FilterLfoResponse,
+    LfoResponse,
+    accepted_lfo,
+    selected_wave,
+    waveform_lfo,
+)
 from .parser import (
     NOTE,
     NOTES,
@@ -78,8 +84,8 @@ def compile_instrument(
     eq_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
     filter_lfo_response: FilterLfoResponse = 'diagnose',
     filter_envelope_response: Literal['diagnose', 'portable_exponential'] = 'diagnose',
-    pitch_lfo_response: Literal['diagnose', 'sfizz_parabolic'] = 'diagnose',
-    amplitude_lfo_response: Literal['diagnose', 'sfizz_parabolic'] = 'diagnose',
+    pitch_lfo_response: LfoResponse = 'diagnose',
+    amplitude_lfo_response: LfoResponse = 'diagnose',
     pitch_bend_response: Literal['diagnose', 'sfizz_symmetric'] = 'diagnose',
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
     cc_crossfade_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
@@ -94,15 +100,20 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ filter response: {filter_response}')
     if eq_response not in ('diagnose', 'sfizz_rbj'):
         raise ValueError(f'Unknown SFZ EQ response: {eq_response}')
-    if filter_lfo_response not in ('diagnose', 'sfizz_triangle', 'sfizz_parabolic'):
+    if filter_lfo_response not in (
+        'diagnose',
+        'sfizz_triangle',
+        'sfizz_parabolic',
+        'sfizz_waveforms',
+    ):
         raise ValueError(f'Unknown SFZ filter LFO response: {filter_lfo_response}')
     if filter_envelope_response not in ('diagnose', 'portable_exponential'):
         raise ValueError(
             f'Unknown SFZ filter envelope response: {filter_envelope_response}'
         )
-    if pitch_lfo_response not in ('diagnose', 'sfizz_parabolic'):
+    if pitch_lfo_response not in ('diagnose', 'sfizz_parabolic', 'sfizz_waveforms'):
         raise ValueError(f'Unknown SFZ pitch LFO response: {pitch_lfo_response}')
-    if amplitude_lfo_response not in ('diagnose', 'sfizz_parabolic'):
+    if amplitude_lfo_response not in ('diagnose', 'sfizz_parabolic', 'sfizz_waveforms'):
         raise ValueError(
             f'Unknown SFZ amplitude LFO response: {amplitude_lfo_response}'
         )
@@ -598,8 +609,8 @@ def _slot(
     eq_response: Literal['diagnose', 'sfizz_rbj'],
     filter_lfo_response: FilterLfoResponse,
     filter_envelope_response: Literal['diagnose', 'portable_exponential'],
-    pitch_lfo_response: Literal['diagnose', 'sfizz_parabolic'],
-    amplitude_lfo_response: Literal['diagnose', 'sfizz_parabolic'],
+    pitch_lfo_response: LfoResponse,
+    amplitude_lfo_response: LfoResponse,
     midi_available: bool,
     pitch_bend_response: Literal['diagnose', 'sfizz_symmetric'],
     variation_response: Literal['diagnose', 'portable_seeded'],
@@ -930,6 +941,9 @@ def _slot(
         any(f.name == 'sfz-filter-1' for f in filters),
         unimplemented,
     )
+    filter_wave = selected_wave(
+        declarations, 'fillfo', filter_lfo_response, unimplemented
+    )
     filter_parameters, filter_routes = _filter_tracking_modulation(
         values,
         declarations,
@@ -938,6 +952,7 @@ def _slot(
         output_rate,
         control_trigger is not None,
         filter_lfo_response,
+        filter_wave,
         envelope,
         unimplemented,
     )
@@ -959,12 +974,11 @@ def _slot(
         )
         routes.extend(envelope_routes)
     if lfo_routes := [r for r in filter_routes if r.source == 'filter-lfo']:
-        parabolic = filter_lfo_response == 'sfizz_parabolic'
-        build = parabolic_lfo if parabolic else triangle_lfo
-        oscillator = build(values, 'fillfo', output_rate)
+        assert filter_wave is not None
+        oscillator = waveform_lfo(values, 'fillfo', output_rate, filter_wave)
         generators['sfz-filter-lfo'] = oscillator
         # The two correlated triangles in the parabolic patch have a conservative bound.
-        extent = 2 if parabolic else 1
+        extent = 2 if filter_wave == 1 else 1
         sources.append(
             modulation.Source(
                 name='filter-lfo', scope='voice', minimum=-extent, maximum=extent
@@ -1016,7 +1030,8 @@ def _slot(
         ('pitchlfo', 'pitch-lfo', pitch_lfo_response, 1200),
         ('amplfo', 'amplitude-lfo', amplitude_lfo_response, 10),
     ):
-        if not accepted_lfo(
+        wave = selected_wave(declarations, prefix, response, unimplemented)
+        if wave is None or not accepted_lfo(
             values,
             declarations,
             prefix,
@@ -1026,11 +1041,14 @@ def _slot(
             unimplemented,
         ):
             continue
-        oscillator = parabolic_lfo(values, prefix, output_rate)
+        oscillator = waveform_lfo(values, prefix, output_rate, wave)
         generators[f'sfz-{source}'] = oscillator
+        extent = 2 if wave == 1 else 1
         sources.append(
             # Interval bounds do not capture correlation between the two triangles.
-            modulation.Source(name=source, scope='voice', minimum=-2, maximum=2)
+            modulation.Source(
+                name=source, scope='voice', minimum=-extent, maximum=extent
+            )
         )
         bindings.append(
             processing.GeneratorBinding(
@@ -1575,6 +1593,7 @@ def _filter_tracking_modulation(
     output_rate: float,
     control_triggered: bool,
     filter_lfo_response: FilterLfoResponse,
+    filter_wave: int | None,
     envelope: envelfo.Envelope | None,
     unimplemented: list[UnimplementedFeature],
 ) -> tuple[list[modulation.Parameter], list[modulation.Route]]:
@@ -1689,16 +1708,21 @@ def _filter_tracking_modulation(
                         ],
                     )
                 )
-            lfo_route = _filter_lfo_modulation(
-                values,
-                declarations,
-                filter,
-                upper,
-                control_triggered,
-                filter_lfo_response,
-                unimplemented,
-            )
-            if lfo_route is not None:
+            if (
+                filter_wave is not None
+                and (
+                    lfo_route := _filter_lfo_modulation(
+                        values,
+                        declarations,
+                        filter,
+                        upper,
+                        control_triggered,
+                        filter_lfo_response,
+                        unimplemented,
+                    )
+                )
+                is not None
+            ):
                 candidates.append(lfo_route)
         if filter is None or not candidates:
             continue
@@ -1779,7 +1803,8 @@ def _filter_lfo_modulation(
     elif response == 'diagnose':
         reason = (
             'SFZ filter LFO requires filter_lfo_response="sfizz_parabolic" '
-            'or filter_lfo_response="sfizz_triangle" to select its waveform'
+            'or filter_lfo_response="sfizz_triangle" or "sfizz_waveforms" '
+            'to select its waveform'
         )
     if reason is not None:
         _add_unimplemented(unimplemented, declarations['fillfo_depth'], reason)
