@@ -20,6 +20,7 @@ FilterLfoResponse = Literal[
     'sfizz_waveforms',
     'portable_seeded',
 ]
+CcCrossfadeResponse = Literal['diagnose', 'portable_ramp', 'sfizz_endpoints']
 
 
 def selected_wave(
@@ -285,6 +286,33 @@ def amplitude_parameter(routes: list[modulation.Route]) -> modulation.Parameter:
         maximum=prod(max(1, *(p.amount for p in r.points)) for r in routes),
         default=1,
     )
+
+
+def cc_fade_points(
+    incoming: bool, start: int, end: int, power: bool
+) -> tuple[list[modulation.Point], modulation.Interpolation]:
+    if end <= start:
+        if incoming and start:
+            return [
+                modulation.Point(input=0, amount=0),
+                modulation.Point(input=start / 127, amount=1),
+            ], modulation.Interpolation.step
+        return [
+            modulation.Point(input=0, amount=1),
+            modulation.Point(input=1, amount=1),
+        ], modulation.Interpolation.step
+    if not power:
+        return [
+            modulation.Point(input=start / 127, amount=float(not incoming)),
+            modulation.Point(input=end / 127, amount=float(incoming)),
+        ], modulation.Interpolation.linear
+    return [
+        modulation.Point(
+            input=i / 127,
+            amount=sqrt((i - start if incoming else end - i) / (end - start)),
+        )
+        for i in range(start, end + 1)
+    ], modulation.Interpolation.linear
 
 
 def pitch_cc_points(

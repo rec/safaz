@@ -17,9 +17,8 @@ spans uFor, enveLFO, enge and safaz. See [the design](../doc/filter-envelope-des
 2. Richer expressive controls: aftertouch, custom
    controller curves, numbered SFZ 2 LFOs, and
    continuous CC modulation
-   beyond the live layer crossfade profile. CC crossfade power, omitted or
-   degenerate endpoints, and player-specific gain smoothing need their own
-   verified mapping.
+   beyond the live layer crossfade profiles. Player-specific gain smoothing
+   still needs a verified mapping.
 3. Remaining articulation rules: release-region controller/keyswitch history,
    richer controller-trigger combinations, repeated-note masking and release-tail
    termination. Specify portable rules before importing them.
@@ -97,17 +96,12 @@ claim support.
   The new Rust release planner ports the existing key and sustain decisions.
   Release-region history and controller-trigger combinations still need a
   portable contract with overlapping notes and identical-velocity triggers.
-- **CC crossfade compatibility.** The pinned reference fixtures verify square-root
-  power gains, omitted endpoints, the incoming step, and unity for a degenerate
-  outgoing range. Pinned sfizz defaults incoming bounds to zero and outgoing
-  bounds to 127. Its gain denominator subtracts one MIDI step from the stored
-  range, and explicit upper bounds at or below 126 first receive the fill-gap
-  adjustment. For example, an explicit upper bound of 127 reaches full incoming
-  gain at CC 126. Add portable square-root fades and control steps across uFor
-  and enge, then use an explicit conversion profile for these steady-state
-  semantics. sfizz interpolates event gains within each render block and smooths
-  their product in 16-frame groups. Keep the existing portable 5 ms input ramp
-  explicit and qualify its block and snapshot invariance separately.
+- **CC crossfade compatibility.** The `sfizz_endpoints` profile verifies held
+  gain and square-root power fades, omitted bounds, incoming steps, and
+  degenerate outgoing unity against pinned sfizz. Its portable 5 ms
+  input ramp interpolates the 7-bit gains and survives snapshot restore.
+  Continuous analytic square-root curves between MIDI values and sfizz's
+  block interpolation and 16-frame gain smoothing remain open.
 - **Equalizer.** Static peaking EQ has defined resonance, gain and processing
   order. Shelves still need portable response types. Modulated EQ needs
   target preparation and a verified time-varying coefficient and state

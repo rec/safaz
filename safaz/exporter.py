@@ -2,6 +2,7 @@
 
 import json
 import math
+from fractions import Fraction
 from typing import Literal
 
 from ufor import base, envelfo, envelope, modulation, segments
@@ -34,8 +35,10 @@ from .model import (
     _channel_routes,
 )
 from .modulators import (
+    CcCrossfadeResponse,
     additive_parameter,
     amplitude_parameter,
+    cc_fade_points,
     lfo_values,
     numbered_signal_minimum,
     numbered_source_extent,
@@ -53,7 +56,7 @@ def write(
     midi_binding: PerformanceBindingScore | None = None,
     polyphony_overflow: Literal['diagnose', 'oldest_immediate'] = 'diagnose',
     sequence_counter: Literal['reject', 'all_note_ons'] = 'reject',
-    cc_crossfade_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
 ) -> SfzExportResult:
     """Serialize a native instrument without reading or writing sample assets."""
@@ -61,7 +64,7 @@ def write(
         raise ValueError(f'Unknown SFZ polyphony overflow rule: {polyphony_overflow}')
     if sequence_counter not in ('reject', 'all_note_ons'):
         raise ValueError(f'Unknown SFZ sequence counter rule: {sequence_counter}')
-    if cc_crossfade_response not in ('diagnose', 'portable_ramp'):
+    if cc_crossfade_response not in ('diagnose', 'portable_ramp', 'sfizz_endpoints'):
         raise ValueError(f'Unknown SFZ CC crossfade response: {cc_crossfade_response}')
     if variation_response not in ('diagnose', 'portable_seeded'):
         raise ValueError(f'Unknown SFZ variation response: {variation_response}')
@@ -96,6 +99,7 @@ def write(
             controllers,
             bend_control,
             curves,
+            cc_crossfade_response,
             sequence_counter,
             variation_response == 'portable_seeded',
             issues,
@@ -275,6 +279,7 @@ def _region(
     controllers: dict[str, int],
     bend_control: str | None,
     curves: dict[tuple[float, ...], int],
+    cc_crossfade_response: CcCrossfadeResponse,
     sequence_counter: Literal['reject', 'all_note_ons'],
     seeded_variation: bool,
     issues: list[UnimplementedFeature],
@@ -334,7 +339,15 @@ def _region(
     mapping_eligible = _mapping_eligible(slot.mapping, path, issues)
     if not sample_safe or not mapping_eligible:
         _diagnose_omitted_slot(
-            document, slot, path, groups, victims, controllers, bend_control, issues
+            document,
+            slot,
+            path,
+            groups,
+            victims,
+            controllers,
+            bend_control,
+            cc_crossfade_response,
+            issues,
         )
         return None
 
@@ -397,6 +410,7 @@ def _region(
             controllers,
             bend_control,
             curves,
+            cc_crossfade_response,
         )
         if o not in filters
     )
@@ -412,6 +426,7 @@ def _diagnose_omitted_slot(
     victims: dict[str, tuple[int, enums.ChokeMode]],
     controllers: dict[str, int],
     bend_control: str | None,
+    cc_crossfade_response: CcCrossfadeResponse,
     issues: list[UnimplementedFeature],
 ) -> None:
     _trigger_opcodes(slot, path, issues)
@@ -448,6 +463,7 @@ def _diagnose_omitted_slot(
         controllers,
         bend_control,
         {},
+        cc_crossfade_response,
     )
     _slot_issues(slot, path, issues, generators)
 
@@ -607,7 +623,7 @@ def _midi_export(
             and declaration == controls.ControlDeclaration(default=0.5)
             and any(
                 isinstance(b, processing.ControlBinding)
-                and b.name == 'pitch-cc-10'
+                and b.name in ('pitch-cc-10', 'cc-xfin-10', 'cc-xfout-10')
                 and b.control == name
                 for s in document.body.slots
                 for b in s.bindings
@@ -2109,19 +2125,86 @@ def _key_gain_export(
     )
 
 
+def _cc_fade_export(
+    slot: SampleSlot, route: modulation.Route, controllers: dict[str, int]
+) -> tuple[dict[str, str], str | None] | None:
+    binding = next((b for b in slot.bindings if b.name == route.source), None)
+    if (
+        not isinstance(binding, processing.ControlBinding)
+        or binding.smoothing != Fraction(1, 200)
+        or (number := controllers.get(binding.control)) is None
+        or route.name != route.source
+        or route.name not in (f'cc-xfin-{number}', f'cc-xfout-{number}')
+        or route.unit != modulation.Unit.ratio
+        or route.operation != modulation.Operation.multiply
+        or modulation.Source(name=route.source, scope='part', minimum=0, maximum=1)
+        not in slot.modulation.sources
+    ):
+        return None
+    incoming = route.name == f'cc-xfin-{number}'
+    prefix = 'xfin' if incoming else 'xfout'
+    law = None
+    if route.interpolation == modulation.Interpolation.step:
+        start = (
+            _velocity_number(route.points[-1].input)
+            if incoming and route.points[0].amount == 0
+            else 0
+            if incoming
+            else 127
+        )
+        if start is None:
+            return None
+        end = min(start, 126)
+        if cc_fade_points(incoming, start, end, False)[0] != route.points:
+            return None
+    elif route.interpolation == modulation.Interpolation.linear:
+        start, end = map(
+            _velocity_number, (route.points[0].input, route.points[-1].input)
+        )
+        if start is None or end is None or not 0 <= start < end <= 126:
+            return None
+        if cc_fade_points(incoming, start, end, False)[0] == route.points:
+            law = 'gain' if end - start > 1 else None
+        elif cc_fade_points(incoming, start, end, True)[0] == route.points:
+            law = 'power'
+        else:
+            return None
+    else:
+        return None
+    return {
+        f'{prefix}_locc{number}': str(start),
+        f'{prefix}_hicc{number}': str(end),
+    }, law
+
+
 def _amplitude_lfo_export(
     document: SampleInstrumentScore,
     slot: SampleSlot,
+    controllers: dict[str, int],
+    cc_crossfade_response: CcCrossfadeResponse,
 ) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
     target = modulation.Target(name='processing', parameter='amplitude')
     routes = [r for r in slot.modulation.routes if r.target == target]
     values: dict[str, str] = {}
     generators: set[str] = set()
     supported: list[modulation.Route] = []
+    fade_laws: set[str] = set()
     velocity = False
     for route in routes:
         if _amplitude_velocity_route(slot, route) and not velocity:
             velocity = True
+            continue
+        if (
+            cc_crossfade_response == 'sfizz_endpoints'
+            and (fade := _cc_fade_export(slot, route, controllers)) is not None
+        ):
+            opcodes, law = fade
+            if values.keys() & opcodes.keys():
+                return {}, [], set()
+            values.update(opcodes)
+            if law:
+                fade_laws.add(law)
+            supported.append(route)
             continue
         if route.source.startswith('numbered-lfo-'):
             if (
@@ -2142,6 +2225,10 @@ def _amplitude_lfo_export(
         supported.append(route)
     if not supported or amplitude_parameter(routes) not in slot.modulation.parameters:
         return {}, [], set()
+    if len(fade_laws) > 1:
+        return {}, [], set()
+    if fade_laws:
+        values['xf_cccurve'] = next(iter(fade_laws))
     return values, supported, generators
 
 
@@ -2155,12 +2242,15 @@ def _modulation_opcodes(
     controllers: dict[str, int],
     bend_control: str | None,
     curves: dict[tuple[float, ...], int],
+    cc_crossfade_response: CcCrossfadeResponse,
 ) -> list[Opcode]:
     supported: list[modulation.Route] = []
     pitch, pitch_routes, pitch_generators = _pitch_modulation_export(
         document, slot, controllers, bend_control, curves
     )
-    volume, volume_routes, volume_generators = _amplitude_lfo_export(document, slot)
+    volume, volume_routes, volume_generators = _amplitude_lfo_export(
+        document, slot, controllers, cc_crossfade_response
+    )
     generators.update(pitch_generators, volume_generators)
     result = [Opcode(name=n, value=v) for n, v in (pitch | volume).items()]
     for i, curve in enumerate(slot.modulation.routes):
@@ -2203,7 +2293,7 @@ def _crossfade_opcodes(
     slot: SampleSlot,
     path: str,
     controllers: dict[str, int],
-    response: Literal['diagnose', 'portable_ramp'],
+    response: CcCrossfadeResponse,
     issues: list[UnimplementedFeature],
 ) -> list[Opcode]:
     result: list[Opcode] = []

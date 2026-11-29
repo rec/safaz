@@ -17,7 +17,7 @@ from ufor.time import Rate, Timebase
 from .assets import inspect_audio, open_sample
 from .compiler import compile_instrument
 from .model import SfzCompileResult, SfzMidiBindingRequest
-from .modulators import FilterLfoResponse, LfoResponse
+from .modulators import CcCrossfadeResponse, FilterLfoResponse, LfoResponse
 from .parser import parse, sample_paths
 
 
@@ -39,7 +39,7 @@ def read(
         'diagnose', 'sfizz_symmetric', 'portable_ramp'
     ] = 'diagnose',
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
-    cc_crossfade_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     midi_binding: SfzMidiBindingRequest | None = None,
 ) -> SfzCompileResult:

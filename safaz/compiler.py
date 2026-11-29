@@ -44,11 +44,13 @@ from .model import (
     _channel_routes,
 )
 from .modulators import (
+    CcCrossfadeResponse,
     FilterLfoResponse,
     LfoResponse,
     accepted_lfo,
     additive_parameter,
     amplitude_parameter,
+    cc_fade_points,
     numbered_lfos,
     numbered_source_extent,
     pitch_cc_points,
@@ -99,7 +101,7 @@ def compile_instrument(
         'diagnose', 'sfizz_symmetric', 'portable_ramp'
     ] = 'diagnose',
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
-    cc_crossfade_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     midi_binding: SfzMidiBindingRequest | None = None,
 ) -> SfzCompileResult:
@@ -144,7 +146,7 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ pitch bend response: {pitch_bend_response}')
     if variation_response not in ('diagnose', 'portable_seeded'):
         raise ValueError(f'Unknown SFZ variation response: {variation_response}')
-    if cc_crossfade_response not in ('diagnose', 'portable_ramp'):
+    if cc_crossfade_response not in ('diagnose', 'portable_ramp', 'sfizz_endpoints'):
         raise ValueError(f'Unknown SFZ CC crossfade response: {cc_crossfade_response}')
     if pitch_cc_response not in ('diagnose', 'portable_ramp'):
         raise ValueError(f'Unknown SFZ pitch CC response: {pitch_cc_response}')
@@ -210,8 +212,16 @@ def compile_instrument(
         else set()
     )
     controller_numbers.update(pitch_cc_numbers)
+    sfizz_cc_numbers = pitch_cc_numbers.copy()
+    if cc_crossfade_response == 'sfizz_endpoints':
+        sfizz_cc_numbers.update(
+            int(m[2])
+            for r in source.regions
+            for d in r.opcodes
+            if (m := CONTROLLER_CROSSFADE.fullmatch(d.opcode))
+        )
     control_defaults = {
-        n: v for n, v in {7: 100 / 127, 10: 0.5, 11: 1}.items() if n in pitch_cc_numbers
+        n: v for n, v in {7: 100 / 127, 10: 0.5, 11: 1}.items() if n in sfizz_cc_numbers
     } | {n: v / 127 for n, v in controller_defaults.items()}
     custom_curves: dict[int, list[float] | None] = {}
     if pitch_cc_response == 'portable_ramp':
@@ -727,7 +737,7 @@ def _slot(
     midi_available: bool,
     pitch_bend_response: Literal['diagnose', 'sfizz_symmetric', 'portable_ramp'],
     variation_response: Literal['diagnose', 'portable_seeded'],
-    cc_crossfade_response: Literal['diagnose', 'portable_ramp'],
+    cc_crossfade_response: CcCrossfadeResponse,
     pitch_cc_response: Literal['diagnose', 'portable_ramp'],
     custom_curves: dict[int, list[float] | None],
 ) -> tuple[SampleSlot, playback.Slice] | None:
@@ -1368,7 +1378,16 @@ def _slot(
         parameters.append(
             additive_parameter(pitch_routes, slot_processing.tuning_cents)
         )
-    if numbered_gain:
+    fades, cc_routes = _controller_crossfades(
+        declarations, cc_crossfade_response, midi_available, unimplemented
+    )
+    for route, binding in cc_routes:
+        sources.append(
+            modulation.Source(name=route.source, scope='part', minimum=0, maximum=1)
+        )
+        routes.append(route)
+        bindings.append(binding)
+    if numbered_gain or cc_routes:
         volume_target = modulation.Target(name='processing', parameter='amplitude')
         parameters = [p for p in parameters if p.target != volume_target]
         parameters.append(
@@ -1381,14 +1400,8 @@ def _slot(
             sources=sources, parameters=parameters, routes=routes
         )
         kwargs['bindings'] = bindings
-    fades = [
-        *_crossfades(values),
-        *_controller_crossfades(
-            declarations, cc_crossfade_response, midi_available, unimplemented
-        ),
-    ]
-    if fades:
-        kwargs['crossfades'] = fades
+    if layer_fades := [*_crossfades(values), *fades]:
+        kwargs['crossfades'] = layer_fades
     if result := _trigger(values, declarations, unimplemented):
         kwargs['trigger'] = result
     if off_by := _group(values.get('off_by')):
@@ -2526,10 +2539,13 @@ def _crossfades(values: dict[str, str]) -> list[crossfade.KeyCrossfade]:
 
 def _controller_crossfades(
     declarations: dict[str, ParsedOpcode],
-    response: Literal['diagnose', 'portable_ramp'],
+    response: CcCrossfadeResponse,
     midi_available: bool,
     unimplemented: list[UnimplementedFeature],
-) -> list[crossfade.ControlCrossfade]:
+) -> tuple[
+    list[crossfade.ControlCrossfade],
+    list[tuple[modulation.Route, processing.ControlBinding]],
+]:
     curve = declarations.get('xf_cccurve')
     if curve is not None and curve.value not in ('gain', 'power'):
         raise ValueError(f'Unsupported xf_cccurve: {curve.value}')
@@ -2541,13 +2557,19 @@ def _controller_crossfades(
                 declaration
             )
     result: list[crossfade.ControlCrossfade] = []
+    routes: list[tuple[modulation.Route, processing.ControlBinding]] = []
     for (direction, number), pair in endpoints.items():
         bounds = {
             n: _integer(d.value, d.opcode, minimum=0, maximum=127)
             for n, d in pair.items()
         }
         reason = None
-        if len(bounds) != 2 or bounds['lo'] >= bounds['hi']:
+        if response == 'sfizz_endpoints':
+            if not midi_available:
+                reason = (
+                    'SFZ CC crossfade requires a shared MIDI channel binding request'
+                )
+        elif len(bounds) != 2 or bounds['lo'] >= bounds['hi']:
             reason = 'SFZ CC crossfade requires two explicit increasing endpoints'
         elif not midi_available:
             reason = 'SFZ CC crossfade requires a shared MIDI channel binding request'
@@ -2559,10 +2581,37 @@ def _controller_crossfades(
             for declaration in pair.values():
                 _add_unimplemented(unimplemented, declaration, reason)
             continue
+        control = 'sustain' if number == 64 else f'cc-{number}'
+        if response == 'sfizz_endpoints':
+            incoming = direction == 'xfin'
+            default = 0 if incoming else 127
+            start = bounds.get('lo', default)
+            stored_end = min(127, bounds['hi'] + 1) if 'hi' in bounds else default
+            points, interpolation = cc_fade_points(
+                incoming, start, stored_end - 1, curve is None or curve.value == 'power'
+            )
+            name = f'cc-{direction}-{number}'
+            routes.append(
+                (
+                    modulation.Route(
+                        name=name,
+                        source=name,
+                        target=modulation.Target(
+                            name='processing', parameter='amplitude'
+                        ),
+                        unit=modulation.Unit.ratio,
+                        operation=modulation.Operation.multiply,
+                        points=points,
+                        interpolation=interpolation,
+                    ),
+                    processing.ControlBinding(name=name, control=control),
+                )
+            )
+            continue
         result.append(
             crossfade.ControlCrossfade(
                 input=enums.CrossfadeInput.control,
-                control='sustain' if number == 64 else f'cc-{number}',
+                control=control,
                 direction=(
                     enums.FadeDirection.fade_in
                     if direction == 'xfin'
@@ -2572,7 +2621,7 @@ def _controller_crossfades(
                 end=bounds['hi'] / 127,
             )
         )
-    return result
+    return result, routes
 
 
 def _interpolated_velocity_curve(points: dict[int, float]) -> list[float]:

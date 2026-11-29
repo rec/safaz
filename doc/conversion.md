@@ -475,11 +475,23 @@ weights. A silent layer still starts and responds to subsequent CC values.
 Initial values come from the named-control defaults, including any
 `set_ccN` declarations. The pinned sfizz player smooths the combined gain
 after applying its crossfade curves. Its default `power` curve uses
-square roots and retains a diagnostic, as do missing or degenerate ranges.
+square roots. This profile diagnoses power fades and missing or degenerate ranges.
 
 Export requires a matching MIDI binding and the same explicit profile.
 Native fades with other smoothing, curve, scope, or endpoint values retain
 diagnostics.
+
+Select `cc_crossfade_response="sfizz_endpoints"` for pinned sfizz's held MIDI
+gains. Omitted incoming bounds default to 0, and omitted outgoing bounds default
+to 127. An upper endpoint of 127 reaches its final gain at CC 126. A degenerate
+incoming range switches on at its lower bound. A degenerate outgoing range
+stays at unity. Both `gain` and the default `power` law are supported.
+
+This profile uses the same 5 ms part-local input ramp. It evaluates square-root
+gains at the 7-bit MIDI levels and linearly interpolates between those gains
+while the control moves. Each fade multiplies the other voice gain factors.
+Export with `sfizz_endpoints` writes bounds that reconstruct the effective fade.
+Pinned sfizz's block-dependent gain smoothing remains a separate playback behavior.
 
 ## Held and previous-note conditions
 

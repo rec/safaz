@@ -3,6 +3,7 @@ from typing import Literal
 
 import pytest
 from pytest_regressions.data_regression import DataRegressionFixture
+from ufor import modulation
 from ufor.events import ControlChange, Release, Trigger
 from ufor.instrument_trace import VoiceRetirement
 from ufor.interface import ScoreReference
@@ -15,6 +16,7 @@ from ufor.time import Rate, Timebase
 
 from safaz import compiler, exporter, parser
 from safaz.model import SfzCompileResult, SfzMidiBindingRequest
+from safaz.modulators import CcCrossfadeResponse
 
 
 @pytest.mark.parametrize('pan', [-100, -50, 0, 50, 100])
@@ -1226,6 +1228,46 @@ def test_sfz_cc_crossfades_preserve_live_ranges_without_restricting_notes() -> N
     assert restored.binding == result.binding
 
 
+def test_sfizz_cc_fades_round_trip_effective_power_ranges_and_degenerate_cases() -> (
+    None
+):
+    request = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+    result = _compile(
+        '<region> sample=sample.wav amp_veltrack=0 xfin_hicc22=127 '
+        'xfin_locc64=64 xfout_hicc10=64 xfout_locc23=30 xfout_hicc23=90',
+        midi_binding=request,
+        cc_crossfade_response='sfizz_endpoints',
+    )
+    assert result.complete and result.instrument is not None
+    assert result.binding is not None
+    slot = result.instrument.body.slots[0]
+    assert result.instrument.body.settings.controls['cc-10'].default == 0.5
+    values = {
+        'cc-xfin-22': modulation.SourceValue(value=63 / 127),
+        'cc-xfin-64': modulation.SourceValue(value=64 / 127),
+        'cc-xfout-10': modulation.SourceValue(value=1),
+        'cc-xfout-23': modulation.SourceValue(value=60 / 127),
+    }
+    assert modulation.evaluate(slot.modulation, values)[0].value == pytest.approx(0.5)
+    values['cc-xfin-64'] = modulation.SourceValue(value=63 / 127)
+    assert modulation.evaluate(slot.modulation, values)[0].value == 0
+    exported = exporter.write(
+        result.instrument,
+        midi_binding=result.binding,
+        cc_crossfade_response='sfizz_endpoints',
+    )
+    assert exported.complete, exported.unimplemented
+    restored = _compile(
+        exported.contents, midi_binding=request, cc_crossfade_response='sfizz_endpoints'
+    )
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body == result.instrument.body
+
+
 @pytest.mark.parametrize(
     ('settings', 'profile', 'bind', 'reason'),
     [
@@ -1285,7 +1327,7 @@ def _compile(
     sample_channels: int = 1,
     midi_binding: SfzMidiBindingRequest | None = None,
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
-    cc_crossfade_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
 ) -> SfzCompileResult:
     return compiler.compile_instrument(
         parser.parse(text),

@@ -266,6 +266,8 @@ def support_table() -> str:
         '`cc_crossfade_response="portable_ramp"`. The profile uses a 5 ms '
         'part-local linear controller ramp; SFZ power and player smoothing '
         'remain outside this profile. Export uses the same explicit choice.',
+        '`cc_crossfade_response="sfizz_endpoints"` uses pinned sfizz held MIDI '
+        'endpoints and power gains, with portable interpolation and a 5 ms input ramp.',
         '',
         'Static stereo `width` and `position` use the mathematical sfizz pan '
         'law. Input pan precedes width mixing and output position follows it. '
