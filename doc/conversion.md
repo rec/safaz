@@ -624,7 +624,7 @@ range for consumed latched switches. Each sticky articulation must have one
 switch key and appear in an exported region. A note-on region can export one
 pressed condition, one released condition and one previous key.
 
-## Physical release conditions
+## Release conditions
 
 `release_key_response="sfizz_live"` enables `loccN`/`hiccN`,
 `sw_previous`, and one held switch condition on `trigger=release_key`.
@@ -635,11 +635,12 @@ the region with `sw_previous`. Combining held switches with each other
 or with `sw_last` remains diagnosed because pinned sfizz uses a single
 latch for those switch conditions. Use the same profile for export.
 
-The reference fixtures use a matching attack voice and distinct played
-keys. Safaz uses uFor's existing trigger identities and attack-voice
-requirement for release regions. Logical `trigger=release` conditions
-remain diagnosed because pinned sfizz checks them at physical note-off
-and keeps the result while the sustain pedal delays playback.
+`logical_release_response="sfizz_note_off"` enables the same conditions on
+`trigger=release`. uFor records eligible regions for each trigger at physical
+note-off. Sustain can delay playback until pedal-up, and later changes to
+controllers, held switches or previous-note history leave that selection intact.
+Use this profile for both import and export. The reference fixtures use a
+matching attack voice and distinct played keys.
 
 ## Controller-triggered regions
 

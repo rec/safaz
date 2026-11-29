@@ -68,6 +68,7 @@ def write(
     polyphony_overflow: Literal['diagnose', 'oldest_immediate'] = 'diagnose',
     timed_choke_response: Literal['diagnose', 'portable_fade'] = 'diagnose',
     release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
+    logical_release_response: Literal['diagnose', 'sfizz_note_off'] = 'diagnose',
     sequence_counter: Literal['reject', 'all_note_ons'] = 'reject',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
@@ -79,6 +80,10 @@ def write(
         raise ValueError(f'Unknown SFZ timed choke response: {timed_choke_response}')
     if release_key_response not in ('diagnose', 'sfizz_live'):
         raise ValueError(f'Unknown SFZ release-key response: {release_key_response}')
+    if logical_release_response not in ('diagnose', 'sfizz_note_off'):
+        raise ValueError(
+            f'Unknown SFZ logical-release response: {logical_release_response}'
+        )
     if sequence_counter not in ('reject', 'all_note_ons'):
         raise ValueError(f'Unknown SFZ sequence counter rule: {sequence_counter}')
     if cc_crossfade_response not in ('diagnose', 'portable_ramp', 'sfizz_endpoints'):
@@ -86,6 +91,16 @@ def write(
     if variation_response not in ('diagnose', 'portable_seeded'):
         raise ValueError(f'Unknown SFZ variation response: {variation_response}')
     issues: list[UnimplementedFeature] = []
+    note_off_selection = logical_release_response == 'sfizz_note_off'
+    if note_off_selection != instrument.body.logical_release_at_note_off and any(
+        s.trigger == enums.TriggerKind.logical_release for s in instrument.body.slots
+    ):
+        _issue(
+            issues,
+            'body.logical_release_at_note_off',
+            instrument.body.logical_release_at_note_off,
+            'Logical-release export requires a profile matching the selection timing',
+        )
     _instrument_issues(instrument, issues)
     controllers, bend_control, control_lines, global_lines = _midi_export(
         instrument, midi_binding, issues
@@ -138,15 +153,19 @@ def write(
                     if variation_response == 'diagnose'
                     else 'Variation falls outside the portable SFZ export profile',
                 )
-        physical_state = (
+        release_history = (
             slot.trigger == enums.TriggerKind.release
             and release_key_response == 'sfizz_live'
+        ) or (
+            slot.trigger == enums.TriggerKind.logical_release
+            and note_off_selection
+            and instrument.body.logical_release_at_note_off
         )
         conditions = _keyswitch_opcodes(
-            slot, articulations, switches, i, issues, physical_state
+            slot, articulations, switches, i, issues, release_history
         )
         conditions.extend(
-            _controller_conditions(slot, controllers, i, issues, physical_state)
+            _controller_conditions(slot, controllers, i, issues, release_history)
         )
         fades = _crossfade_opcodes(
             slot, f'body.slots[{i}]', controllers, cc_crossfade_response, issues
@@ -681,6 +700,10 @@ def _midi_export(
                     c.control == name
                     for s in document.body.slots
                     if s.trigger == enums.TriggerKind.release
+                    or (
+                        document.body.logical_release_at_note_off
+                        and s.trigger == enums.TriggerKind.logical_release
+                    )
                     for c in s.control_conditions
                 )
             )
@@ -717,7 +740,7 @@ def _controller_conditions(
     controllers: dict[str, int],
     index: int,
     issues: list[UnimplementedFeature],
-    physical_state: bool,
+    release_history: bool,
 ) -> list[Opcode]:
     result: list[Opcode] = []
     for i, condition in enumerate(slot.control_conditions):
@@ -725,7 +748,7 @@ def _controller_conditions(
         if (
             bounds is None
             or (
-                not physical_state
+                not release_history
                 and slot.trigger
                 not in (enums.TriggerKind.start, enums.TriggerKind.control)
             )
@@ -736,7 +759,7 @@ def _controller_conditions(
                 f'body.slots[{index}].control_conditions[{i}]',
                 condition,
                 'SFZ needs one 7-bit range per bound CC on note or control start, '
-                'or a physical release under release_key_response="sfizz_live"',
+                'or a release with a matching history profile',
             )
             continue
         number, low, high = bounds
@@ -846,7 +869,7 @@ def _keyswitch_opcodes(
     switches: dict[str, int] | None,
     index: int,
     issues: list[UnimplementedFeature],
-    physical_state: bool,
+    release_history: bool,
 ) -> list[Opcode]:
     path = f'body.slots[{index}]'
     result: list[Opcode] = []
@@ -873,7 +896,7 @@ def _keyswitch_opcodes(
         if (
             (
                 slot.trigger == enums.TriggerKind.start
-                or physical_state
+                or release_history
                 and len(slot.key_conditions) == 1
                 and not slot.articulations
             )
@@ -895,7 +918,7 @@ def _keyswitch_opcodes(
                 'and at most one condition of each kind',
             )
     if slot.previous_key is not None:
-        if slot.trigger == enums.TriggerKind.start or physical_state:
+        if slot.trigger == enums.TriggerKind.start or release_history:
             result.append(Opcode(name='sw_previous', value=str(slot.previous_key)))
         else:
             _issue(
@@ -903,7 +926,7 @@ def _keyswitch_opcodes(
                 f'{path}.previous_key',
                 slot.previous_key,
                 'SFZ previous-key history requires a note-on region or '
-                'release_key_response="sfizz_live"',
+                'a matching release history profile',
             )
     return result
 

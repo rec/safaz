@@ -18,9 +18,9 @@ spans uFor, enveLFO, enge and safaz. See [the design](../doc/filter-envelope-des
 2. Scope aftertouch, additional LFO and CC destinations, and live modifiers.
    Player-specific gain smoothing and within-block controller step timing
    still need verified mappings.
-3. Remaining articulation rules: logical release controller/keyswitch history,
-   richer controller-trigger combinations, repeated-note masking and release-tail
-   termination. Specify portable rules before importing them.
+3. Remaining articulation rules: richer controller-trigger combinations,
+   repeated-note masking and release-tail termination. Specify portable rules
+   before importing them.
 4. Shaped EQ envelope segments and controller-driven envelope stages and
    modulation depths. Reuse the live parameter targets and qualify each
    source against the pinned player.
@@ -97,17 +97,17 @@ claim support.
   amplitude, and EQ. Fixed linear amplitude-envelope replacement is
   qualified for note, pedal, and choke release, including release before
   sustain. Shaped stages and signed amplitude remain open.
-- **Articulation history and retirement.** Physical `release_key` can use
-  live controls, previous-note history, and one held switch. Pinned sfizz
-  evaluates logical release eligibility at physical note-off and keeps
-  that selection across pedal events. The portable model needs to record
-  the selected release regions per trigger. Attack-free physical release
-  and overlapping instances of the same key still need qualification.
+- **Articulation history and retirement.** Attack-free physical release
+  and sfizz's handling of overlapping instances of the same key still need
+  qualification. Logical release when only another compatible attack voice
+  survives also needs qualification. The logical release profile stores
+  selection per trigger at physical note-off. Shared uFor tests cover
+  overlapping same-key release history, and the pinned reference covers
+  pedal delays with distinct keys.
   Repeated notes and release tails need
   deterministic ordering with pedal changes, choke and voice-limit events.
-  The new Rust release planner ports the existing key and sustain decisions.
-  Logical release history and controller-trigger combinations still need a
-  portable contract with overlapping notes and identical-velocity triggers.
+  Richer controller-trigger combinations still need a portable contract
+  with overlapping notes and identical-velocity triggers.
   Timed chokes use the existing exponential release when the choke and
   note-release times match. The explicit portable fade covers other
   positive durations with a linear gain ramp. Exact sfizz timing for

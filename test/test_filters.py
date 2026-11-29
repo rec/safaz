@@ -2114,6 +2114,35 @@ def test_release_key_conditions_round_trip_with_live_state_profile(held: bool) -
         release_key_response='sfizz_live',
     )
     assert not logical.complete
+    assert logical.instrument is not None
+    assert not logical.instrument.body.logical_release_at_note_off
+    assert not exporter.write(
+        logical.instrument,
+        midi_binding=logical.binding,
+        logical_release_response='sfizz_note_off',
+    ).complete
+    logical = _compile(
+        source.replace('trigger=release_key', 'trigger=release'),
+        midi_binding=request,
+        logical_release_response='sfizz_note_off',
+    )
+    assert logical.complete and logical.instrument is not None
+    assert logical.instrument.body.logical_release_at_note_off
+    assert logical.instrument.body.settings.controls['cc-10'].default == 0.5
+    assert not exporter.write(logical.instrument, midi_binding=logical.binding).complete
+    exported_logical = exporter.write(
+        logical.instrument,
+        midi_binding=logical.binding,
+        logical_release_response='sfizz_note_off',
+    )
+    assert exported_logical.complete, exported_logical.unimplemented
+    restored_logical = _compile(
+        exported_logical.contents,
+        midi_binding=request,
+        logical_release_response='sfizz_note_off',
+    )
+    assert restored_logical.complete and restored_logical.instrument is not None
+    assert restored_logical.instrument.body == logical.instrument.body
 
 
 def _compile(
@@ -2131,6 +2160,7 @@ def _compile(
     midi_binding: SfzMidiBindingRequest | None = None,
     timed_choke_response: Literal['diagnose', 'portable_fade'] = 'diagnose',
     release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
+    logical_release_response: Literal['diagnose', 'sfizz_note_off'] = 'diagnose',
 ) -> SfzCompileResult:
     return compiler.compile_instrument(
         parser.parse(text),
@@ -2157,6 +2187,7 @@ def _compile(
         midi_binding=midi_binding,
         timed_choke_response=timed_choke_response,
         release_key_response=release_key_response,
+        logical_release_response=logical_release_response,
         eq_response=eq_response,
         eq_lfo_response=eq_lfo_response,
         flex_envelope_response=flex_envelope_response,
