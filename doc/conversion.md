@@ -237,9 +237,15 @@ through the highest declared index use triangle, ratio 1, scale 1, and offset 0.
 All subwaves start at the authored phase. Their outputs sum before delay and
 fade shape the combined signal. Export preserves the LFO numbers and effective
 subwave frequencies, using a canonical base frequency and ratios.
+Use `lfoN_steps` and `lfoN_stepX` to replace the first subwave with up to 128
+equal-duration steps. Step values are percentages from −100 to 100. Resizing
+the table preserves the surviving entries and fills new entries with zero.
+The first subwave's ratio, scale and offset apply to the table. At zero
+frequency, the table holds the step selected by the initial phase. An empty
+table silences the first subwave. Export writes the effective table, or the
+held level for a zero-frequency table.
 Unsupported modifiers suppress the affected LFO with located diagnostics.
-Other numbered destinations, stepped oscillators, and seeded numbered waves
-retain diagnostics.
+Other numbered destinations and seeded numbered waves retain diagnostics.
 
 Numbered `lfoN_volume` uses the same oscillator settings and requires
 `amplitude_lfo_response="sfizz_waveforms"` or `"portable_seeded"`. Signed depth

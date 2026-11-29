@@ -55,7 +55,7 @@ def selected_wave(
 
 
 def numbered_lfos(
-    declarations: dict[str, ParsedOpcode],
+    declarations: list[ParsedOpcode],
     pitch_response: LfoResponse,
     volume_response: LfoResponse,
     filter_response: FilterLfoResponse,
@@ -68,9 +68,10 @@ def numbered_lfos(
     ]
 ]:
     groups: dict[int, dict[str, ParsedOpcode]] = {}
-    numbered = [d for n, d in declarations.items() if NUMBERED_LFO.fullmatch(n)]
-    for declaration in sorted(numbered, key=lambda d: (d.line, d.column)):
+    step_groups: dict[int, list[tuple[str, ParsedOpcode]]] = {}
+    for declaration in declarations:
         if match := NUMBERED_LFO.fullmatch(declaration.opcode):
+            number = int(match[1])
             field = {
                 'wave1': 'wave',
                 'offset1': 'offset',
@@ -79,7 +80,9 @@ def numbered_lfos(
                 'cutoff1': 'cutoff',
                 'resonance1': 'resonance',
             }.get(match[2], match[2])
-            groups.setdefault(int(match[1]), {})[field] = declaration
+            groups.setdefault(number, {})[field] = declaration
+            if field.startswith('step') and field in NUMBERED_LFO_FIELDS:
+                step_groups.setdefault(number, []).append((field, declaration))
     result: list[
         tuple[
             int,
@@ -127,6 +130,10 @@ def numbered_lfos(
         values = {n: d.value for n, d in canonical.items()}
         values.setdefault(f'{prefix}_freq', '0')
         valid = True
+        step_fields = step_groups.get(number)
+        step_levels = _step_levels(step_fields, unimplemented) if step_fields else None
+        if step_fields and step_levels is None:
+            valid = False
         for name, low, high in [
             ('freq', 0, 100),
             ('delay', 0, 30),
@@ -149,7 +156,9 @@ def numbered_lfos(
         waves: list[int] = []
         for index in range(1, count + 1):
             suffix = str(index) if index > 1 else ''
-            wave_item = group.get(f'wave{suffix}')
+            wave_item = (
+                group.get(f'wave{suffix}') if index > 1 or step_fields is None else None
+            )
             wave = selected_wave(
                 {f'{prefix}_wave': wave_item} if wave_item else {},
                 prefix,
@@ -180,14 +189,48 @@ def numbered_lfos(
                     valid = False
         if not valid:
             continue
-        if count == 1 and not group.keys() & {'ratio', 'offset', 'scale'}:
+        if (
+            step_levels is None
+            and count == 1
+            and not group.keys() & {'ratio', 'offset', 'scale'}
+        ):
             body = waveform_lfo(values, prefix, output_rate, waves[0])
             extent = 1.0
         else:
-            body = subwave_lfo(values, prefix, output_rate, waves)
+            body = subwave_lfo(values, prefix, output_rate, waves, step_levels)
             extent = subwave_extent(body)
         result.append((number, extent, depths, body))
     return result
+
+
+def _step_levels(
+    declarations: list[tuple[str, ParsedOpcode]],
+    unimplemented: list[UnimplementedFeature],
+) -> list[float] | None:
+    levels: list[float] = []
+    valid = True
+    for field, declaration in declarations:
+        if field == 'steps':
+            count = _numbered_value(declaration, 0, 128, unimplemented)
+            if count is None:
+                valid = False
+            elif not count.is_integer():
+                _add_unimplemented(
+                    unimplemented, declaration, 'SFZ step count must be an integer'
+                )
+                valid = False
+            else:
+                size = int(count)
+                del levels[size:]
+                levels.extend([0.0] * (size - len(levels)))
+            continue
+        index = int(field[4:]) - 1
+        if _numbered_value(declaration, -100, 100, unimplemented) is None:
+            valid = False
+            continue
+        levels.extend([0.0] * (index + 1 - len(levels)))
+        levels[index] = float(Fraction(declaration.value) / 100)
+    return levels if valid else None
 
 
 def additive_parameter(
@@ -377,7 +420,11 @@ def parabolic_lfo(
 
 
 def subwave_lfo(
-    values: dict[str, str], prefix: str, output_rate: float, waves: list[int]
+    values: dict[str, str],
+    prefix: str,
+    output_rate: float,
+    waves: list[int],
+    step_levels: list[float] | None = None,
 ) -> envelfo.Patch:
     frequency = Fraction(values[f'{prefix}_freq'])
     phase = Fraction(values.get(f'{prefix}_phase', '0'))
@@ -394,23 +441,31 @@ def subwave_lfo(
         suffix = str(index) if index > 1 else ''
         rate = frequency * Fraction(values.get(f'{prefix}_ratio{suffix}', '1'))
         start_phase = phase - rate * delay
-        oscillator = waveform_lfo(
-            {'sub_freq': str(rate), 'sub_phase': str(start_phase)},
-            'sub',
-            output_rate,
-            0 if wave == 1 else wave,
-        )
-        assert isinstance(oscillator, envelfo.LFO)
         output = f'oscillator-{index}'
-        bodies[output] = oscillator
-        if wave == 1:
-            bodies.update(_parabolic_nodes(rate, start_phase, output, f'-{index}'))
-            output = f'parabolic-{index}'
+        steps = step_levels if index == 1 else None
+        if steps is not None:
+            bodies[output] = _step_envelope(steps, rate, phase % 1, delay)
+        else:
+            oscillator = waveform_lfo(
+                {'sub_freq': str(rate), 'sub_phase': str(start_phase)},
+                'sub',
+                output_rate,
+                0 if wave == 1 else wave,
+            )
+            assert isinstance(oscillator, envelfo.LFO)
+            bodies[output] = oscillator
+            if wave == 1:
+                bodies.update(_parabolic_nodes(rate, start_phase, output, f'-{index}'))
+                output = f'parabolic-{index}'
         name = f'sub-{index}'
         bodies[name] = envelfo.Affine(
             input=output,
-            scale=float(values.get(f'{prefix}_scale{suffix}', '1')),
-            offset=float(values.get(f'{prefix}_offset{suffix}', '0')),
+            scale=0
+            if steps == []
+            else float(values.get(f'{prefix}_scale{suffix}', '1')),
+            offset=0
+            if steps == []
+            else float(values.get(f'{prefix}_offset{suffix}', '0')),
         )
         subwaves.append(name)
     output = subwaves[0]
@@ -422,6 +477,62 @@ def subwave_lfo(
         bodies['signal'] = envelfo.Product(inputs=[output, 'activation'])
         output = 'signal'
     return envelfo.Patch(envelfos=bodies, outputs={'signal': output})
+
+
+def _step_envelope(
+    levels: list[float], rate: Fraction, phase: Fraction, delay: Fraction
+) -> envelfo.Envelope:
+    step_index = int(phase * len(levels))
+    if not levels or not rate:
+        level = levels[step_index] if levels else 0.0
+        return envelfo.Envelope(
+            initial=level,
+            polarity='bipolar',
+            segments=[segments.Segment(duration=0, to=level)],
+        )
+    step = 1 / (len(levels) * rate)
+    prefix = [segments.Segment(duration=delay, to=0)] if delay else []
+    if phase:
+        for index in range(step_index, len(levels)):
+            level = levels[index]
+            hold = (
+                (index + 1 - phase * len(levels)) * step
+                if index == step_index
+                else step
+            )
+            prefix.extend(
+                [
+                    segments.Segment(duration=0, to=level),
+                    segments.Segment(duration=hold, to=level),
+                ]
+            )
+    loop: list[segments.Segment] = []
+    for level in levels:
+        loop.extend(
+            [
+                segments.Segment(duration=0, to=level),
+                segments.Segment(duration=step, to=level),
+            ]
+        )
+    if prefix:
+        elapsed = delay + ((1 - phase) / rate if phase else 0)
+        return envelfo.Envelope(
+            initial=0,
+            polarity='bipolar',
+            playback='loop',
+            segments=prefix + loop,
+            markers=[
+                envelfo.Marker(
+                    name='step-start', position=elapsed / (elapsed + 1 / rate)
+                ),
+                envelfo.Marker(name='step-end', position=1),
+            ],
+            loop_start='step-start',
+            loop_end='step-end',
+        )
+    return envelfo.Envelope(
+        initial=0, polarity='bipolar', playback='loop', segments=loop
+    )
 
 
 def subwave_extent(body: envelfo.Patch) -> float:
@@ -562,40 +673,64 @@ def _subwave_values(
             return None
         values.update(timing)
     waves: list[int] = []
+    step_levels = None
     for index in range(1, 9):
         subwave = body.envelfos.get(f'sub-{index}')
         oscillator = body.envelfos.get(f'oscillator-{index}')
         if subwave is None:
             break
-        if not isinstance(subwave, envelfo.Affine) or not isinstance(
-            oscillator, envelfo.LFO
-        ):
+        if not isinstance(subwave, envelfo.Affine):
             return None
         if not -1 <= subwave.offset <= 1 or not 0 <= subwave.scale <= 1:
             return None
-        rate = oscillator.rate
-        if not isinstance(rate, Fraction) or not 0 <= rate <= 10000:
+        suffix = str(index) if index > 1 else ''
+        wave = 0
+        if isinstance(oscillator, envelfo.Envelope) and index == 1:
+            decoded = _step_values(oscillator, delay)
+            if decoded is None:
+                return None
+            rate, phase, step_levels = decoded
+            values[f'{prefix}_steps'] = str(len(step_levels))
+            for i, level in enumerate(step_levels, 1):
+                if level:
+                    decimal = _decimal(Fraction(repr(level)) * 100)
+                    assert decimal is not None
+                    values[f'{prefix}_step{i}'] = decimal
+        elif isinstance(oscillator, envelfo.LFO):
+            rate = oscillator.rate
+            if not isinstance(rate, Fraction):
+                return None
+            widths = PULSE_WIDTHS if oscillator.shape == 'square' else TRIANGLE_WIDTHS
+            selected = next(
+                (w for w, d in widths.items() if d == oscillator.duty_cycle), None
+            )
+            if selected is None:
+                return None
+            wave = (
+                1
+                if selected == 0 and subwave.input == f'parabolic-{index}'
+                else selected
+            )
+            phase = (
+                oscillator.phase
+                + rate * delay
+                - (Fraction(1, 4) if wave in (0, 1) else 0)
+            ) % 1
+            values[f'{prefix}_wave{suffix}'] = str(wave)
+        else:
+            return None
+        if not 0 <= rate <= 10000:
             return None
         ratio = _decimal(rate / 100)
         if ratio is None:
             return None
-        widths = PULSE_WIDTHS if oscillator.shape == 'square' else TRIANGLE_WIDTHS
-        wave = next((w for w, d in widths.items() if d == oscillator.duty_cycle), None)
-        if wave is None:
-            return None
-        if wave == 0 and subwave.input == f'parabolic-{index}':
-            wave = 1
-        phase = (
-            oscillator.phase + rate * delay - (Fraction(1, 4) if wave in (0, 1) else 0)
-        ) % 1
-        phase_text = _decimal(phase)
-        if (
-            phase_text is None
-            or values.setdefault(f'{prefix}_phase', phase_text) != phase_text
-        ):
-            return None
-        suffix = str(index) if index > 1 else ''
-        values[f'{prefix}_wave{suffix}'] = str(wave)
+        if phase is not None:
+            phase_text = _decimal(phase)
+            if (
+                phase_text is None
+                or values.setdefault(f'{prefix}_phase', phase_text) != phase_text
+            ):
+                return None
         values[f'{prefix}_ratio{suffix}'] = ratio
         if subwave.scale != 1:
             values[f'{prefix}_scale{suffix}'] = repr(subwave.scale)
@@ -604,9 +739,36 @@ def _subwave_values(
         waves.append(wave)
     return (
         values
-        if waves and subwave_lfo(values, prefix, output_rate, waves) == body
+        if waves
+        and subwave_lfo(values, prefix, output_rate, waves, step_levels) == body
         else None
     )
+
+
+def _step_values(
+    body: envelfo.Envelope, delay: Fraction
+) -> tuple[Fraction, Fraction | None, list[float]] | None:
+    if body.playback == 'once' and isinstance(body.initial, float):
+        return Fraction(0), None, [body.initial]
+    holds = [s for s in body.segments if isinstance(s, segments.Segment) and s.duration]
+    length = sum((s.duration for s in holds), Fraction(0))
+    start = next(
+        (m.position for m in body.markers if m.name == 'step-start'), Fraction(0)
+    )
+    prefix = start * length
+    cycle = length - prefix
+    if cycle <= 0 or prefix < delay:
+        return None
+    elapsed = Fraction(0)
+    loop: list[segments.Segment] = []
+    for hold in holds:
+        if elapsed >= prefix:
+            loop.append(hold)
+        elapsed += hold.duration
+    if not 1 <= len(loop) <= 128:
+        return None
+    rate = 1 / cycle
+    return rate, (-(prefix - delay) * rate) % 1, [float(s.to) for s in loop]
 
 
 def _lfo_timing(

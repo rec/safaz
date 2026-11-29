@@ -960,7 +960,7 @@ def _slot(
         declarations, 'fillfo', filter_lfo_response, unimplemented
     )
     numbered = numbered_lfos(
-        declarations,
+        region.opcodes,
         pitch_lfo_response,
         amplitude_lfo_response,
         filter_lfo_response,

@@ -80,7 +80,7 @@ def header_support(name: str) -> Support:
 
 def _numbered_lfo_option(name: str) -> bool:
     prefix, _, field = name.partition('_')
-    return field in NUMBERED_LFO_FIELDS and (
+    return (field in NUMBERED_LFO_FIELDS or name == 'lfoN_stepX') and (
         prefix == 'lfoN' or NUMBERED_LFO.fullmatch(name) is not None
     )
 
@@ -213,6 +213,8 @@ def support_table() -> str:
         'can drive multiple destinations. '
         'Up to eight deterministic subwaves sum before delay and fade. '
         'Use `lfoN_waveX`, `lfoN_ratioX`, `lfoN_scaleX`, and `lfoN_offsetX`. '
+        '`lfoN_steps` and `lfoN_stepX` replace the first subwave with '
+        'up to 128 equal-duration steps. '
         'Other numbered destinations and oscillator modifiers retain diagnostics.',
         '',
         'Pitch bend requires an explicit MIDI binding and '
@@ -973,6 +975,8 @@ NUMBERED_LFO_FIELDS = {
     'fade',
     'pitch',
     'volume',
+    'steps',
+    *(f'step{index}' for index in range(1, 129)),
     *(
         f'{name}{index}'
         for name in ('wave', 'offset', 'ratio', 'scale')

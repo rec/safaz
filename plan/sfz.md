@@ -69,8 +69,12 @@ claim support.
   fixture checks a static sum above unity against both enge backends. A second
   fixture compares moving saw, triangle and parabolic subwaves on the pitch
   and volume paths, including unequal rates, delay and fade. Unit tests cover
-  export/import. Other destinations, step composition, numbered sample-and-hold,
-  beat clocks, and live modifiers remain open.
+  export/import. Numbered step tables replace subwave 1 and retain the order of
+  inherited edits and resizes. They compose with later subwaves and use the
+  same phase, delay and fade. A pinned sfizz fixture checks step transitions
+  and cycle wraps on the pitch path alongside moving triangle and parabolic subwaves.
+  Other destinations, numbered sample-and-hold, beat clocks, and live modifiers
+  remain open.
   The shared CC crossfade
   runtime does not specify those rules for other modulation targets.
 - **Articulation history and retirement.** Release-region conditions need

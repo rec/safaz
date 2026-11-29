@@ -116,32 +116,30 @@ def test_numbered_lfo_modulates_both_filters(
 
 
 @pytest.mark.parametrize(
-    'volume,subwaves,dynamic',
-    [
-        (False, False, False),
-        (True, False, False),
-        (True, True, False),
-        (True, True, True),
-    ],
-    ids=['pitch', 'pitch-and-volume', 'summed-subwaves', 'moving-subwaves'],
+    'scenario',
+    ['pitch', 'pitch-and-volume', 'summed-subwaves', 'moving-subwaves', 'steps'],
 )
 def test_numbered_pitch_and_volume_match_sfizz(
-    volume: bool,
-    subwaves: bool,
-    dynamic: bool,
+    scenario: str,
     reference_paths: tuple[Path, Path, Path, Path],
 ) -> None:
     _, executable, _, output = reference_paths
+    volume = scenario != 'pitch'
+    subwaves = scenario in ('summed-subwaves', 'moving-subwaves', 'steps')
+    dynamic = scenario in ('moving-subwaves', 'steps')
+    stepped = scenario == 'steps'
+    frequency = 16 if stepped else 2
     note = harness.Note(tick=11, velocity=64 if volume else 127)
     case = harness.Case(name='unity', notes=[note], end_tick=2500)
-    folder = output / f'numbered-volume-{volume}-subwaves-{subwaves}-dynamic-{dynamic}'
+    folder = output / f'numbered-lfo-{scenario}'
     harness.create_inputs(case, folder)
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
         sfz.read_text()
         + '\nlfo1_wave=7 lfo1_phase=0.25 lfo1_pitch=120 '
         + 'lfo2_phase=0.125 lfo2_pitch=-40\n'
-        + ('lfo1_volume=6 lfo2_volume=-4\n' if volume else '')
+        + ('lfo2_volume=-4\n' if volume else '')
+        + ('lfo1_volume=6\n' if volume and not stepped else '')
         + (
             f'lfo1_scale=0.5 lfo1_offset=0.25 lfo1_wave3={1 if dynamic else 3} '
             'lfo1_offset3=0.125\n'
@@ -149,8 +147,14 @@ def test_numbered_pitch_and_volume_match_sfizz(
             else ''
         )
         + (
-            'lfo1_freq=2 lfo1_ratio3=1.5 lfo1_delay=0.015625 lfo1_fade=0.0625\n'
+            f'lfo1_freq={frequency} lfo1_ratio3=1.5 '
+            'lfo1_delay=0.015625 lfo1_fade=0.0625\n'
             if dynamic
+            else ''
+        )
+        + (
+            'lfo1_steps=4 lfo1_step1=75 lfo1_step2=-50 lfo1_step3=25 lfo1_step4=-100\n'
+            if stepped
             else ''
         )
     )
@@ -202,20 +206,26 @@ def test_numbered_pitch_and_volume_match_sfizz(
         step * (end - start) * base_gain * 10 ** (volume_db / 20) / harness.RATE
     )
     if dynamic:
-        # Over this window the first two waves stay on their falling sides.
         # The parabolic third wave moves 1.5 times as fast as the other two.
         frames = np.arange(end) - onset
         elapsed = np.maximum(0, frames - 750)
-        phase = 0.25 + 2 * elapsed / harness.RATE
-        phase3 = 0.25 + 3 * elapsed / harness.RATE
+        turns = frequency * elapsed / harness.RATE
+        phase = (0.25 + turns) % 1
+        phase3 = (0.25 + 1.5 * turns) % 1
         x = 2 * phase3 - 1
-        mix = 0.25 + 0.5 * (1 - 2 * phase) + (2 - 4 * phase)
+        first = (
+            np.array([0.75, -0.5, 0.25, -1])[(4 * phase).astype(int)]
+            if stepped
+            else 1 - 2 * phase
+        )
+        triangle = 1 - 4 * np.abs((phase + 0.25) % 1 - 0.5)
+        mix = 0.25 + 0.5 * first + triangle
         mix += 0.125 - 4 * x * (1 - np.abs(x))
         signal = mix * np.minimum(1, elapsed / 3000)
         increments = 2 ** ((120 * signal - 20) / 1200)
         increments[frames < 0] = 0
         position = np.cumsum(increments) - increments
-        gain_curve = base_gain * 10 ** ((6 * signal - 2) / 20)
+        gain_curve = base_gain * 10 ** (((0 if stepped else 6) * signal - 2) / 20)
         expected = (
             np.interp(position, np.arange(len(decoded)), decoded[:, 0]) * gain_curve
         )

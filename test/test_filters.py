@@ -1257,6 +1257,46 @@ def test_numbered_subwaves_sum_before_fade_and_round_trip() -> None:
     assert restored.instrument.body.slots[0].modulation == slot.modulation
 
 
+@pytest.mark.parametrize('frequency,clear', [(0, False), (4, False), (4, True)])
+def test_numbered_steps_replace_first_wave_and_preserve_resize_order(
+    frequency: int,
+    clear: bool,
+) -> None:
+    result = _compile(
+        '<global> lfo1_step3=100 lfo1_steps=1 lfo1_step1=50 lfo1_steps=4 '
+        'lfo1_wave=12 lfo1_offset=0.125 lfo1_scale=0.5\n'
+        '<region> sample=audio/glass.wav lfo1_step4=-50 lfo1_wave2=3 '
+        'lfo1_ratio2=0 lfo1_scale2=0.5 lfo1_phase=0.125 lfo1_delay=0.0625 '
+        f'lfo1_freq={frequency} lfo1_pitch=100' + (' lfo1_steps=0' if clear else ''),
+        pitch_lfo_response='sfizz_waveforms',
+    )
+    assert result.complete and result.instrument is not None
+    slot = result.instrument.body.slots[0]
+    body = slot.envelfos['numbered-lfo-1']
+    assert isinstance(body, Patch)
+    positions = [Fraction(n, 64) for n in (2, 4, 6, 10, 14, 18, 22)]
+    levels = (
+        [0] + [0.5] * 6
+        if clear
+        else (
+            [0, 0.875, 0.625, 0.625, 0.375, 0.875, 0.625]
+            if frequency
+            else [0] + [0.875] * 6
+        )
+    )
+    for at, level in zip(positions, levels, strict=True):
+        signal = patch.advance_patch(
+            body, patch.initial_patch(body, Fraction(0)), at, next_delivery=at + 1
+        ).values['signal']
+        assert signal == pytest.approx(level)
+    exported = exporter.write(result.instrument)
+    assert exported.complete, exported.unimplemented
+    restored = _compile(exported.contents, pitch_lfo_response='sfizz_waveforms')
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[0].envelfos == slot.envelfos
+    assert restored.instrument.body.slots[0].modulation == slot.modulation
+
+
 def test_numbered_pitch_lfo_with_unmapped_subwave_retains_other_lfos() -> None:
     result = _compile(
         '<global> lfo2_freq=4 lfo2_pitch=50 lfo2_wave9=7\n'
