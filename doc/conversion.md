@@ -643,6 +643,11 @@ controllers, held switches or previous-note history leave that selection intact.
 Use this profile for both import and export. The logical-release reference
 fixtures use matching attack voices and distinct played keys.
 
+For overlapping presses of one MIDI key, pinned sfizz uses that key's latest
+note-on velocity on both physical releases. The portable `oldest` and `newest`
+binding policies use each paired onset's velocity. The reference fixture uses
+separate velocity layers to check all three outcomes.
+
 ## Controller-triggered regions
 
 `on_loccN`/`on_hiccN` imports one triggering CC per region with both inclusive

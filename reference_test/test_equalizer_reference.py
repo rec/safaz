@@ -402,7 +402,8 @@ def test_linear_envelope_releases_from_current_level(
     )
     sfz.write_text(
         sfz.read_text()
-        + '\nloop_mode=no_loop ampeg_release=0.4 '
+        # An integer number of 2300 Hz cycles fits inside sfizz's preload.
+        + '\nloop_mode=loop_continuous loop_start=0 loop_end=7679 ampeg_release=0.4 '
         + ('' if destinations.startswith('time-') else stages)
         + mapping
         + '\n'
