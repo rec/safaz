@@ -325,10 +325,11 @@ and the static two-filter mapping without asserting complete playback equivalenc
 The [keyboard tracking fixture](../conformance/filter-key-tracking.sfz) covers
 inherited tracking, independent centers, and a per-region zero override.
 
-## Static peaking EQ
+## Static EQ
 
 Select `eq_response="sfizz_rbj"` on import. The profile covers EQ bands 1
-through 3 with `eqN_type=peak` (the default), gain from -96 to 96 dB,
+through 3 with `eqN_type=peak` (the default), `lshelf` or `hshelf`,
+gain from -96 to 96 dB,
 bandwidth from 0.001 to 4 octaves (default 1), and an in-range center
 frequency. A zero-gain band leaves the signal unchanged.
 Pinned sfizz fills a leading run of zero or omitted frequencies with
@@ -337,11 +338,11 @@ retains a diagnostic.
 
 The compiler applies pinned sfizz's DSP limits of 60 dB maximum gain,
 0.01 octaves minimum bandwidth, and a digital Q of at least 0.001. It
-calculates Q at the declared output rate. The peaking stage follows amplitude
+calculates Q at the declared output rate. The EQ cascade follows amplitude
 and the resonant filter cascade.
-Export writes explicit frequencies and recovers bandwidth from the native Q
-at the same rate. Shelves, note and CC modulation, and native pre-amplitude
-EQ retain diagnostics.
+Export writes explicit frequencies and shelf types. It recovers bandwidth
+from the native Q at the same rate. Note and CC modulation and native
+pre-amplitude EQ retain diagnostics.
 
 ## Amplifier envelope velocity
 

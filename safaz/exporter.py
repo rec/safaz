@@ -22,6 +22,7 @@ from ufor.streams import AudioType
 from .filter_envelope import filter_envelope_values
 from .filters import (
     EQ_MAX_GAIN_DB,
+    EQ_RESPONSES,
     FILTER_RESPONSES,
     cutoff_limit,
     eq_bandwidth,
@@ -1374,7 +1375,7 @@ def _eq_opcodes(
                 issues,
                 location,
                 band,
-                'SFZ requires up to three in-range peaking EQ bands after amplitude',
+                'SFZ requires up to three in-range EQ bands after amplitude',
             )
             continue
         result.extend(
@@ -1385,6 +1386,9 @@ def _eq_opcodes(
                 ('gain', band.gain_db),
             )
         )
+        response = next(n for n, r in EQ_RESPONSES.items() if r == band.response)
+        if response != 'peak':
+            result.append(Opcode(name=f'eq{index}_type', value=response))
     return result
 
 

@@ -20,8 +20,8 @@ spans uFor, enveLFO, enge and safaz. See [the design](../doc/filter-envelope-des
 3. Remaining articulation rules: release-region controller/keyswitch history,
    richer controller-trigger combinations, repeated-note masking and release-tail
    termination. Specify portable rules before importing them.
-4. EQ shelves and note- or controller-driven EQ modulation. The static
-   peaking profile now has a verified digital bandwidth mapping.
+4. Note- or controller-driven EQ modulation. Static peaking and shelf
+   responses share a verified digital bandwidth mapping.
 
 Each feature needs precise defaults, bounds, inheritance, source-located
 diagnostics and focused regressions. A portable concept must be useful outside
@@ -104,10 +104,10 @@ claim support.
   input ramp interpolates the 7-bit gains and survives snapshot restore.
   Continuous analytic square-root curves between MIDI values and sfizz's
   block interpolation and 16-frame gain smoothing remain open.
-- **Equalizer.** Static peaking EQ has defined resonance, gain and processing
-  order. Shelves still need portable response types. Modulated EQ needs
-  target preparation and a verified time-varying coefficient and state
-  contract.
+- **Equalizer.** Modulated EQ needs target preparation and a verified
+  time-varying coefficient and state contract. Pinned sfizz latches
+  per-note velocity contributions to frequency and gain. Live modulation
+  additionally targets bandwidth and updates smoothed coefficients.
 
 ## Additional work beyond the prompt
 

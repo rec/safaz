@@ -13,16 +13,22 @@ from safaz.reader import read
 
 
 @pytest.mark.parametrize('gain_db', [-12, 0, 9])
+@pytest.mark.parametrize('response_type', ['peak', 'lshelf', 'hshelf'])
 def test_static_eq_matches_pinned_reference_at_center_and_both_sides(
-    gain_db: int, reference_paths: tuple[Path, Path, Path, Path]
+    gain_db: int,
+    response_type: str,
+    reference_paths: tuple[Path, Path, Path, Path],
 ) -> None:
     _, executable, _, output = reference_paths
     rate = harness.RATE
     case = harness.Case(name='unity', notes=[harness.Note(tick=11)], end_tick=6000)
-    folder = output / f'eq-{gain_db}'
+    folder = output / f'eq-{response_type}-{gain_db}'
     harness.create_inputs(case, folder)
     sfz = folder / 'instrument.sfz'
-    sfz.write_text(sfz.read_text() + f'\neq1_freq=2500 eq1_bw=1.5 eq1_gain={gain_db}\n')
+    sfz.write_text(
+        sfz.read_text()
+        + f'\neq1_freq=2500 eq1_bw=1.5 eq1_gain={gain_db} eq1_type={response_type}\n'
+    )
     center = 2 * np.pi * 2500 / rate
     half_inverse_q = np.sinh(np.log(2) * 1.5 * center / (2 * np.sin(center)))
     edge_ratio = np.hypot(1, half_inverse_q) + half_inverse_q
@@ -70,7 +76,18 @@ def test_static_eq_matches_pinned_reference_at_center_and_both_sides(
         weights = np.linalg.lstsq(basis, audio, rcond=None)[0]
         return np.hypot(weights[:3], weights[3:6])
 
-    response = 10 ** (gain_db / np.array([40, 20, 40]))
+    if response_type == 'peak':
+        response = 10 ** (gain_db / np.array([40, 20, 40]))
+    else:
+        # Prewarped analog shelf transfer, evaluated without digital coefficients.
+        ratios = np.array([1 / edge_ratio, 1, edge_ratio])
+        if response_type == 'hshelf':
+            ratios = 1 / ratios
+        gain = 10 ** (gain_db / 40)
+        damping = 2j * np.sqrt(gain) * half_inverse_q * ratios
+        response = gain * np.abs(
+            (gain - ratios**2 + damping) / (1 - gain * ratios**2 + damping)
+        )
     expected = (
         amplitudes(decoded[response_window, 0])
         * response

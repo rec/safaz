@@ -32,7 +32,13 @@ from ufor.streams import AudioType
 from ufor.time import Rate, Timebase
 
 from .filter_envelope import filter_envelope
-from .filters import EQ_MAX_GAIN_DB, FILTER_RESPONSES, cutoff_limit, eq_resonance
+from .filters import (
+    EQ_MAX_GAIN_DB,
+    EQ_RESPONSES,
+    FILTER_RESPONSES,
+    cutoff_limit,
+    eq_resonance,
+)
 from .model import (
     ParsedOpcode,
     ParsedRegion,
@@ -1763,8 +1769,8 @@ def _equalizer(
         reason = None
         if response == 'diagnose':
             reason = 'SFZ equalizer requires eq_response="sfizz_rbj"'
-        elif values.get('type', 'peak') != 'peak':
-            reason = 'SFZ shelf EQ has no native peaking-band equivalent'
+        elif (band_response := EQ_RESPONSES.get(values.get('type', 'peak'))) is None:
+            reason = 'Unsupported SFZ equalizer type'
         elif not -96 <= gain <= 96 or not 0.001 <= bandwidth <= 4:
             reason = 'SFZ equalizer gain or bandwidth is outside the verified range'
         elif not gain:
@@ -1778,6 +1784,7 @@ def _equalizer(
                     frequency_hz=frequency,
                     gain_db=min(EQ_MAX_GAIN_DB, gain),
                     resonance=eq_resonance(frequency, bandwidth, rate),
+                    response=band_response,
                 )
             )
         if reason is not None:

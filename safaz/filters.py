@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterator
 from math import asinh, inf, log, nextafter, sin, sinh, tau
 
-from ufor.samples.processing import FilterResponse
+from ufor.samples.processing import EqualizerResponse, FilterResponse
 
 
 def cutoff_limit(output_rate: float) -> float:
@@ -11,7 +11,7 @@ def cutoff_limit(output_rate: float) -> float:
 
 
 def eq_resonance(frequency: float, bandwidth: float, rate: float) -> float:
-    """Translate octave bandwidth to the pinned player's digital peaking Q."""
+    """Translate octave bandwidth to the pinned player's digital EQ Q."""
     omega = tau * frequency / rate
     scale = log(2) * omega / (2 * sin(omega))
     try:
@@ -57,6 +57,11 @@ def inverse_value(
 
 
 EQ_MAX_GAIN_DB = 60
+EQ_RESPONSES = {
+    'peak': EqualizerResponse.peaking,
+    'lshelf': EqualizerResponse.low_shelf,
+    'hshelf': EqualizerResponse.high_shelf,
+}
 
 
 FILTER_RESPONSES = {

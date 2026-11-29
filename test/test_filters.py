@@ -24,15 +24,20 @@ from safaz.modulators import FilterLfoResponse, LfoResponse
 @pytest.mark.parametrize('rate', [44100, 48000, 96000])
 def test_static_equalizer_uses_digital_bandwidth_and_round_trips(rate: int) -> None:
     original = _compile(
-        '<global> eq1_gain=-12 eq2_bw=1.5 eq2_gain=6 '
+        '<global> eq1_gain=-12 eq1_type=lshelf eq2_bw=1.5 eq2_gain=6 '
         '<region> sample=audio/glass.wav eq1_bw=0.5 eq2_freq=2500 '
-        'eq3_freq=5500 eq3_gain=9',
+        'eq3_freq=5500 eq3_gain=9 eq3_type=hshelf',
         eq_response='sfizz_rbj',
         rate=rate,
     )
     assert original.complete and original.instrument is not None
     settings = original.instrument.body.slots[0].processing
     assert settings.filter_order == processing.FilterOrder.after_amplitude
+    assert [b.response for b in settings.equalizer] == [
+        processing.EqualizerResponse.low_shelf,
+        processing.EqualizerResponse.peaking,
+        processing.EqualizerResponse.high_shelf,
+    ]
     for band, frequency, gain, width in zip(
         settings.equalizer, [50, 2500, 5500], [-12, 6, 9], [0.5, 1.5, 1], strict=True
     ):
@@ -75,7 +80,7 @@ def test_static_equalizer_round_trips_effective_dsp_limits() -> None:
     ('settings', 'response', 'message'),
     [
         ('eq1_gain=4', 'diagnose', 'eq_response'),
-        ('eq1_gain=4 eq1_type=lshelf', 'sfizz_rbj', 'peaking-band'),
+        ('eq1_gain=4 eq1_type=unknown', 'sfizz_rbj', 'equalizer type'),
         ('eq1_gain=4 eq1_bw=0', 'sfizz_rbj', 'bandwidth'),
         ('eq1_freq=1500 eq2_gain=4', 'sfizz_rbj', 'frequency'),
         ('eq4_gain=4', 'sfizz_rbj', 'bands 1 to 3'),
