@@ -21,7 +21,6 @@ from ufor.streams import AudioType
 
 from .filter_envelope import filter_envelope_values
 from .filters import (
-    EQ_CC_FIELDS,
     EQ_MAX_GAIN_DB,
     EQ_RESPONSES,
     FILTER_RESPONSES,
@@ -43,6 +42,7 @@ from .model import (
 from .modulators import (
     CONTROLLER_DEPTHS,
     CONTROLLER_RATIOS,
+    EQ_FIELDS,
     CcCrossfadeResponse,
     additive_parameter,
     amplitude_parameter,
@@ -407,10 +407,11 @@ def _region(
         document, slot, path, issues, controllers, curves
     )
     opcodes.extend(filters)
-    equalizer, eq_routes = _eq_opcodes(
+    equalizer, eq_routes, eq_generators = _eq_opcodes(
         document, slot, path, issues, controllers, curves
     )
-    opcodes.extend(equalizer)
+    opcodes.extend(o for o in equalizer if o not in filters)
+    generators.update(eq_generators)
     opcodes.extend(
         o
         for o in _modulation_opcodes(
@@ -425,7 +426,7 @@ def _region(
             curves,
             cc_crossfade_response,
         )
-        if o not in filters
+        if o not in filters and o not in equalizer
     )
     _slot_issues(slot, path, issues, generators)
     return opcodes
@@ -463,11 +464,14 @@ def _diagnose_omitted_slot(
             local,
             'One SFZ pan opcode cannot distinguish simultaneous pan and balance',
         )
-    _, eq_routes = _eq_opcodes(document, slot, path, issues, controllers, {})
+    _, eq_routes, eq_generators = _eq_opcodes(
+        document, slot, path, issues, controllers, {}
+    )
     _, envelope_routes = _envelope_opcodes(document, slot, path, issues)
     _, filter_routes, generators = _filter_opcodes(
         document, slot, path, issues, controllers, {}
     )
+    generators.update(eq_generators)
     _modulation_opcodes(
         document,
         slot,
@@ -1362,7 +1366,7 @@ def _eq_opcodes(
     issues: list[UnimplementedFeature],
     controllers: dict[str, int],
     curves: dict[tuple[float, ...], int],
-) -> tuple[list[Opcode], list[modulation.Route]]:
+) -> tuple[list[Opcode], list[modulation.Route], set[str]]:
     local = slot.processing
     common = document.body.settings.processing
     bands = [
@@ -1376,13 +1380,14 @@ def _eq_opcodes(
         ),
     ]
     if not bands:
-        return [], []
+        return [], [], set()
     rate = _output_rate(document)
     order = (
         local.filter_order if local.filters or local.equalizer else common.filter_order
     )
     result: list[Opcode] = []
     routes: list[modulation.Route] = []
+    generators: set[str] = set()
     for index, (band, location) in enumerate(bands, 1):
         bandwidth = None
         if 1 <= band.frequency_hz <= cutoff_limit(rate):
@@ -1423,13 +1428,15 @@ def _eq_opcodes(
             continue
         band_values: dict[str, str] = {}
         band_routes: list[modulation.Route] = []
+        band_generators: set[str] = set()
         band_curves = curves.copy()
-        for name, (field, unit, _, _) in EQ_CC_FIELDS.items():
+        for name, (field, unit, _, _) in EQ_FIELDS.items():
             if name != 'gain' and band.bandwidth_octaves is None:
                 continue
             target = modulation.Target(name=f'eq-{band.name}', parameter=field)
             values: dict[str, str] = {}
             matching: list[modulation.Route] = []
+            field_generators: set[str] = set()
             field_curves = band_curves.copy()
             base = {'freq': band.frequency_hz, 'gain': band.gain_db, 'bw': bandwidth}[
                 name
@@ -1444,6 +1451,14 @@ def _eq_opcodes(
                     ):
                         continue
                     opcodes = {f'eq{index}_vel2{name}': _number_text(depth)}
+                elif route.source.startswith('numbered-lfo-'):
+                    lfo = _numbered_lfo_export(
+                        slot, route, rate, eq_destination=f'eq{index}{name}'
+                    )
+                    if lfo is None:
+                        continue
+                    opcodes, reference = lfo
+                    field_generators.add(reference)
                 else:
                     opcodes = _continuous_cc_export(
                         slot, route, controllers, field_curves, f'eq{index}_{name}'
@@ -1460,15 +1475,20 @@ def _eq_opcodes(
                 ):
                     band_values.update(values)
                     band_routes.extend(matching)
+                    band_generators.update(field_generators)
                     band_curves = field_curves
         if (
             eq_parameters(band_routes, band.frequency_hz, band.gain_db, bandwidth, rate)
             is not None
         ):
-            result.extend(Opcode(name=n, value=v) for n, v in band_values.items())
+            for name, value in band_values.items():
+                opcode = Opcode(name=name, value=value)
+                if opcode not in result:
+                    result.append(opcode)
             routes.extend(band_routes)
+            generators.update(band_generators)
             curves.update(band_curves)
-    return result, routes
+    return result, routes, generators
 
 
 def _filter_opcodes(
@@ -1793,6 +1813,7 @@ def _lfo_export(
     *,
     filter_destination: Literal['cutoff', 'cutoff2', 'resonance', 'resonance2']
     | None = None,
+    eq_destination: str | None = None,
 ) -> tuple[dict[str, str], str, float] | None:
     numbered = prefix.startswith('lfo')
     if (
@@ -1833,10 +1854,13 @@ def _lfo_export(
             None,
         )
     elif prefix == 'pitchlfo' or (numbered and not gain and filter_destination is None):
+        unit = modulation.Unit.cents
         limit = 12000 if numbered else 1200
+        if eq_destination is not None:
+            _, unit, limit, _ = EQ_FIELDS[eq_destination[3:]]
         if (
             route.operation != modulation.Operation.add
-            or route.unit != modulation.Unit.cents
+            or route.unit != unit
             or route.interpolation != modulation.Interpolation.linear
             or negative != -positive
         ):
@@ -1930,14 +1954,18 @@ def _lfo_export(
     values = lfo_values(body, prefix, output_rate, extent=extent)
     if values is None or (amplitude and depth and numbered_signal_minimum(body) < 0):
         return None
-    suffix = filter_destination or (
-        'amplitude'
-        if amplitude
-        else 'volume'
-        if volume
-        else 'pitch'
-        if numbered
-        else 'depth'
+    suffix = (
+        filter_destination
+        or eq_destination
+        or (
+            'amplitude'
+            if amplitude
+            else 'volume'
+            if volume
+            else 'pitch'
+            if numbered
+            else 'depth'
+        )
     )
     return (
         values | {f'{prefix}_{suffix}': _number_text(depth)},
@@ -1953,6 +1981,7 @@ def _numbered_lfo_export(
     *,
     filter_destination: Literal['cutoff', 'cutoff2', 'resonance', 'resonance2']
     | None = None,
+    eq_destination: str | None = None,
 ) -> tuple[dict[str, str], str] | None:
     number = route.source.removeprefix('numbered-lfo-')
     if (
@@ -1973,7 +2002,12 @@ def _numbered_lfo_export(
     prefix = f'lfo{number}'
     if (
         lfo := _lfo_export(
-            slot, route, prefix, output_rate, filter_destination=filter_destination
+            slot,
+            route,
+            prefix,
+            output_rate,
+            filter_destination=filter_destination,
+            eq_destination=eq_destination,
         )
     ) is None:
         return None
@@ -2130,7 +2164,7 @@ def _continuous_cc_export(
     target: str,
 ) -> dict[str, str] | None:
     ratio = CONTROLLER_RATIOS.get(target)
-    eq = EQ_CC_FIELDS.get(target.partition('_')[2])
+    eq = EQ_FIELDS.get(target.partition('_')[2])
     if eq is None:
         low, high, _, limit = CONTROLLER_DEPTHS[target]
         unit = modulation.Unit.ratio if ratio else modulation.Unit.cents

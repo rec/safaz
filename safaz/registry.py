@@ -92,6 +92,8 @@ def header_support(name: str) -> Support:
 
 def _numbered_lfo_option(name: str) -> bool:
     prefix, _, field = name.partition('_')
+    if prefix == 'lfoN' and field.startswith('eqX'):
+        field = 'eq1' + field[3:]
     return (field in NUMBERED_LFO_FIELDS or name == 'lfoN_stepX') and (
         prefix == 'lfoN' or NUMBERED_LFO.fullmatch(name) is not None
     )
@@ -183,8 +185,10 @@ def support_table() -> str:
         'after the amplitude envelope and resonant filters. Frequency and gain '
         'can latch from velocity. With `eq_cc_response="portable_ramp"` and a MIDI '
         'binding, CCs add live frequency, gain, and width within the combined EQ '
-        'bounds. Export preserves effective curves and smoothing. EQ LFOs and '
-        'envelopes remain diagnosed. '
+        'bounds. Export preserves effective curves and smoothing. Numbered LFOs '
+        'can drive the same destinations with `eq_lfo_response="sfizz_waveforms"` '
+        'or `"portable_seeded"`. EQ envelopes and controller-driven LFO depths '
+        'remain diagnosed. '
         'Export recovers representable widths at the same rate. '
         'Basic first-filter LFOs additionally require '
         '`filter_lfo_response="sfizz_parabolic"` or `"sfizz_triangle"`. Fixed '
@@ -1008,9 +1012,14 @@ TEMPLATES = {
 NUMBERED_LFO = re.compile(
     r'lfo(\d+)_(freq\w*|phase\w*|delay\w*|fade\w*|wave\d*|pitch\w*|volume\w*|'
     r'cutoff\w*|resonance\w*|amplitude\w*|'
+    r'eq[123](?:freq|gain|bw)|'
     r'beats\w*|steps|step\d+\w*|count|offset\d*|ratio\d*|scale\d*)'
 )
+NUMBERED_EQ_FIELDS = {
+    f'eq{i}{n}': (i, n) for i in range(1, 4) for n in ('freq', 'gain', 'bw')
+}
 NUMBERED_LFO_FIELDS = {
+    *NUMBERED_EQ_FIELDS,
     'resonance',
     'resonance1',
     'resonance2',

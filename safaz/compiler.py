@@ -33,7 +33,6 @@ from ufor.time import Rate, Timebase
 
 from .filter_envelope import filter_envelope
 from .filters import (
-    EQ_CC_FIELDS,
     EQ_MAX_GAIN_DB,
     EQ_RESPONSES,
     FILTER_RESPONSES,
@@ -55,7 +54,9 @@ from .model import (
 from .modulators import (
     CONTROLLER_DEPTHS,
     CONTROLLER_RATIOS,
+    EQ_FIELDS,
     CcCrossfadeResponse,
+    EqLfoResponse,
     FilterLfoResponse,
     LfoResponse,
     accepted_lfo,
@@ -87,6 +88,7 @@ from .registry import (
     CONTROLLER_TRIGGER,
     EQUALIZER_BAND,
     INITIAL_CONTROLLER,
+    NUMBERED_EQ_FIELDS,
     OPCODE_ALIASES,
 )
 from .release import release_stage
@@ -105,6 +107,7 @@ def compile_instrument(
     polyphony_overflow: Literal['diagnose', 'oldest_immediate'] = 'diagnose',
     filter_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
     eq_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
+    eq_lfo_response: EqLfoResponse = 'diagnose',
     filter_lfo_response: FilterLfoResponse = 'diagnose',
     filter_envelope_response: Literal['diagnose', 'portable_exponential'] = 'diagnose',
     pitch_lfo_response: LfoResponse = 'diagnose',
@@ -129,6 +132,8 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ filter response: {filter_response}')
     if eq_response not in ('diagnose', 'sfizz_rbj'):
         raise ValueError(f'Unknown SFZ EQ response: {eq_response}')
+    if eq_lfo_response not in ('diagnose', 'sfizz_waveforms', 'portable_seeded'):
+        raise ValueError(f'Unknown SFZ EQ LFO response: {eq_lfo_response}')
     if filter_lfo_response not in (
         'diagnose',
         'sfizz_triangle',
@@ -227,7 +232,7 @@ def compile_instrument(
         'cutoff2': filter_cc_response,
         'resonance': filter_cc_response,
         'resonance2': filter_cc_response,
-        **{f'eq{i}_{n}': eq_cc_response for i in range(1, 4) for n in EQ_CC_FIELDS},
+        **{f'eq{i}_{n}': eq_cc_response for i in range(1, 4) for n in EQ_FIELDS},
     }
     sfizz_cc_numbers = {
         int(m[3])
@@ -292,6 +297,7 @@ def compile_instrument(
                 output_timebase.rate.numerator / output_timebase.rate.denominator,
                 filter_response,
                 eq_response,
+                eq_lfo_response,
                 filter_lfo_response,
                 filter_envelope_response,
                 pitch_lfo_response,
@@ -756,6 +762,7 @@ def _slot(
     output_rate: float,
     filter_response: Literal['diagnose', 'sfizz_rbj'],
     eq_response: Literal['diagnose', 'sfizz_rbj'],
+    eq_lfo_response: EqLfoResponse,
     filter_lfo_response: FilterLfoResponse,
     filter_envelope_response: Literal['diagnose', 'portable_exponential'],
     pitch_lfo_response: LfoResponse,
@@ -1019,8 +1026,47 @@ def _slot(
         {f.name for f in filters},
         unimplemented,
     )
+    numbered = numbered_lfos(
+        region.opcodes,
+        pitch_lfo_response,
+        amplitude_lfo_response,
+        filter_lfo_response,
+        eq_lfo_response,
+        output_rate,
+        control_trigger is None and values.get('trigger', 'attack') == 'attack',
+        unimplemented,
+    )
+    eq_modulators = [
+        (d, r) for d, r, _ in controller_routes if r.target.name.startswith('eq-')
+    ]
+    for number, extent, depths, _ in numbered:
+        for option, (declaration, depth) in depths.items():
+            if option not in NUMBERED_EQ_FIELDS:
+                continue
+            index, field = NUMBERED_EQ_FIELDS[option]
+            parameter, unit, _, _ = EQ_FIELDS[field]
+            source = f'numbered-lfo-{number}'
+            amount = depth * extent
+            eq_modulators.append(
+                (
+                    declaration,
+                    modulation.Route(
+                        name=f'{source}-{option}',
+                        source=source,
+                        target=modulation.Target(
+                            name=f'eq-sfz-eq-{index}', parameter=parameter
+                        ),
+                        operation=modulation.Operation.add,
+                        unit=unit,
+                        points=[
+                            modulation.Point(input=-extent, amount=-amount),
+                            modulation.Point(input=extent, amount=amount),
+                        ],
+                    ),
+                )
+            )
     equalizer, equalizer_parameters, eq_routes = _equalizer(
-        declarations, output_rate, eq_response, controller_routes, unimplemented
+        declarations, output_rate, eq_response, eq_modulators, unimplemented
     )
     if equalizer:
         processing_values['equalizer'] = equalizer
@@ -1118,15 +1164,6 @@ def _slot(
     )
     filter_wave = selected_wave(
         declarations, 'fillfo', filter_lfo_response, unimplemented
-    )
-    numbered = numbered_lfos(
-        region.opcodes,
-        pitch_lfo_response,
-        amplitude_lfo_response,
-        filter_lfo_response,
-        output_rate,
-        control_trigger is None and values.get('trigger', 'attack') == 'attack',
-        unimplemented,
     )
     numbered_filters: dict[str, tuple[ParsedOpcode, modulation.Route]] = {}
     for number, extent, depths, _ in numbered:
@@ -1337,13 +1374,14 @@ def _slot(
             )
         )
     gain_modulated = False
+    eq_sources = {r.source for r in eq_routes}
     for number, extent, depths, oscillator in numbered:
         source = f'numbered-lfo-{number}'
-        if source not in filter_sources and not depths.keys() & {
-            'pitch',
-            'volume',
-            'amplitude',
-        }:
+        if (
+            source not in eq_sources
+            and source not in filter_sources
+            and not depths.keys() & {'pitch', 'volume', 'amplitude'}
+        ):
             continue
         generators[source] = oscillator
         source_extent = max(extent, numbered_source_extent(oscillator))
@@ -1769,9 +1807,7 @@ def _equalizer(
     declarations: dict[str, ParsedOpcode],
     rate: float,
     response: Literal['diagnose', 'sfizz_rbj'],
-    controller_routes: list[
-        tuple[ParsedOpcode, modulation.Route, processing.ControlBinding]
-    ],
+    live_routes: list[tuple[ParsedOpcode, modulation.Route]],
     unimplemented: list[UnimplementedFeature],
 ) -> tuple[
     list[processing.EqualizerBand], list[modulation.Parameter], list[modulation.Route]
@@ -1788,9 +1824,7 @@ def _equalizer(
     for index, default in enumerate((50, 500, 5000), 1):
         band = bands.pop(index, {})
         name = f'sfz-eq-{index}'
-        live = [
-            (d, r) for d, r, _ in controller_routes if r.target.name == f'eq-{name}'
-        ]
+        live = [(d, r) for d, r in live_routes if r.target.name == f'eq-{name}']
         values = {n: d.value for n, d in band.items()}
         frequency = _number(values.get('freq', '0'), f'eq{index}_freq')
         if frequency:
@@ -2437,7 +2471,7 @@ def _continuous_cc(
     for (target, number), group in sorted(groups.items()):
         ratio = CONTROLLER_RATIOS.get(target)
         eq_band, _, eq_field = target.partition('_')
-        eq = EQ_CC_FIELDS.get(eq_field)
+        eq = EQ_FIELDS.get(eq_field)
         if eq is None:
             low, high, unit, limit = CONTROLLER_DEPTHS[target]
         else:

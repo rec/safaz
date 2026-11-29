@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 
 import harness
 import numpy as np
@@ -20,13 +21,14 @@ from safaz.reader import read
 @pytest.mark.parametrize('gain_db', [-12, 0, 9])
 @pytest.mark.parametrize('response_type', ['peak', 'lshelf', 'hshelf'])
 @pytest.mark.parametrize(
-    ('velocity', 'use_cc'), [(127, False), (64, False), (64, True)]
+    ('velocity', 'modulator'),
+    [(127, 'static'), (64, 'static'), (64, 'cc'), (64, 'lfo')],
 )
 def test_eq_matches_pinned_reference_at_center_and_both_sides(
     gain_db: int,
     response_type: str,
     velocity: int,
-    use_cc: bool,
+    modulator: Literal['static', 'cc', 'lfo'],
     reference_paths: tuple[Path, Path, Path, Path],
 ) -> None:
     _, executable, _, output = reference_paths
@@ -34,7 +36,7 @@ def test_eq_matches_pinned_reference_at_center_and_both_sides(
     case = harness.Case(
         name='unity', notes=[harness.Note(tick=11, velocity=velocity)], end_tick=6000
     )
-    folder = output / f'eq-{response_type}-{gain_db}-{velocity}-cc-{use_cc}'
+    folder = output / f'eq-{response_type}-{gain_db}-{velocity}-{modulator}'
     harness.create_inputs(case, folder)
     sfz = folder / 'instrument.sfz'
     settings = f'eq1_freq=2500 eq1_bw=1.5 eq1_gain={gain_db} eq1_type={response_type}'
@@ -44,7 +46,7 @@ def test_eq_matches_pinned_reference_at_center_and_both_sides(
         settings += ' eq1_veltofreq=1800 eq1_veltogain=-6 amp_veltrack=0'
         effective_center += 1800 * velocity / 127
         effective_gain -= 6 * velocity / 127
-    if use_cc:
+    if modulator == 'cc':
         settings += (
             ' eq1_freq_oncc1=900 eq1_gain_oncc1=15 eq1_bw_oncc1=0.75'
             ' eq1_bw_curvecc1=2 eq1_freq_smoothcc1=8 eq1_gain_smoothcc1=8'
@@ -53,6 +55,14 @@ def test_eq_matches_pinned_reference_at_center_and_both_sides(
         effective_center += 900 * 63 / 127
         effective_gain += 15 * 63 / 127
         effective_width += 0.75 * 64 / 127
+    if modulator == 'lfo':
+        settings += (
+            ' lfo1_freq=0 lfo1_phase=0.25 lfo1_eq1freq=900'
+            ' lfo1_eq1gain=15 lfo1_eq1bw=0.75'
+        )
+        effective_center += 900
+        effective_gain += 15
+        effective_width += 0.75
     sfz.write_text(sfz.read_text() + f'\n{settings}\n')
     center = 2 * np.pi * effective_center / rate
     half_inverse_q = np.sinh(
@@ -72,7 +82,8 @@ def test_eq_matches_pinned_reference_at_center_and_both_sides(
     compiled = read(
         sfz,
         eq_response='sfizz_rbj',
-        eq_cc_response='portable_ramp' if use_cc else 'diagnose',
+        eq_cc_response='portable_ramp' if modulator == 'cc' else 'diagnose',
+        eq_lfo_response='sfizz_waveforms' if modulator == 'lfo' else 'diagnose',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -94,7 +105,7 @@ def test_eq_matches_pinned_reference_at_center_and_both_sides(
             pitch_hz=440 * 2 ** ((60 - 69) / 12),
         )
     ]
-    if use_cc:
+    if modulator == 'cc':
         events.append(
             ControlChange(
                 tick=16_000,
@@ -137,7 +148,7 @@ def test_eq_matches_pinned_reference_at_center_and_both_sides(
     window = slice(onset + 4096, onset + 7936)
     for backend in ('native', 'numpy'):
         rendered = OfflineSampler(prepared, backend).advance(actions, 0, rate)
-        if use_cc:
+        if modulator == 'cc':
             split = 16_107
             sampler = OfflineSampler(prepared, backend)
             first = sampler.advance(actions, 0, split)
@@ -210,3 +221,79 @@ def test_pinned_eq_clamps_gain_bandwidth_and_q(
         rendered.append(audio[onset : onset + 8000])
     assert np.max(np.abs(rendered[0])) > 2 * harness.PCM_ERROR
     np.testing.assert_array_equal(*rendered)
+
+
+def test_moving_numbered_eq_lfo_tracks_reference_and_restores(
+    reference_paths: tuple[Path, Path, Path, Path],
+) -> None:
+    _, executable, _, output = reference_paths
+    rate = harness.RATE
+    note = harness.Note(tick=11)
+    case = harness.Case(name='unity', notes=[note], end_tick=2500)
+    folder = output / 'eq-lfo-moving'
+    harness.create_inputs(case, folder)
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        sfz.read_text() + '\neq1_freq=2500 eq1_bw=1.5 lfo1_freq=2 lfo1_eq1freq=900 '
+        'lfo1_eq1gain=12 lfo1_eq1bw=0.75\n'
+    )
+    sample = folder / 'a.wav'
+    source = 0.05 * np.sin(2 * np.pi * 2300 * np.arange(rate) / rate)
+    soundfile.write(
+        sample, np.column_stack([source, np.zeros(rate)]), rate, subtype='PCM_16'
+    )
+    decoded = soundfile.read(sample, always_2d=True)[0]
+    compiled = read(
+        sfz,
+        eq_response='sfizz_rbj',
+        eq_lfo_response='sfizz_waveforms',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert compiled.complete and compiled.instrument is not None
+    document = compiled.instrument
+    prepared = prepare(document, {document.assets[0].name: decoded})
+    onset = note.tick * 25
+    actions = prepare_trace(
+        document.body,
+        [
+            Trigger(
+                tick=onset,
+                ordinal=0,
+                part='main',
+                trigger_id='note',
+                key=note.key,
+                pitch_hz=440 * 2 ** ((note.key - 69) / 12),
+            )
+        ],
+        seed=0,
+    ).actions
+
+    def rms(audio: np.ndarray) -> np.ndarray:
+        windows = audio[onset + 2048 : onset + 43_008, 0].reshape(-1, 1024)
+        return np.sqrt(np.mean(windows**2, axis=1))
+
+    reference = rms(harness.render_reference(executable, folder, 256))
+    assert max(reference) > 3 * min(reference)
+    for backend in ('numpy', 'native'):
+        rendered = OfflineSampler(prepared, backend).advance(actions, 0, rate)
+        soundfile.write(folder / f'{backend}.wav', rendered, rate, subtype='FLOAT')
+        np.testing.assert_allclose(
+            rms(rendered * harness.MASTER_GAIN), reference, rtol=0.03, atol=0.0003
+        )
+        split = 17_321
+        sampler = OfflineSampler(prepared, backend)
+        first = sampler.advance(actions, 0, split)
+        snapshot = SamplerSnapshot.model_validate_json(
+            sampler.snapshot().model_dump_json()
+        )
+        second = sampler.advance([], split, rate)
+        restored = OfflineSampler(prepared, backend)
+        restored.restore(snapshot)
+        np.testing.assert_array_equal(restored.advance([], split, rate), second)
+        np.testing.assert_allclose(
+            np.concatenate([first, second]), rendered, rtol=0, atol=1e-12
+        )

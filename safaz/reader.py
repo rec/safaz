@@ -17,7 +17,12 @@ from ufor.time import Rate, Timebase
 from .assets import inspect_audio, open_sample
 from .compiler import compile_instrument
 from .model import SfzCompileResult, SfzMidiBindingRequest
-from .modulators import CcCrossfadeResponse, FilterLfoResponse, LfoResponse
+from .modulators import (
+    CcCrossfadeResponse,
+    EqLfoResponse,
+    FilterLfoResponse,
+    LfoResponse,
+)
 from .parser import parse, sample_paths
 
 
@@ -31,6 +36,7 @@ def read(
     polyphony_overflow: Literal['diagnose', 'oldest_immediate'] = 'diagnose',
     filter_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
     eq_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
+    eq_lfo_response: EqLfoResponse = 'diagnose',
     filter_lfo_response: FilterLfoResponse = 'diagnose',
     filter_envelope_response: Literal['diagnose', 'portable_exponential'] = 'diagnose',
     pitch_lfo_response: LfoResponse = 'diagnose',
@@ -84,6 +90,7 @@ def read(
         polyphony_overflow=polyphony_overflow,
         filter_response=filter_response,
         eq_response=eq_response,
+        eq_lfo_response=eq_lfo_response,
         filter_lfo_response=filter_lfo_response,
         filter_envelope_response=filter_envelope_response,
         pitch_lfo_response=pitch_lfo_response,

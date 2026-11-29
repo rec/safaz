@@ -365,9 +365,19 @@ controller curves. It retains the static band and already accepted routes
 when adding a route would cross the verified DSP bounds. Export writes the
 velocity depths, effective controller curves, and smoothing with the
 MIDI binding. Held controller values are qualified against pinned sfizz.
-The portable ramp updates coefficients per sample in enge. Pinned sfizz's
-within-block coefficient smoothing, EQ LFOs and envelopes, and native
-pre-amplitude EQ remain outside this profile.
+The portable ramp updates coefficients per sample in enge.
+
+`lfoN_eqXfreq`, `lfoN_eqXgain`, and `lfoN_eqXbw` add modulation at the
+same destinations. Select `eq_lfo_response="sfizz_waveforms"` for the
+portable numbered waveforms, or `"portable_seeded"` for seeded
+sample-and-hold. These profiles share the numbered oscillator, including
+its phase, subwaves, delay, and fade, when it also drives another supported
+destination. The same signed depth limits and combined DSP bounds apply.
+Export writes the numbered LFO once with every representable depth.
+
+Pinned sfizz's within-block coefficient smoothing, EQ envelopes,
+controller-driven LFO depths, and native pre-amplitude EQ remain diagnosed
+or open for compatibility work.
 
 ## Amplifier envelope velocity
 

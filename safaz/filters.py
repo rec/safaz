@@ -108,11 +108,6 @@ def inverse_value(
 
 
 EQ_MAX_GAIN_DB = 60
-EQ_CC_FIELDS = {
-    'freq': ('frequency_hz', modulation.Unit.hz, 20000, 'Hz'),
-    'gain': ('gain_db', modulation.Unit.db, 96, 'dB'),
-    'bw': ('bandwidth_octaves', modulation.Unit.ratio, 4, 'octaves'),
-}
 EQ_RESPONSES = {
     'peak': EqualizerResponse.peaking,
     'lshelf': EqualizerResponse.low_shelf,

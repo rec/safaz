@@ -9,7 +9,7 @@ from ufor import envelfo, modulation, oscillator, segments
 
 from .model import ParsedOpcode, UnimplementedFeature
 from .parser import _add_unimplemented
-from .registry import NUMBERED_LFO, NUMBERED_LFO_FIELDS
+from .registry import NUMBERED_EQ_FIELDS, NUMBERED_LFO, NUMBERED_LFO_FIELDS
 
 LfoResponse = Literal[
     'diagnose', 'sfizz_parabolic', 'sfizz_waveforms', 'portable_seeded'
@@ -22,6 +22,7 @@ FilterLfoResponse = Literal[
     'portable_seeded',
 ]
 CcCrossfadeResponse = Literal['diagnose', 'portable_ramp', 'sfizz_endpoints']
+EqLfoResponse = Literal['diagnose', 'sfizz_waveforms', 'portable_seeded']
 
 
 def selected_wave(
@@ -61,6 +62,7 @@ def numbered_lfos(
     pitch_response: LfoResponse,
     volume_response: LfoResponse,
     filter_response: FilterLfoResponse,
+    eq_response: EqLfoResponse,
     output_rate: float,
     ordinary_attack: bool,
     unimplemented: list[UnimplementedFeature],
@@ -112,6 +114,10 @@ def numbered_lfos(
             ('cutoff2', filter_response, 'filter_lfo_response', -12000, 12000),
             ('resonance', filter_response, 'filter_lfo_response', 0, 96),
             ('resonance2', filter_response, 'filter_lfo_response', 0, 96),
+            *(
+                (n, eq_response, 'eq_lfo_response', -EQ_FIELDS[f][2], EQ_FIELDS[f][2])
+                for n, (_, f) in NUMBERED_EQ_FIELDS.items()
+            ),
         ):
             if (declaration := group.get(field)) is None:
                 continue
@@ -197,6 +203,8 @@ def numbered_lfos(
                     if field == 'pitch'
                     else volume_response
                     if field in ('volume', 'amplitude')
+                    else eq_response
+                    if field in NUMBERED_EQ_FIELDS
                     else filter_response
                 )
                 if response != 'portable_seeded':
@@ -1120,6 +1128,12 @@ PULSE_WIDTHS = {
     5: Fraction(1, 8),
 }
 TRIANGLE_WIDTHS = {0: Fraction(1, 2), 6: Fraction(1), 7: Fraction(0)}
+
+EQ_FIELDS = {
+    'freq': ('frequency_hz', modulation.Unit.hz, 20000, 'Hz'),
+    'gain': ('gain_db', modulation.Unit.db, 96, 'dB'),
+    'bw': ('bandwidth_octaves', modulation.Unit.ratio, 4, 'octaves'),
+}
 
 CONTROLLER_DEPTHS = {
     'pitch': (-12000, 12000, 'cents', 120000),

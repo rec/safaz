@@ -106,8 +106,13 @@ frequency and gain at onset. With `eq_cc_response="portable_ramp"` and a
 MIDI binding, CCs add live frequency, gain, and width and round-trip with
 velocity, curves, and smoothing. Combined ranges that exceed the verified
 EQ bounds retain a located diagnostic. Held CC values agree with pinned
-sfizz, and enge preserves active EQ ramps across snapshot restore. EQ LFOs,
-envelopes, and sfizz's within-block coefficient smoothing remain open.
+sfizz, and enge preserves active EQ ramps across snapshot restore.
+Numbered LFOs can share an oscillator across EQ frequency, gain,
+bandwidth, and other supported targets. Fixed-phase LFO values agree with
+pinned sfizz. A moving triangle fixture checks windowed RMS against sfizz
+and resumes both enge offline backends sample for sample at the same
+render split. EQ envelopes, controller-driven LFO depths, and sfizz's
+within-block coefficient smoothing remain open.
 Keyboard tracking now imports `fil_keytrack`/`fil_keycenter` and their
 second-filter counterparts through the existing integer-key modulation model.
 The explicit `sfizz_rbj` choice remains required. Tracking is verified over

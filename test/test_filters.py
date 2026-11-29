@@ -18,7 +18,7 @@ from ufor.time import Rate, Timebase
 
 from safaz import compiler, exporter, parser, registry
 from safaz.model import SfzCompileResult, SfzLocation, SfzMidiBindingRequest
-from safaz.modulators import FilterLfoResponse, LfoResponse
+from safaz.modulators import EqLfoResponse, FilterLfoResponse, LfoResponse
 
 
 @pytest.mark.parametrize('rate', [44100, 48000, 96000])
@@ -1875,12 +1875,55 @@ def test_eq_cc_requires_opt_in_and_keeps_routes_within_combined_dsp_bounds() -> 
     }
 
 
+def test_eq_numbered_lfo_shares_waveform_and_round_trips_with_velocity() -> None:
+    text = (
+        '<global> lfo2_phase=0.25 lfo2_eq1gain=9 lfo2_eq2gain=-6\n'
+        '<region> sample=audio/glass.wav amp_veltrack=0 eq1_freq=1800 eq2_freq=4000 '
+        'eq1_vel2freq=100 lfo2_freq=2 lfo2_eq1freq=700 lfo2_eq1bw=0.25 lfo2_pitch=50'
+    )
+    responses = {
+        'eq_response': 'sfizz_rbj',
+        'eq_lfo_response': 'sfizz_waveforms',
+        'pitch_lfo_response': 'sfizz_waveforms',
+    }
+    original = _compile(text, **responses)
+    assert original.complete and original.instrument is not None
+    slot = original.instrument.body.slots[0]
+    assert list(slot.envelfos) == ['numbered-lfo-2']
+    assert len(slot.processing.equalizer) == 2
+    evaluated = modulation.evaluate(
+        slot.modulation,
+        {
+            'numbered-lfo-2': modulation.SourceValue(value=1),
+            'velocity': modulation.SourceValue(value=0.5),
+        },
+    )
+    assert {(p.target.name, p.target.parameter): p.value for p in evaluated} == {
+        ('processing', 'tuning_cents'): 50,
+        ('eq-sfz-eq-1', 'frequency_hz'): 2550,
+        ('eq-sfz-eq-1', 'gain_db'): 9,
+        ('eq-sfz-eq-1', 'bandwidth_octaves'): 1.25,
+        ('eq-sfz-eq-2', 'gain_db'): -6,
+    }
+    exported = exporter.write(original.instrument)
+    assert exported.complete, exported.unimplemented
+    assert exported.contents.count('lfo2_freq=') == 1
+    restored = _compile(exported.contents, **responses)
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[0] == slot
+    unsupported = _compile(text + ' lfo2_eq1gain_oncc1=6', **responses)
+    assert unsupported.instrument is not None
+    assert not unsupported.complete
+    assert unsupported.instrument.body.slots[0] == slot
+
+
 def _compile(
     text: str,
     filter_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
     rate: int = 48_000,
     filter_lfo_response: FilterLfoResponse = 'diagnose',
     eq_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
+    eq_lfo_response: EqLfoResponse = 'diagnose',
     eq_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     pitch_lfo_response: LfoResponse = 'diagnose',
     amplitude_lfo_response: LfoResponse = 'diagnose',
@@ -1911,5 +1954,6 @@ def _compile(
         filter_cc_response=filter_cc_response,
         midi_binding=midi_binding,
         eq_response=eq_response,
+        eq_lfo_response=eq_lfo_response,
         eq_cc_response=eq_cc_response,
     )

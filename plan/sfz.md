@@ -20,8 +20,8 @@ spans uFor, enveLFO, enge and safaz. See [the design](../doc/filter-envelope-des
 3. Remaining articulation rules: release-region controller/keyswitch history,
    richer controller-trigger combinations, repeated-note masking and release-tail
    termination. Specify portable rules before importing them.
-4. EQ LFOs and envelopes. Reuse the live parameter targets and qualify
-   each source against the pinned player.
+4. EQ envelopes and controller-driven LFO depth. Reuse the live parameter
+   targets and qualify each source against the pinned player.
 
 Each feature needs precise defaults, bounds, inheritance, source-located
 diagnostics and focused regressions. A portable concept must be useful outside
@@ -104,12 +104,12 @@ claim support.
   input ramp interpolates the 7-bit gains and survives snapshot restore.
   Continuous analytic square-root curves between MIDI values and sfizz's
   block interpolation and 16-frame gain smoothing remain open.
-- **Equalizer.** EQ LFOs and envelopes need converter mappings for the
-  supported targets and verified source behavior. enge already resolves
-  live frequency, gain, and width per sample. Held CC values combined with
-  note velocity agree with the pinned player, and enge preserves filter
-  delays during ramp snapshot restore. The pinned player's within-block
-  coefficient smoothing remains a separate compatibility question.
+- **Equalizer.** Envelope and controller-driven LFO depth mappings remain
+  open. enge resolves live frequency, gain, and width per sample. Fixed
+  numbered LFO depths can share a source with other destinations. Held
+  CC and fixed-phase LFO values agree with the pinned player, and enge
+  preserves filter delays during ramp snapshot restore. Pinned sfizz
+  within-block coefficient smoothing remains a separate compatibility question.
 
 ## Additional work beyond the prompt
 
