@@ -79,7 +79,7 @@ from .parser import (
     _sfz_issue_position,
     sample_paths,
 )
-from .polyphony import oversized_batch
+from .polyphony import MAX_NOTE_VOICES, oversized_batch
 from .registry import (
     AMP_VELOCITY_CURVE,
     CONTINUOUS_CC,
@@ -106,6 +106,7 @@ def compile_instrument(
     output_channels: list[str],
     sequence_counter: Literal['reject', 'all_note_ons'] = 'reject',
     polyphony_overflow: Literal['diagnose', 'oldest_immediate'] = 'diagnose',
+    note_polyphony_response: Literal['diagnose', 'portable_release'] = 'diagnose',
     timed_choke_response: Literal['diagnose', 'portable_fade'] = 'diagnose',
     release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
     logical_release_response: Literal['diagnose', 'sfizz_note_off'] = 'diagnose',
@@ -136,6 +137,10 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ sequence counter rule: {sequence_counter}')
     if polyphony_overflow not in ('diagnose', 'oldest_immediate'):
         raise ValueError(f'Unknown SFZ polyphony overflow rule: {polyphony_overflow}')
+    if note_polyphony_response not in ('diagnose', 'portable_release'):
+        raise ValueError(
+            f'Unknown SFZ note polyphony response: {note_polyphony_response}'
+        )
     if timed_choke_response not in ('diagnose', 'portable_fade'):
         raise ValueError(f'Unknown SFZ timed choke response: {timed_choke_response}')
     if release_key_response not in ('diagnose', 'sfizz_live'):
@@ -361,6 +366,9 @@ def compile_instrument(
     slots, voice_pools = _polyphony_pools(
         slots, slot_regions, unimplemented, polyphony_overflow
     )
+    note_voice_pools = _note_voice_pools(
+        slots, slot_regions, unimplemented, note_polyphony_response
+    )
     document = None
     has_bend = any(b.name == 'pitch-bend' for s in slots for b in s.bindings)
     if has_bend and binding is not None:
@@ -442,6 +450,7 @@ def compile_instrument(
                     slots=slots,
                     slices=slices,
                     voice_pools=voice_pools,
+                    note_voice_pools=note_voice_pools,
                 ),
             )
             | source.instrument_metadata
@@ -696,6 +705,100 @@ def _polyphony_pools(
                 _add_unimplemented(unimplemented, declaration, reason)
                 seen.add(location)
     return slots, pools
+
+
+def _note_voice_pools(
+    slots: list[SampleSlot],
+    regions: list[ParsedRegion],
+    unimplemented: list[UnimplementedFeature],
+    response: Literal['diagnose', 'portable_release'],
+) -> list[selection.NoteVoicePool]:
+    groups: dict[str, list[tuple[SampleSlot, dict[str, ParsedOpcode]]]] = {}
+    for slot, region in zip(slots, regions, strict=True):
+        declarations = {d.opcode: d for d in region.opcodes}
+        group = declarations.get('group')
+        name = _group(group.value if group is not None else None) or 'sfz-group-0'
+        groups.setdefault(name, []).append((slot, declarations))
+    pools: list[selection.NoteVoicePool] = []
+    pool_opcodes: list[ParsedOpcode] = []
+    incompatible = any(s.voice_pool is not None or s.chokes for s in slots) or any(
+        'off_time' in d or ('off_mode' in d and d['off_mode'].value != 'normal')
+        for members in groups.values()
+        for _, d in members
+    )
+    for name, members in groups.items():
+        opcodes = [
+            o
+            for _, d in members
+            for n, o in d.items()
+            if n in ('note_polyphony', 'note_selfmask')
+        ]
+        if not opcodes:
+            continue
+        limits = [d.get('note_polyphony') for _, d in members]
+        masks = {
+            d['note_selfmask'].value if 'note_selfmask' in d else 'on'
+            for _, d in members
+        }
+        reason = None
+        if masks - {'on', 'off'}:
+            reason = 'SFZ note_selfmask must be on or off'
+        elif all(o is None for o in limits):
+            continue
+        elif response == 'diagnose':
+            reason = (
+                'Pass note_polyphony_response=portable_release to select authored tails'
+            )
+        elif incompatible:
+            reason = (
+                'SFZ note pools with group limits, chokes or custom off modes '
+                'need qualification'
+            )
+        elif any(o is None for o in limits) or len(masks) != 1:
+            reason = (
+                'SFZ note pools require a shared limit and mask rule per numeric group'
+            )
+        elif any(s.trigger != enums.TriggerKind.start for s, _ in members):
+            reason = (
+                'SFZ note pools require note-on regions in the entire numeric group'
+            )
+        else:
+            try:
+                maximums = {
+                    _integer(o.value, o.opcode, minimum=1, maximum=MAX_NOTE_VOICES)
+                    for o in limits
+                    if o is not None
+                }
+            except ValueError as error:
+                reason = str(error)
+            else:
+                if len(maximums) != 1:
+                    reason = 'SFZ note pools require a shared limit per numeric group'
+                else:
+                    pools.append(
+                        selection.NoteVoicePool(
+                            name=name,
+                            templates=[s.name for s, _ in members],
+                            maximum_voices=next(iter(maximums)),
+                            victim=enums.NoteVoiceVictim.quietest_eligible
+                            if masks == {'on'}
+                            else enums.NoteVoiceVictim.oldest,
+                        )
+                    )
+                    pool_opcodes.extend(opcodes)
+        if reason is not None:
+            for opcode in opcodes:
+                _add_unimplemented(unimplemented, opcode, reason)
+    pooled_templates = {n for p in pools for n in p.templates}
+    if oversized_batch([s for s in slots if s.name in pooled_templates], 1):
+        for opcode in pool_opcodes:
+            _add_unimplemented(
+                unimplemented,
+                opcode,
+                'SFZ note pools need at most one pooled region per onset',
+            )
+        return []
+    return pools
 
 
 def _midi_binding(

@@ -2,6 +2,8 @@
 
 from ufor.samples.instrument import SampleSlot
 
+MAX_NOTE_VOICES = 256
+
 
 def oversized_batch(slots: list[SampleSlot], maximum: int) -> bool:
     if len(slots) <= maximum:

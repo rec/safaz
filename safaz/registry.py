@@ -172,6 +172,12 @@ def support_table() -> str:
         'reject simultaneous layers remain diagnosed. Export preserves eligible '
         'pools with the same explicit retirement profile.',
         '',
+        '`note_polyphony_response="portable_release"` imports and exports '
+        'uniform numeric groups with limits from 1 to 256 and one pooled '
+        'region per onset. `note_selfmask=on` is the default and selects '
+        'the quietest eligible voice. `off` selects the oldest voice. '
+        'Victims and their sibling layers enter authored release.',
+        '',
         '`off_time` preserves a conventional release when its duration matches '
         '`ampeg_release`. The explicit `timed_choke_response="portable_fade"` '
         'profile round-trips positive durations as linear fades. Flexible '
@@ -431,6 +437,8 @@ PARSABLE_OPCODES = {
     'loop_start',
     'loop_type',
     'lovel',
+    'note_polyphony',
+    'note_selfmask',
     'off_by',
     'off_mode',
     'off_time',
@@ -502,6 +510,8 @@ ASSET_OPCODES = {
     'md5',
 }
 AMBIGUOUS_OPCODES = {
+    'note_polyphony',
+    'note_selfmask',
     'off_time',
     'amp_random',
     'delay_random',

@@ -690,6 +690,20 @@ shared SFZ group per pool. Groups that could reject simultaneous layers
 retain diagnostics. The profile does not select a retirement rule for
 other SFZ players.
 
+Repeated-note limits use `note_polyphony_response="portable_release"` on
+import and export. A numeric group shares one limit from 1 through 256 and
+one mask rule. Omitting `group` means group zero. An onset can select one
+region participating in a note pool and can also start unpooled sibling
+layers. `note_selfmask` defaults to `on`, which protects louder voices and
+selects the quietest eligible victim. `off` selects the oldest voice. Victims
+and their sibling layers enter their authored release.
+
+Export assigns numeric groups to the pools and writes `off_mode=normal`.
+Simultaneous pooled layers, mixed limits within a group, non-note triggers
+inside a pool, group polyphony, chokes, and explicit custom off modes
+retain diagnostics. The reference tests compare surviving audio after the
+retirement tails on both enge backends.
+
 ## Seeded variation
 
 `read` and `compile_instrument` accept

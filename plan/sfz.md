@@ -107,10 +107,12 @@ claim support.
   voice and the disabled mode retires the older voice. A different key in the
   same group continues through both modes. uFor now provides per-key
   note-on pools with age or velocity-ranked selection and sibling-layer
-  release. safaz still needs group mapping, import and export profiles, and
-  rendered comparisons through enge. Player-specific release tails,
-  render-time voice exhaustion, equal-velocity ties, and interaction with
-  group limits still need qualification. The latest-key velocity profile
+  release. safaz imports and exports uniform groups with one pooled region
+  per onset under `portable_release`. Both enge backends match pinned
+  sfizz's surviving layers after retirement tails for the five fixtures.
+  Player-specific tail shapes, render-time voice exhaustion, simultaneous
+  pooled layers, equal-velocity ties, and interaction with group limits and
+  chokes still need qualification. The latest-key velocity profile
   reproduces pinned sfizz's physical-release layer selection for overlapping
   notes within one part.
   Logical release when only another compatible attack voice survives also

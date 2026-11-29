@@ -55,7 +55,7 @@ from .modulators import (
     stepped_bend_values,
     subwave_extent,
 )
-from .polyphony import oversized_batch
+from .polyphony import MAX_NOTE_VOICES, oversized_batch
 from .spatial import stereo_opcodes
 
 ChokeTarget = tuple[int, enums.ChokeMode, float | None]
@@ -66,6 +66,7 @@ def write(
     *,
     midi_binding: PerformanceBindingScore | None = None,
     polyphony_overflow: Literal['diagnose', 'oldest_immediate'] = 'diagnose',
+    note_polyphony_response: Literal['diagnose', 'portable_release'] = 'diagnose',
     timed_choke_response: Literal['diagnose', 'portable_fade'] = 'diagnose',
     release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
     logical_release_response: Literal['diagnose', 'sfizz_note_off'] = 'diagnose',
@@ -79,6 +80,10 @@ def write(
     """Serialize a native instrument without reading or writing sample assets."""
     if polyphony_overflow not in ('diagnose', 'oldest_immediate'):
         raise ValueError(f'Unknown SFZ polyphony overflow rule: {polyphony_overflow}')
+    if note_polyphony_response not in ('diagnose', 'portable_release'):
+        raise ValueError(
+            f'Unknown SFZ note polyphony response: {note_polyphony_response}'
+        )
     if timed_choke_response not in ('diagnose', 'portable_fade'):
         raise ValueError(f'Unknown SFZ timed choke response: {timed_choke_response}')
     if release_key_response not in ('diagnose', 'sfizz_live'):
@@ -135,6 +140,9 @@ def write(
     timed_fades = timed_choke_response == 'portable_fade'
     limits = _polyphony_limits(instrument, polyphony_overflow, timed_fades, issues)
     groups, victims = _choke_groups(instrument, limits, timed_fades, issues)
+    note_pool_opcodes = _note_pool_opcodes(instrument, note_polyphony_response, issues)
+    if note_pool_opcodes:
+        global_lines.append('off_mode=normal')
     articulations = instrument.body.settings.articulations
     switches = _keyswitch_map(articulations)
     emitted_switches: set[int] = set()
@@ -201,6 +209,7 @@ def write(
             continue
         if slot.voice_pool is not None and slot.voice_pool in limits:
             opcodes.append(Opcode(name='polyphony', value=str(limits[slot.voice_pool])))
+        opcodes.extend(note_pool_opcodes.get(slot.name, []))
         emitted_switches.update(int(o.value) for o in conditions if o.name == 'sw_last')
         has_switch_condition |= any(
             o.name in ('sw_last', 'sw_down', 'sw_up') for o in conditions
@@ -989,6 +998,52 @@ def _polyphony_limits(
                 )
         if reason is not None:
             _issue(issues, f'body.voice_pools[{i}]', pool, reason)
+    return result
+
+
+def _note_pool_opcodes(
+    document: SampleInstrumentScore,
+    response: Literal['diagnose', 'portable_release'],
+    issues: list[UnimplementedFeature],
+) -> dict[str, list[Opcode]]:
+    pools = document.body.note_voice_pools
+    if not pools:
+        return {}
+    members = {n for p in pools for n in p.templates}
+    reason = None
+    if response == 'diagnose':
+        reason = (
+            'Pass note_polyphony_response=portable_release to export authored tails'
+        )
+    elif document.body.voice_pools or any(s.chokes for s in document.body.slots):
+        reason = 'SFZ note pools with group limits or chokes need qualification'
+    elif oversized_batch([s for s in document.body.slots if s.name in members], 1):
+        reason = 'SFZ note pools need at most one pooled region per onset'
+    if reason is not None:
+        _issue(issues, 'body.note_voice_pools', pools, reason)
+        return {}
+
+    result: dict[str, list[Opcode]] = {}
+    for index, pool in enumerate(pools):
+        if pool.maximum_voices > MAX_NOTE_VOICES:
+            _issue(
+                issues,
+                f'body.note_voice_pools[{index}].maximum_voices',
+                pool.maximum_voices,
+                f'SFZ note_polyphony supports up to {MAX_NOTE_VOICES}',
+            )
+            continue
+        for name in pool.templates:
+            result[name] = [
+                Opcode(name='group', value=str(index + 1)),
+                Opcode(name='note_polyphony', value=str(pool.maximum_voices)),
+                Opcode(
+                    name='note_selfmask',
+                    value='off'
+                    if pool.victim == enums.NoteVoiceVictim.oldest
+                    else 'on',
+                ),
+            ]
     return result
 
 

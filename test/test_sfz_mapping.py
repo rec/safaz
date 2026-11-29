@@ -8,7 +8,7 @@ from ufor.events import ControlChange, Release, Trigger
 from ufor.instrument_trace import VoiceRetirement
 from ufor.interface import ScoreReference
 from ufor.samples import trace
-from ufor.samples.enums import ChokeMode, VoiceOverflow
+from ufor.samples.enums import ChokeMode, NoteVoiceVictim, VoiceOverflow
 from ufor.samples.instrument import SampleInstrumentScore
 from ufor.samples.metadata import AudioMetadata
 from ufor.samples.processing import ChannelRoute, PanLaw
@@ -1319,11 +1319,81 @@ def test_sfz_cc_crossfade_keeps_located_diagnostics_for_unverified_settings(
     )
 
 
+@pytest.mark.parametrize(
+    ('mask', 'victim'),
+    [
+        ('', NoteVoiceVictim.quietest_eligible),
+        ('note_selfmask=off', NoteVoiceVictim.oldest),
+    ],
+)
+def test_note_polyphony_round_trips_shared_numeric_groups(
+    mask: str, victim: NoteVoiceVictim
+) -> None:
+    source = (
+        '<global> off_mode=normal '
+        f'<group> group=1 note_polyphony=2 {mask} '
+        '<region> sample=sample.wav key=60 hivel=63 '
+        f'<group> group=1 note_polyphony=2 {mask} '
+        '<region> sample=sample.wav key=60 lovel=64 '
+        '<group> group=2 <region> sample=sample.wav key=60 lovel=64'
+    )
+    unprofiled = _compile(source)
+    assert not unprofiled.complete
+    compiled = _compile(source, note_polyphony_response='portable_release')
+    assert compiled.complete and compiled.instrument is not None, compiled.unimplemented
+    (pool,) = compiled.instrument.body.note_voice_pools
+    assert pool.maximum_voices == 2 and pool.victim == victim
+    assert pool.templates == ['region-1', 'region-2']
+    assert not exporter.write(compiled.instrument).complete
+    exported = exporter.write(
+        compiled.instrument, note_polyphony_response='portable_release'
+    )
+    assert exported.complete, exported.unimplemented
+    assert 'off_mode=normal' in exported.contents
+    restored = _compile(exported.contents, note_polyphony_response='portable_release')
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.note_voice_pools == [pool]
+
+
+@pytest.mark.parametrize(
+    ('source', 'reason'),
+    [
+        ('<region> sample=sample.wav key=60 note_polyphony=0', 'must be 1 to 256'),
+        (
+            '<region> sample=sample.wav key=60 note_polyphony=1 note_selfmask=maybe',
+            'must be on or off',
+        ),
+        (
+            '<group> note_polyphony=1 <region> sample=sample.wav key=60 '
+            '<region> sample=sample.wav key=60',
+            'one pooled region',
+        ),
+        (
+            '<region> sample=sample.wav key=60 note_polyphony=1 off_time=0.1',
+            'custom off modes',
+        ),
+        (
+            '<region> sample=sample.wav key=60 note_polyphony=1 '
+            '<region> sample=sample.wav key=61',
+            'shared limit',
+        ),
+    ],
+)
+def test_note_polyphony_reports_unqualified_combinations(
+    source: str, reason: str
+) -> None:
+    result = _compile(source, note_polyphony_response='portable_release')
+    assert not result.complete and result.instrument is not None
+    assert not result.instrument.body.note_voice_pools
+    assert any(reason in d.reason for d in result.unimplemented), result.unimplemented
+
+
 def _compile(
     text: str,
     output_channels: list[str] | None = None,
     sequence_counter: Literal['reject', 'all_note_ons'] = 'reject',
     polyphony_overflow: Literal['diagnose', 'oldest_immediate'] = 'diagnose',
+    note_polyphony_response: Literal['diagnose', 'portable_release'] = 'diagnose',
     sample_channels: int = 1,
     midi_binding: SfzMidiBindingRequest | None = None,
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
@@ -1348,6 +1418,7 @@ def _compile(
         output_channels=output_channels or ['mono'],
         sequence_counter=sequence_counter,
         polyphony_overflow=polyphony_overflow,
+        note_polyphony_response=note_polyphony_response,
         midi_binding=midi_binding,
         variation_response=variation_response,
         cc_crossfade_response=cc_crossfade_response,
