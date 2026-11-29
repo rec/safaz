@@ -5,7 +5,83 @@ import expectations
 import harness
 import numpy as np
 import pytest
+import soundfile
+from enge import sample_instrument
 from modulation_oracle import ModulationProfile
+from ufor.events import Trigger
+from ufor.interface import ScoreReference
+
+from safaz.model import SfzMidiBindingRequest
+from safaz.reader import read
+
+
+def test_numbered_static_pitch_waves_match_sfizz_playback_rate(
+    reference_paths: tuple[Path, Path, Path, Path],
+) -> None:
+    _, executable, _, output = reference_paths
+    note = harness.Note(tick=11)
+    case = harness.Case(name='unity', notes=[note], end_tick=2500)
+    folder = output / 'numbered-pitch-rate'
+    harness.create_inputs(case, folder)
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        sfz.read_text()
+        + '\nlfo1_wave=7 lfo1_phase=0.25 lfo1_pitch=120 '
+        + 'lfo2_phase=0.125 lfo2_pitch=-40\n'
+    )
+    sample = folder / 'a.wav'
+    source = np.column_stack(
+        [np.arange(harness.RATE) / harness.RATE, np.zeros(harness.RATE)]
+    )
+    soundfile.write(sample, source, harness.RATE, subtype='PCM_16')
+    result = read(
+        sfz,
+        pitch_lfo_response='sfizz_waveforms',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert result.complete and result.instrument is not None
+    document = result.instrument
+    decoded = soundfile.read(sample, always_2d=True)[0]
+    definition = sample_instrument.prepare(document, {document.assets[0].name: decoded})
+    onset = note.tick * 25
+    actions = sample_instrument.prepare_trace(
+        document.body,
+        [
+            Trigger(
+                tick=onset,
+                ordinal=0,
+                part='main',
+                trigger_id='note',
+                key=note.key,
+                pitch_hz=440 * 2 ** ((note.key - 69) / 12),
+            )
+        ],
+        seed=0,
+    ).actions
+    start, end = 1024, 8192
+    step = 2 ** ((120 * 0.5 - 40 * 0.5) / 1200)
+    gain = harness.MASTER_GAIN * harness.authored_pan_gains(case)[0]
+    expected_rise = step * (end - start) * gain / harness.RATE
+    for backend in ('numpy', 'native'):
+        audio = sample_instrument.OfflineSampler(definition, backend).advance(
+            actions, 0, harness.RATE
+        )
+        soundfile.write(
+            folder / f'{backend}.wav',
+            audio * harness.MASTER_GAIN,
+            harness.RATE,
+            subtype='FLOAT',
+        )
+        rise = harness.MASTER_GAIN * (audio[end, 0] - audio[start, 0])
+        assert rise == pytest.approx(expected_rise, abs=harness.PCM_ERROR)
+    reference = harness.render_reference(executable, folder, 256)
+    assert reference[end, 0] - reference[start, 0] == pytest.approx(
+        expected_rise, abs=harness.PCM_ERROR
+    )
 
 
 @pytest.fixture(

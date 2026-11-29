@@ -8,6 +8,7 @@ from ufor import envelfo, segments
 
 from .model import ParsedOpcode, UnimplementedFeature
 from .parser import _add_unimplemented
+from .registry import NUMBERED_LFO, NUMBERED_PITCH_FIELDS
 
 LfoResponse = Literal[
     'diagnose', 'sfizz_parabolic', 'sfizz_waveforms', 'portable_seeded'
@@ -26,9 +27,11 @@ def selected_wave(
     prefix: str,
     response: FilterLfoResponse,
     unimplemented: list[UnimplementedFeature],
+    *,
+    default: int = 1,
 ) -> int | None:
     if (item := declarations.get(f'{prefix}_wave')) is None:
-        return 0 if response == 'sfizz_triangle' else 1
+        return 0 if response == 'sfizz_triangle' else default
     if response == 'sfizz_triangle' and item.value == '0':
         return 0
     if response in ('sfizz_waveforms', 'portable_seeded'):
@@ -49,6 +52,85 @@ def selected_wave(
         reason = 'An explicit SFZ LFO waveform requires an explicit waveform profile'
     _add_unimplemented(unimplemented, item, reason)
     return None
+
+
+def numbered_pitch_lfos(
+    declarations: dict[str, ParsedOpcode],
+    response: LfoResponse,
+    output_rate: float,
+    ordinary_attack: bool,
+    unimplemented: list[UnimplementedFeature],
+) -> list[tuple[int, int, float, envelfo.LFO | envelfo.Patch]]:
+    groups: dict[int, dict[str, ParsedOpcode]] = {}
+    numbered = [d for n, d in declarations.items() if NUMBERED_LFO.fullmatch(n)]
+    for declaration in sorted(numbered, key=lambda d: (d.line, d.column)):
+        if match := NUMBERED_LFO.fullmatch(declaration.opcode):
+            field = 'wave' if match[2] == 'wave1' else match[2]
+            groups.setdefault(int(match[1]), {})[field] = declaration
+    result: list[tuple[int, int, float, envelfo.LFO | envelfo.Patch]] = []
+    for number, group in groups.items():
+        unsupported = [d for n, d in group.items() if n not in NUMBERED_PITCH_FIELDS]
+        if unsupported:
+            for declaration in unsupported:
+                _add_unimplemented(
+                    unimplemented,
+                    declaration,
+                    'SFZ numbered LFO modifier has no implemented portable mapping',
+                )
+            continue
+        if 'pitch' not in group:
+            continue
+        reason = None
+        if not 1 <= number < 2**32:
+            reason = 'SFZ numbered LFO index must be a positive 32-bit integer'
+        elif not ordinary_attack:
+            reason = 'SFZ numbered pitch LFO supports only ordinary note-on triggers'
+        elif response not in ('sfizz_waveforms', 'portable_seeded'):
+            reason = (
+                'SFZ numbered pitch LFO requires pitch_lfo_response="sfizz_waveforms"'
+            )
+        if reason:
+            _add_unimplemented(unimplemented, group['pitch'], reason)
+            continue
+        prefix = f'lfo{number}'
+        canonical = {f'{prefix}_{n}': d for n, d in group.items()}
+        wave = selected_wave(canonical, prefix, response, unimplemented, default=0)
+        if wave is None:
+            continue
+        if wave == 12:
+            _add_unimplemented(
+                unimplemented,
+                group['wave'],
+                'Numbered sample-and-hold requires its own phase and trigger mapping',
+            )
+            continue
+        values = {n: d.value for n, d in canonical.items()}
+        values.setdefault(f'{prefix}_freq', '0')
+        valid = True
+        for name, low, high in [
+            ('freq', 0, 100),
+            ('delay', 0, 30),
+            ('fade', 0, 30),
+            ('pitch', -12000, 12000),
+            ('phase', 0, 1),
+        ]:
+            opcode = f'{prefix}_{name}'
+            value = float(values.get(opcode, '0'))
+            if not isfinite(value):
+                raise ValueError(f'{opcode} must be finite')
+            if not low <= value <= high:
+                _add_unimplemented(
+                    unimplemented,
+                    canonical[opcode],
+                    f'{opcode} is outside the verified {low}-{high} range',
+                )
+                valid = False
+        depth = float(values[f'{prefix}_pitch'])
+        if valid and depth:
+            result.append(
+                (number, wave, depth, waveform_lfo(values, prefix, output_rate, wave))
+            )
+    return result
 
 
 def accepted_lfo(
@@ -146,7 +228,9 @@ def waveform_lfo(
             ],
         )
     pulse = wave in PULSE_WIDTHS
-    phase = (Fraction(1, 4) if wave == 0 else Fraction(0)) - rate * delay
+    phase = Fraction(values.get(f'{prefix}_phase', '0')) - rate * delay
+    if wave == 0:
+        phase += Fraction(1, 4)
     oscillator = envelfo.LFO(
         shape='square' if pulse else 'triangle',
         rate=rate,
@@ -184,6 +268,7 @@ def parabolic_lfo(
         ceil(Fraction(values.get(f'{prefix}_delay', '0')) * output_rate)
     ) / Fraction(output_rate)
     triangle = waveform_lfo(values, prefix, output_rate, 0)
+    phase = Fraction(values.get(f'{prefix}_phase', '0')) - rate * delay
     bodies = (
         triangle.model_dump()['envelfos']
         if isinstance(triangle, envelfo.Patch)
@@ -194,7 +279,7 @@ def parabolic_lfo(
         envelfos=bodies
         | {
             'double': envelfo.LFO(
-                shape='triangle', rate=2 * rate, phase=(-2 * rate * delay) % 1
+                shape='triangle', rate=2 * rate, phase=(2 * phase) % 1
             ),
             'factor': envelfo.Affine(input='double', scale=-0.5, offset=1.5),
             'parabolic': envelfo.Product(inputs=[triangle_output, 'factor']),
@@ -219,12 +304,14 @@ def lfo_values(
     )
     if seeded:
         rate /= 2
-    if not 0 < rate <= 21 or not 0 < float(rate) <= 20:
+    numbered = prefix.startswith('lfo')
+    if (numbered and not 0 <= rate <= 100) or (not numbered and not 0 < rate <= 20):
         return None
     frequency = _decimal(rate)
     if frequency is None:
         return None
     values = {f'{prefix}_freq': frequency}
+    delay = Fraction(0)
     if isinstance(body, envelfo.Patch) and 'activation' in body.envelfos:
         activation = body.envelfos['activation']
         if not isinstance(activation, envelfo.Envelope) or len(activation.segments) != (
@@ -241,18 +328,21 @@ def lfo_values(
             half_cycle = 1 / (2 * rate)
             delay -= half_cycle
             fade = fade + half_cycle if fade else Fraction(0)
+        limit = 30 if numbered else 100
         if (
-            not 0 <= delay <= 100 + 1 / output_rate
-            or not 0 <= fade <= 101
-            or not 0 <= float(fade) <= 100
+            not 0 <= delay <= limit + 1 / output_rate
+            or not 0 <= fade <= limit + 1
+            or not 0 <= float(fade) <= limit
         ):
             return None
         fade_text = _decimal(fade)
         if fade_text is None:
             return None
         # Any duration rounding up to the same frame rebuilds the same patch.
-        delay_value = min(100.0, float(delay) - 0.5 / output_rate) if delay else 0.0
-        if not 0 <= delay_value <= 100:
+        delay_value = (
+            min(float(limit), float(delay) - 0.5 / output_rate) if delay else 0.0
+        )
+        if not 0 <= delay_value <= limit:
             return None
         values[f'{prefix}_delay'] = repr(delay_value)
         values[f'{prefix}_fade'] = fade_text
@@ -260,10 +350,21 @@ def lfo_values(
         (12,) if seeded else (*TRIANGLE_WIDTHS, *PULSE_WIDTHS) if extent == 1 else (1,)
     )
     for wave in waves:
-        if waveform_lfo(values, prefix, output_rate, wave) == body:
-            if wave != 1:
-                values[f'{prefix}_wave'] = str(wave)
-            return values
+        candidate = values.copy()
+        if numbered:
+            phase = (
+                oscillator.phase
+                + rate * delay
+                - (Fraction(1, 4) if wave in (0, 1) else 0)
+            ) % 1
+            if (phase_text := _decimal(phase)) is None:
+                continue
+            if phase:
+                candidate[f'{prefix}_phase'] = phase_text
+        if waveform_lfo(candidate, prefix, output_rate, wave) == body:
+            if wave != (0 if numbered else 1):
+                candidate[f'{prefix}_wave'] = str(wave)
+            return candidate
     return None
 
 

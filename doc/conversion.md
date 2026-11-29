@@ -224,6 +224,18 @@ publishes draws one or two frames after the ideal half-cycle on the verified
 preserves the stream through snapshot restore. Other wave values retain
 located diagnostics.
 
+For numbered SFZ 2 pitch LFOs, select `pitch_lfo_response="sfizz_waveforms"`
+or `"portable_seeded"`. Each `lfoN_pitch` contributes signed cents and can
+combine with other numbered LFOs, legacy pitch LFOs, and pitch tracking.
+`lfoN_freq` accepts 0–100 Hz. Zero frequency holds the waveform at its initial
+phase. `lfoN_phase` is in turns from 0 to 1, and `lfoN_delay` and `lfoN_fade`
+accept 0–30 seconds. The default wave is triangle. `lfoN_wave` and its first
+subwave spelling `lfoN_wave1` accept deterministic waveforms 0–7. Unsupported
+modifiers on a numbered LFO retain located diagnostics and suppress that LFO's
+pitch contribution. Other numbered destinations and seeded numbered waves
+remain diagnosed. Export preserves the authored LFO numbers and their
+representable wave, phase, timing, and depth.
+
 `fillfo_freq` imports fixed frequency from 0 to 20 Hz; `fillfo_depth` imports
 signed depth from -1200 to 1200 cents. Both default to zero, which makes the
 LFO inactive without creating an envelfo. Both waveforms start at zero rising

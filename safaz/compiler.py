@@ -45,6 +45,7 @@ from .modulators import (
     FilterLfoResponse,
     LfoResponse,
     accepted_lfo,
+    numbered_pitch_lfos,
     selected_wave,
     waveform_lfo,
 )
@@ -1108,6 +1109,41 @@ def _slot(
                 interpolation=modulation.Interpolation.exponential
                 if amplitude
                 else modulation.Interpolation.linear,
+            )
+        )
+    for number, wave, depth, oscillator in numbered_pitch_lfos(
+        declarations,
+        pitch_lfo_response,
+        output_rate,
+        control_trigger is None and values.get('trigger', 'attack') == 'attack',
+        unimplemented,
+    ):
+        source = f'numbered-lfo-{number}'
+        generators[source] = oscillator
+        extent = 2 if wave == 1 else 1
+        sources.append(
+            modulation.Source(
+                name=source, scope='voice', minimum=-extent, maximum=extent
+            )
+        )
+        bindings.append(
+            processing.GeneratorBinding(
+                name=source,
+                reference=source,
+                output='signal' if isinstance(oscillator, envelfo.Patch) else None,
+            )
+        )
+        routes.append(
+            modulation.Route(
+                name=source,
+                source=source,
+                target=modulation.Target(name='processing', parameter='tuning_cents'),
+                operation=modulation.Operation.add,
+                unit=modulation.Unit.cents,
+                points=[
+                    modulation.Point(input=-1, amount=-depth),
+                    modulation.Point(input=1, amount=depth),
+                ],
             )
         )
     if bend := _pitch_bend(

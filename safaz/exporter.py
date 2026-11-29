@@ -1608,13 +1608,14 @@ def _lfo_export(
     ):
         return None
     negative, positive = (p.amount for p in route.points)
-    if prefix == 'pitchlfo':
+    numbered = prefix.startswith('lfo')
+    if prefix == 'pitchlfo' or numbered:
         if (
             route.operation != modulation.Operation.add
             or route.unit != modulation.Unit.cents
             or route.interpolation != modulation.Interpolation.linear
             or negative != -positive
-            or not 0 < abs(positive) <= 1200
+            or not 0 < abs(positive) <= (12000 if numbered else 1200)
         ):
             return None
         depth = positive
@@ -1664,7 +1665,12 @@ def _lfo_export(
     values = lfo_values(body, prefix, output_rate, extent=extent)
     if values is None:
         return None
-    return values | {f'{prefix}_depth': _number_text(depth)}, binding.reference, depth
+    suffix = 'pitch' if numbered else 'depth'
+    return (
+        values | {f'{prefix}_{suffix}': _number_text(depth)},
+        binding.reference,
+        depth,
+    )
 
 
 def _processing_lfo_export(
@@ -1693,33 +1699,50 @@ def _processing_lfo_export(
 
 def _pitch_modulation_export(
     document: SampleInstrumentScore, slot: SampleSlot, bend_control: str | None
-) -> tuple[dict[str, str], list[modulation.Route], str | None]:
+) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
     target = modulation.Target(name='processing', parameter='tuning_cents')
     routes = [r for r in slot.modulation.routes if r.target == target]
     if not routes or document.body.settings.processing.tuning_cents:
-        return {}, [], None
+        return {}, [], set()
     center = _pitch_key(slot.mapping.reference_pitch_hz)
     if slot.mapping.pitch_tracking and (
         center is None
         or slot.mapping.reference_pitch_hz != 440.0 * 2 ** ((center - 69) / 12)
     ):
-        return {}, [], None
+        return {}, [], set()
     values: dict[str, str] = {}
-    generator = None
+    generators: set[str] = set()
     for route in routes:
         if (
             route.operation != modulation.Operation.add
             or route.unit != modulation.Unit.cents
             or route.interpolation != modulation.Interpolation.linear
         ):
-            return {}, [], None
+            return {}, [], set()
         if len(route.points) == 4 and 'bend_up' not in values:
             bend = _pitch_bend_export(slot, route, bend_control)
             if bend is not None:
                 values.update(bend)
                 continue
         if len(route.points) != 2:
-            return {}, [], None
+            return {}, [], set()
+        suffix = route.source.removeprefix('numbered-lfo-')
+        if (
+            suffix != route.source
+            and suffix.isascii()
+            and suffix.isdecimal()
+            and 1 <= int(suffix) < 2**32
+            and suffix == str(int(suffix))
+        ):
+            numbered = _lfo_export(
+                slot, route, f'lfo{int(suffix)}', _output_rate(document)
+            )
+            if numbered is None or numbered[0].get(f'lfo{int(suffix)}_wave') == '12':
+                return {}, [], set()
+            opcodes, reference, _ = numbered
+            values.update(opcodes)
+            generators.add(reference)
+            continue
         start, end = route.points
         if (
             (start.input, end.input) == (0, 1)
@@ -1738,7 +1761,7 @@ def _pitch_modulation_export(
             and 'pitch_keytrack' not in values
         ):
             if max(abs(start.amount), abs(end.amount)) > 1300 * 127:
-                return {}, [], None
+                return {}, [], set()
             delta = round((end.amount - start.amount) / 127)
             tracking = 100 + delta
             if (
@@ -1747,17 +1770,18 @@ def _pitch_modulation_export(
                 or start.amount != -center * delta
                 or end.amount != (127 - center) * delta
             ):
-                return {}, [], None
+                return {}, [], set()
             values['pitch_keytrack'] = str(tracking)
         elif (
-            generator is None
+            'pitchlfo_depth' not in values
             and (lfo := _lfo_export(slot, route, 'pitchlfo', _output_rate(document)))
             is not None
         ):
-            opcodes, generator, _ = lfo
+            opcodes, reference, _ = lfo
             values.update(opcodes)
+            generators.add(reference)
         else:
-            return {}, [], None
+            return {}, [], set()
     base = slot.processing.tuning_cents
     parameter = modulation.Parameter(
         target=target,
@@ -1768,8 +1792,8 @@ def _pitch_modulation_export(
         default=base,
     )
     if parameter not in slot.modulation.parameters:
-        return {}, [], None
-    return values, routes, generator
+        return {}, [], set()
+    return values, routes, generators
 
 
 def _pitch_bend_export(
@@ -1877,11 +1901,10 @@ def _modulation_opcodes(
     bend_control: str | None,
 ) -> list[Opcode]:
     supported: list[modulation.Route] = []
-    pitch, pitch_routes, generator = _pitch_modulation_export(
+    pitch, pitch_routes, pitch_generators = _pitch_modulation_export(
         document, slot, bend_control
     )
-    if generator is not None:
-        generators.add(generator)
+    generators.update(pitch_generators)
     result = [Opcode(name=n, value=v) for n, v in pitch.items()]
     for i, curve in enumerate(slot.modulation.routes):
         if curve in exported_routes or curve in pitch_routes:

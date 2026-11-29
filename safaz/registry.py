@@ -32,13 +32,18 @@ def opcode_support(name: str) -> tuple[Support, str | None, str | None]:
         or CONTROLLER_CONDITION.fullmatch(canonical)
         or CONTROLLER_TRIGGER.fullmatch(canonical)
         or CONTROLLER_CROSSFADE.fullmatch(canonical)
+        or _numbered_pitch_option(canonical)
         or EQUALIZER_BAND.fullmatch(canonical)
         or name == 'amp_velcurve_N'
         or AMP_VELOCITY_CURVE.fullmatch(canonical)
     ):
         if canonical in ASSET_OPCODES:
             return Support.asset_metadata, version, category
-        if canonical in AMBIGUOUS_OPCODES or EQUALIZER_BAND.fullmatch(canonical):
+        if (
+            canonical in AMBIGUOUS_OPCODES
+            or EQUALIZER_BAND.fullmatch(canonical)
+            or _numbered_pitch_option(canonical)
+        ):
             return Support.ambiguous, version, category
         if (
             canonical in CONDITIONAL_BINDING_OPCODES
@@ -71,6 +76,13 @@ def opcode_support(name: str) -> tuple[Support, str | None, str | None]:
 def header_support(name: str) -> Support:
     """Classify a standard header or a vendor extension."""
     return HEADERS.get(name, Support.vendor_extension)
+
+
+def _numbered_pitch_option(name: str) -> bool:
+    prefix, _, field = name.partition('_')
+    return field in NUMBERED_PITCH_FIELDS and (
+        prefix == 'lfoN' or NUMBERED_LFO.fullmatch(name) is not None
+    )
 
 
 def diagnostic_reason(name: str, *, header: bool = False) -> str:
@@ -193,6 +205,9 @@ def support_table() -> str:
         'This includes bipolar triangle, parabolic, ramp and saw, and '
         'unipolar pulses. The `portable_seeded` LFO option also accepts wave 12 '
         'with initial silence and seeded half-cycle sample-and-hold.',
+        'Numbered `lfoN_pitch` routes use the same explicit waveform choice '
+        'with an SFZ 2 triangle default, authored phase and fixed timing. '
+        'Other numbered destinations and oscillator modifiers retain diagnostics.',
         '',
         'Pitch bend requires an explicit MIDI binding and '
         '`pitch_bend_response="sfizz_symmetric"`. `bend_up` and `bend_down` '
@@ -934,3 +949,8 @@ TEMPLATES = {
     for k in STANDARD_OPCODES
     if any(c in k for c in 'NX*')
 }
+NUMBERED_LFO = re.compile(
+    r'lfo(\d+)_(freq\w*|phase\w*|delay\w*|fade\w*|wave\d*|pitch\w*|'
+    r'beats\w*|steps|step\d+\w*|count|offset\d*|ratio\d*|scale\d*)'
+)
+NUMBERED_PITCH_FIELDS = {'freq', 'phase', 'delay', 'fade', 'wave', 'wave1', 'pitch'}
