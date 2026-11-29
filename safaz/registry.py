@@ -290,10 +290,12 @@ def support_table() -> str:
         'preserves exact 7-bit defaults.',
         '',
         '`sw_down` and `sw_up` require a shared consumed switch range; '
-        '`sw_previous` tracks every prior note-on in the part. Release-region '
-        'history combinations remain diagnosed. Export preserves the shared '
-        'switch range, sticky default, held conditions and previous note for '
-        'representable regions. `on_loccN`/`on_hiccN` import '
+        '`sw_previous` tracks every prior note-on in the part. '
+        '`release_key_response="sfizz_live"` supports current controller '
+        'conditions, previous-note history, and one held switch at physical '
+        'note-off. Logical release history remains diagnosed. Export preserves '
+        'the shared switch range, sticky default, held conditions and previous '
+        'note for representable regions. `on_loccN`/`on_hiccN` import '
         'only the explicit one-shot, note-independent subset with a MIDI '
         'binding; uncertain combinations remain diagnosed. Export with a MIDI '
         'binding preserves this subset and exact 7-bit CC conditions.',

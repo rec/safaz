@@ -64,8 +64,9 @@ Sticky `sw_last` keyswitches now select regions per part, with optional
 `sw_default`; an unmapped key inside the declared switch range clears the
 selection. `loccN`/`hiccN` note-on conditions now use part-local controller
 state and map to named controls when a MIDI binding is requested. Controller
-conditions without that binding, and release conditions that need note-on
-controller history, retain located diagnostics.
+conditions without that binding retain located diagnostics. With
+`release_key_response="sfizz_live"`, physical release regions can test
+current controller ranges, previous-note history, and one held switch.
 `<control> set_ccN` now imports part-local named-control defaults, including
 sustain for CC 64 and controllers with no other supported use. Explicit MIDI
 bindings include those controllers; missing bindings or mixed channel ranges
@@ -81,8 +82,9 @@ outside the profile.
 Held `sw_down`/`sw_up` conditions now use physical presses by trigger identity,
 with a shared consumed switch range. Independent held conditions combine with
 sticky selection. `sw_previous` uses part-local history of every note-on, checked
-before updating and retained through releases and silence. Release-region
-history conditions remain diagnosed. Export preserves the shared consumed
+before updating and retained through releases and silence. Logical release
+conditions that rely on physical note-off history remain diagnosed.
+Export preserves the shared consumed
 range, sticky default, held conditions and previous-note conditions for the
 verified profile. `on_loccN`/`on_hiccN` now imports explicit
 one-shot note-independent regions with one controller and an explicit MIDI

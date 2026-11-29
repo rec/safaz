@@ -407,7 +407,7 @@ def test_release_random_range_requires_the_original_note_on_draw() -> None:
     assert all('note-on draw' in i.reason for i in result.unimplemented)
 
 
-def test_release_controller_condition_requires_the_note_on_value() -> None:
+def test_logical_release_controller_condition_requires_note_off_history() -> None:
     result = _compile(
         '<region> sample=sample.wav trigger=release locc7=64',
         midi_binding=SfzMidiBindingRequest(
@@ -421,7 +421,7 @@ def test_release_controller_condition_requires_the_note_on_value() -> None:
     assert result.instrument is not None
     assert not result.instrument.body.slots[0].control_conditions
     assert [i.location.opcode for i in result.unimplemented] == ['locc7']
-    assert 'note-on value' in result.unimplemented[0].reason
+    assert 'physical note-off history' in result.unimplemented[0].reason
 
 
 def test_sfz_sample_end_fade_round_trips() -> None:
@@ -935,7 +935,7 @@ def test_release_key_conditions_remain_diagnosed(opcode: str, trigger: str) -> N
     assert result.instrument.body.slots[0].key_conditions == []
     assert result.instrument.body.slots[0].previous_key is None
     assert result.unimplemented[0].location.opcode == opcode
-    assert 'history rule' in result.unimplemented[0].reason
+    assert 'history profile' in result.unimplemented[0].reason
 
 
 @pytest.mark.parametrize(

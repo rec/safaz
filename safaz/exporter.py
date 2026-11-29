@@ -67,6 +67,7 @@ def write(
     midi_binding: PerformanceBindingScore | None = None,
     polyphony_overflow: Literal['diagnose', 'oldest_immediate'] = 'diagnose',
     timed_choke_response: Literal['diagnose', 'portable_fade'] = 'diagnose',
+    release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
     sequence_counter: Literal['reject', 'all_note_ons'] = 'reject',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
@@ -76,6 +77,8 @@ def write(
         raise ValueError(f'Unknown SFZ polyphony overflow rule: {polyphony_overflow}')
     if timed_choke_response not in ('diagnose', 'portable_fade'):
         raise ValueError(f'Unknown SFZ timed choke response: {timed_choke_response}')
+    if release_key_response not in ('diagnose', 'sfizz_live'):
+        raise ValueError(f'Unknown SFZ release-key response: {release_key_response}')
     if sequence_counter not in ('reject', 'all_note_ons'):
         raise ValueError(f'Unknown SFZ sequence counter rule: {sequence_counter}')
     if cc_crossfade_response not in ('diagnose', 'portable_ramp', 'sfizz_endpoints'):
@@ -135,8 +138,16 @@ def write(
                     if variation_response == 'diagnose'
                     else 'Variation falls outside the portable SFZ export profile',
                 )
-        conditions = _keyswitch_opcodes(slot, articulations, switches, i, issues)
-        conditions.extend(_controller_conditions(slot, controllers, i, issues))
+        physical_state = (
+            slot.trigger == enums.TriggerKind.release
+            and release_key_response == 'sfizz_live'
+        )
+        conditions = _keyswitch_opcodes(
+            slot, articulations, switches, i, issues, physical_state
+        )
+        conditions.extend(
+            _controller_conditions(slot, controllers, i, issues, physical_state)
+        )
         fades = _crossfade_opcodes(
             slot, f'body.slots[{i}]', controllers, cc_crossfade_response, issues
         )
@@ -642,28 +653,36 @@ def _midi_export(
         if (
             number == 10
             and declaration == controls.ControlDeclaration(default=0.5)
-            and any(
-                isinstance(b, processing.ControlBinding)
-                and (
-                    b.name
-                    in (
-                        'pitch-cc-10',
-                        'volume-cc-10',
-                        'cc-xfin-10',
-                        'cc-xfout-10',
-                        'cutoff-cc-10',
-                        'cutoff2-cc-10',
-                        'resonance-cc-10',
-                        'resonance2-cc-10',
+            and (
+                any(
+                    isinstance(b, processing.ControlBinding)
+                    and (
+                        b.name
+                        in (
+                            'pitch-cc-10',
+                            'volume-cc-10',
+                            'cc-xfin-10',
+                            'cc-xfout-10',
+                            'cutoff-cc-10',
+                            'cutoff2-cc-10',
+                            'resonance-cc-10',
+                            'resonance2-cc-10',
+                        )
+                        or any(
+                            r.source == b.name and r.target.name.startswith('eq-')
+                            for r in s.modulation.routes
+                        )
                     )
-                    or any(
-                        r.source == b.name and r.target.name.startswith('eq-')
-                        for r in s.modulation.routes
-                    )
+                    and b.control == name
+                    for s in document.body.slots
+                    for b in s.bindings
                 )
-                and b.control == name
-                for s in document.body.slots
-                for b in s.bindings
+                or any(
+                    c.control == name
+                    for s in document.body.slots
+                    if s.trigger == enums.TriggerKind.release
+                    for c in s.control_conditions
+                )
             )
         ):
             result[name] = number
@@ -698,20 +717,26 @@ def _controller_conditions(
     controllers: dict[str, int],
     index: int,
     issues: list[UnimplementedFeature],
+    physical_state: bool,
 ) -> list[Opcode]:
     result: list[Opcode] = []
     for i, condition in enumerate(slot.control_conditions):
         bounds = _controller_range(condition, controllers)
         if (
             bounds is None
-            or slot.trigger not in (enums.TriggerKind.start, enums.TriggerKind.control)
+            or (
+                not physical_state
+                and slot.trigger
+                not in (enums.TriggerKind.start, enums.TriggerKind.control)
+            )
             or sum(c.control == condition.control for c in slot.control_conditions) != 1
         ):
             _issue(
                 issues,
                 f'body.slots[{index}].control_conditions[{i}]',
                 condition,
-                'SFZ needs one exact 7-bit range per bound CC on note or control start',
+                'SFZ needs one 7-bit range per bound CC on note or control start, '
+                'or a physical release under release_key_response="sfizz_live"',
             )
             continue
         number, low, high = bounds
@@ -821,6 +846,7 @@ def _keyswitch_opcodes(
     switches: dict[str, int] | None,
     index: int,
     issues: list[UnimplementedFeature],
+    physical_state: bool,
 ) -> list[Opcode]:
     path = f'body.slots[{index}]'
     result: list[Opcode] = []
@@ -845,7 +871,12 @@ def _keyswitch_opcodes(
             {k.key for k in articulations.keys} if articulations is not None else set()
         )
         if (
-            slot.trigger == enums.TriggerKind.start
+            (
+                slot.trigger == enums.TriggerKind.start
+                or physical_state
+                and len(slot.key_conditions) == 1
+                and not slot.articulations
+            )
             and switches is not None
             and all(k.key in keys for k in slot.key_conditions)
             and len({k.pressed for k in slot.key_conditions})
@@ -864,14 +895,15 @@ def _keyswitch_opcodes(
                 'and at most one condition of each kind',
             )
     if slot.previous_key is not None:
-        if slot.trigger == enums.TriggerKind.start:
+        if slot.trigger == enums.TriggerKind.start or physical_state:
             result.append(Opcode(name='sw_previous', value=str(slot.previous_key)))
         else:
             _issue(
                 issues,
                 f'{path}.previous_key',
                 slot.previous_key,
-                'SFZ previous-key history is verified only for note-on regions',
+                'SFZ previous-key history requires a note-on region or '
+                'release_key_response="sfizz_live"',
             )
     return result
 

@@ -18,7 +18,7 @@ spans uFor, enveLFO, enge and safaz. See [the design](../doc/filter-envelope-des
 2. Scope aftertouch, additional LFO and CC destinations, and live modifiers.
    Player-specific gain smoothing and within-block controller step timing
    still need verified mappings.
-3. Remaining articulation rules: release-region controller/keyswitch history,
+3. Remaining articulation rules: logical release controller/keyswitch history,
    richer controller-trigger combinations, repeated-note masking and release-tail
    termination. Specify portable rules before importing them.
 4. Shaped EQ envelope segments and controller-driven envelope stages and
@@ -97,12 +97,16 @@ claim support.
   amplitude, and EQ. Fixed linear amplitude-envelope replacement is
   qualified for note, pedal, and choke release, including release before
   sustain. Shaped stages and signed amplitude remain open.
-- **Articulation history and retirement.** Release-region conditions need
-  per-trigger records of the note-on conditions and an explicit choice of
-  when to read any live controls. Repeated notes and release tails need
+- **Articulation history and retirement.** Physical `release_key` can use
+  live controls, previous-note history, and one held switch. Pinned sfizz
+  evaluates logical release eligibility at physical note-off and keeps
+  that selection across pedal events. The portable model needs to record
+  the selected release regions per trigger. Attack-free physical release
+  and overlapping instances of the same key still need qualification.
+  Repeated notes and release tails need
   deterministic ordering with pedal changes, choke and voice-limit events.
   The new Rust release planner ports the existing key and sustain decisions.
-  Release-region history and controller-trigger combinations still need a
+  Logical release history and controller-trigger combinations still need a
   portable contract with overlapping notes and identical-velocity triggers.
   Timed chokes use the existing exponential release when the choke and
   note-release times match. The explicit portable fade covers other

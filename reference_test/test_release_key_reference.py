@@ -1,0 +1,114 @@
+from pathlib import Path
+
+import harness
+import mido
+import numpy as np
+import pytest
+import soundfile
+from enge import midi, sample_instrument
+from enge.performance import MidiConverter
+from ufor.interface import ScoreReference
+from ufor.samples import trace
+
+from safaz.model import SfzMidiBindingRequest
+from safaz.reader import read
+
+
+@pytest.mark.parametrize('held', [True, False], ids=['sw_down', 'sw_up'])
+def test_release_key_checks_physical_note_off_state(
+    held: bool, reference_paths: tuple[Path, Path, Path, Path]
+) -> None:
+    _, executable, _, output = reference_paths
+    rate = harness.RATE
+    switch = 'sw_down' if held else 'sw_up'
+    folder = output / f'release-key-{switch}'
+    harness.create_inputs(
+        harness.Case(name='unity', notes=[harness.Note(tick=100)], end_tick=2500),
+        folder,
+    )
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<global> sw_lokey=24 sw_hikey=24 amp_veltrack=0 pitch_keytrack=0\n'
+        '<region> sample=a.wav lokey=60 hikey=62\n'
+        f'<region> sample=b.wav lokey=60 hikey=62 trigger=release_key '
+        f'{switch}=24 sw_previous=24 locc1=64 loop_mode=one_shot\n'
+    )
+    attack = np.zeros((rate, 2))
+    tail = attack.copy()
+    tail[:1000, 0] = 0.125
+    for name, audio in [('a.wav', attack), ('b.wav', tail)]:
+        soundfile.write(folder / name, audio, rate, subtype='PCM_16')
+    track = mido.MidiTrack()
+    track.append(mido.MetaMessage('set_tempo', tempo=500_000))
+    track.append(mido.Message('control_change', control=64, value=127))
+    release_ticks = []
+    for i in range(3):
+        key = 60 + i
+        track.append(mido.Message('note_on', note=key, velocity=127, time=100))
+        track.append(mido.Message('note_on', note=24, velocity=127, time=10))
+        release_switch_first = (not held) if i < 2 else held
+        if release_switch_first:
+            track.append(mido.Message('note_off', note=24, time=5))
+        track.append(
+            mido.Message('control_change', control=1, value=(0 if i == 1 else 127))
+        )
+        track.append(mido.Message('note_off', note=key, time=60))
+        release_ticks.append(sum(m.time for m in track))
+        if not release_switch_first:
+            track.append(mido.Message('note_off', note=24, time=5))
+    track.append(mido.Message('control_change', control=64, value=0, time=1500))
+    performance = mido.MidiFile(type=0, ticks_per_beat=960)
+    performance.tracks.append(track)
+    path = folder / 'performance.mid'
+    performance.save(path)
+    compiled = read(
+        sfz,
+        release_key_response='sfizz_live',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert compiled.complete and compiled.instrument is not None
+    assert compiled.binding is not None
+    document = compiled.instrument
+    converter = MidiConverter(
+        source='reference-test', binding=compiled.binding, instrument=document
+    )
+    events = midi.read_midi(path, converters=[converter]).parts['main']
+    actions = trace.prepare(document.body, events, seed=0).actions
+    assert (
+        sample_instrument.prepare_trace(document.body, events, seed=0).actions
+        == actions
+    )
+    starts = [
+        a
+        for a in actions
+        if isinstance(a, trace.VoiceStart) and a.template == 'region-2'
+    ]
+    assert [a.tick for a in starts] == [release_ticks[0] * 25]
+    assets = {
+        a.name: soundfile.read(folder / file, always_2d=True)[0]
+        for a, file in zip(document.assets, ('a.wav', 'b.wav'), strict=True)
+    }
+    prepared = sample_instrument.prepare(document, assets)
+    reference = harness.render_reference(executable, folder, 256)
+    windows = [slice(t * 25 + 64, t * 25 + 512) for t in release_ticks]
+    assert np.max(np.abs(reference[windows[0]])) > 100 * harness.PCM_ERROR
+    assert all(np.max(np.abs(reference[w])) <= harness.PCM_ERROR for w in windows[1:])
+    before = slice(release_ticks[0] * 25 - 64, release_ticks[0] * 25 - 8)
+    assert np.max(np.abs(reference[before])) <= harness.PCM_ERROR
+    for backend in ('numpy', 'native'):
+        audio = sample_instrument.OfflineSampler(prepared, backend).advance(
+            actions, 0, 2 * rate
+        )
+        soundfile.write(folder / f'{backend}.wav', audio, rate, subtype='FLOAT')
+        for window in windows:
+            np.testing.assert_allclose(
+                audio[window] * harness.MASTER_GAIN,
+                reference[window],
+                rtol=0,
+                atol=2 * harness.PCM_ERROR,
+            )

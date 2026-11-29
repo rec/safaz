@@ -2073,6 +2073,49 @@ def test_zero_timed_choke_keeps_an_explicit_diagnostic() -> None:
     assert compiled.instrument.body.slots[0].choke_group is None
 
 
+@pytest.mark.parametrize('held', [False, True])
+def test_release_key_conditions_round_trip_with_live_state_profile(held: bool) -> None:
+    request = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+    source = (
+        '<global> sw_lokey=24 sw_hikey=24 '
+        '<region> sample=audio/glass.wav key=60 '
+        '<region> sample=audio/glass.wav key=60 trigger=release_key '
+        f'{"sw_down" if held else "sw_up"}=24 sw_previous=24 locc10=63 hicc10=64'
+    )
+    default = _compile(source, midi_binding=request)
+    assert not default.complete
+    compiled = _compile(source, midi_binding=request, release_key_response='sfizz_live')
+    assert compiled.complete and compiled.instrument is not None
+    assert compiled.instrument.body.settings.controls['cc-10'].default == 0.5
+    release = compiled.instrument.body.slots[1]
+    assert release.previous_key == 24
+    assert [(c.key, c.pressed) for c in release.key_conditions] == [(24, held)]
+    assert not exporter.write(
+        compiled.instrument, midi_binding=compiled.binding
+    ).complete
+    exported = exporter.write(
+        compiled.instrument,
+        midi_binding=compiled.binding,
+        release_key_response='sfizz_live',
+    )
+    assert exported.complete, exported.unimplemented
+    restored = _compile(
+        exported.contents, midi_binding=request, release_key_response='sfizz_live'
+    )
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[1] == release
+    logical = _compile(
+        source.replace('trigger=release_key', 'trigger=release'),
+        midi_binding=request,
+        release_key_response='sfizz_live',
+    )
+    assert not logical.complete
+
+
 def _compile(
     text: str,
     filter_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
@@ -2087,6 +2130,7 @@ def _compile(
     filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     midi_binding: SfzMidiBindingRequest | None = None,
     timed_choke_response: Literal['diagnose', 'portable_fade'] = 'diagnose',
+    release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
 ) -> SfzCompileResult:
     return compiler.compile_instrument(
         parser.parse(text),
@@ -2112,6 +2156,7 @@ def _compile(
         filter_cc_response=filter_cc_response,
         midi_binding=midi_binding,
         timed_choke_response=timed_choke_response,
+        release_key_response=release_key_response,
         eq_response=eq_response,
         eq_lfo_response=eq_lfo_response,
         flex_envelope_response=flex_envelope_response,

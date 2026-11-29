@@ -619,12 +619,27 @@ before selection and changing a switch does not alter existing voices.
 
 `sw_previous` selects by the previous note-on in the part, including consumed
 switches and unmatched notes. Selection precedes the history update. History
-starts empty and survives note releases and silence. Held and previous-note
-conditions on `release`/`release_key` regions remain diagnosed until their SFZ
-history rules have a verified equivalent. Export writes one shared contiguous
+starts empty and survives note releases and silence. Export writes one shared contiguous
 range for consumed latched switches. Each sticky articulation must have one
 switch key and appear in an exported region. A note-on region can export one
 pressed condition, one released condition and one previous key.
+
+## Physical release conditions
+
+`release_key_response="sfizz_live"` enables `loccN`/`hiccN`,
+`sw_previous`, and one held switch condition on `trigger=release_key`.
+The region reads the controller values and switch state at physical
+note-off, even while sustain is held. Previous-note history includes
+note-ons after the released note started. `sw_down` or `sw_up` can share
+the region with `sw_previous`. Combining held switches with each other
+or with `sw_last` remains diagnosed because pinned sfizz uses a single
+latch for those switch conditions. Use the same profile for export.
+
+The reference fixtures use a matching attack voice and distinct played
+keys. Safaz uses uFor's existing trigger identities and attack-voice
+requirement for release regions. Logical `trigger=release` conditions
+remain diagnosed because pinned sfizz checks them at physical note-off
+and keeps the result while the sustain pedal delays playback.
 
 ## Controller-triggered regions
 

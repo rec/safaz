@@ -107,6 +107,7 @@ def compile_instrument(
     sequence_counter: Literal['reject', 'all_note_ons'] = 'reject',
     polyphony_overflow: Literal['diagnose', 'oldest_immediate'] = 'diagnose',
     timed_choke_response: Literal['diagnose', 'portable_fade'] = 'diagnose',
+    release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
     filter_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
     eq_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
     eq_lfo_response: EqLfoResponse = 'diagnose',
@@ -133,6 +134,8 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ polyphony overflow rule: {polyphony_overflow}')
     if timed_choke_response not in ('diagnose', 'portable_fade'):
         raise ValueError(f'Unknown SFZ timed choke response: {timed_choke_response}')
+    if release_key_response not in ('diagnose', 'sfizz_live'):
+        raise ValueError(f'Unknown SFZ release-key response: {release_key_response}')
     if filter_response not in ('diagnose', 'sfizz_rbj'):
         raise ValueError(f'Unknown SFZ filter response: {filter_response}')
     if eq_response not in ('diagnose', 'sfizz_rbj'):
@@ -253,6 +256,17 @@ def compile_instrument(
         and live_cc_responses[CONTINUOUS_CC_ALIASES.get(m[1], m[1])] == 'portable_ramp'
     }
     controller_numbers.update(sfizz_cc_numbers)
+    if release_key_response == 'sfizz_live':
+        sfizz_cc_numbers.update(
+            int(m[2])
+            for r in source.regions
+            if next(
+                (d.value for d in reversed(r.opcodes) if d.opcode == 'trigger'), None
+            )
+            == 'release_key'
+            for d in r.opcodes
+            if (m := CONTROLLER_CONDITION.fullmatch(d.opcode))
+        )
     if cc_crossfade_response == 'sfizz_endpoints':
         sfizz_cc_numbers.update(
             int(m[2])
@@ -291,6 +305,7 @@ def compile_instrument(
                 unimplemented,
                 sequence_counter,
                 timed_choke_response,
+                release_key_response,
                 articulations,
                 output_timebase.rate.numerator / output_timebase.rate.denominator,
                 filter_response,
@@ -770,6 +785,7 @@ def _slot(
     unimplemented: list[UnimplementedFeature],
     sequence_counter: Literal['reject', 'all_note_ons'],
     timed_choke_response: Literal['diagnose', 'portable_fade'],
+    release_key_response: Literal['diagnose', 'sfizz_live'],
     articulations: selection.Articulations | None,
     output_rate: float,
     filter_response: Literal['diagnose', 'sfizz_rbj'],
@@ -880,19 +896,31 @@ def _slot(
         kwargs['control_trigger'] = control_trigger
     if articulations is not None and 'sw_last' in values:
         kwargs['articulations'] = [f'sfz-switch-{_key(values["sw_last"], "sw_last")}']
+    release_trigger = values.get('trigger') in ('release', 'release_key')
+    physical_state = (
+        values.get('trigger') == 'release_key' and release_key_response == 'sfizz_live'
+    )
+    held_switch_count = len({'sw_down', 'sw_up', 'sw_last'} & values.keys())
     key_conditions = []
     for name in ('sw_down', 'sw_up', 'sw_previous'):
         if name not in values:
             continue
         key = _key(values[name], name)
-        if values.get('trigger') in ('release', 'release_key'):
+        if release_trigger and not physical_state:
             _add_unimplemented(
                 unimplemented,
                 declarations[name],
-                'Release keyswitch condition requires a verified history rule',
+                'Release keyswitch condition needs a history profile; '
+                'release_key can use release_key_response="sfizz_live"',
             )
         elif name == 'sw_previous':
             kwargs['previous_key'] = key
+        elif physical_state and held_switch_count > 1:
+            _add_unimplemented(
+                unimplemented,
+                declarations[name],
+                'Pinned sfizz shares one latch across release-key switch conditions',
+            )
         elif articulations is not None and any(
             s.key == key for s in articulations.keys
         ):
@@ -925,13 +953,14 @@ def _slot(
             )
         )
     if conditions:
-        if values.get('trigger') in ('release', 'release_key'):
+        if release_trigger and not physical_state:
             for name, opcode in declarations.items():
                 if CONTROLLER_CONDITION.fullmatch(name):
                     _add_unimplemented(
                         unimplemented,
                         opcode,
-                        'Release controller condition requires the note-on value',
+                        'Logical release needs physical note-off history; '
+                        'release_key can use release_key_response="sfizz_live"',
                     )
         else:
             kwargs['control_conditions'] = conditions
