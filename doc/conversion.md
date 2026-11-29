@@ -410,9 +410,25 @@ nonnegative levels, and ends the voice when its release finishes. Legacy
 replacement. Export can share an envelope index with its other modulation
 destinations. For ordinary note-on voices, the same stages govern note,
 pedal, and choke release. A flexible envelope keeps its own release under
-both `off_mode=fast` and `off_mode=normal`. Export writes normal choking
+fast, normal, and timed choking. Export writes normal choking
 for flexible-envelope victims. A triggering group can still choke
 conventional fast-choke victims immediately.
+
+## Timed chokes
+
+`off_time` selects timed choking for a victim declared with `off_by`.
+A later `off_mode` can override that choice. Explicit `off_mode=time`
+uses the last declared `off_time`, or 0.006 seconds if it is omitted.
+For a conventional amplitude envelope, safaz preserves sfizz's captured
+release when the time equals `ampeg_release` and the release has no
+velocity time modifier. Export expresses this as `off_mode=normal`.
+
+With `timed_choke_response="portable_fade"`, positive times up to 100
+seconds use a linear fade to silence. The fade starts when the choking
+region triggers and playback continues along its current traversal during
+the fade. Use the same profile for export and re-import. Pinned sfizz
+uses an exponential amplitude release and releases sample traversal.
+Flexible-envelope victims keep their authored release in either profile.
 
 ## Amplifier envelope velocity
 

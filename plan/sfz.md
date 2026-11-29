@@ -104,6 +104,11 @@ claim support.
   The new Rust release planner ports the existing key and sustain decisions.
   Release-region history and controller-trigger combinations still need a
   portable contract with overlapping notes and identical-velocity triggers.
+  Timed chokes use the existing exponential release when the choke and
+  note-release times match. The explicit portable fade covers other
+  positive durations with a linear gain ramp. Exact sfizz timing for
+  independent conventional choke releases needs a retirement action that
+  can override the captured amplitude release and release sample traversal.
 - **CC crossfade compatibility.** The `sfizz_endpoints` profile verifies held
   gain and square-root power fades, omitted bounds, incoming steps, and
   degenerate outgoing unity against pinned sfizz. Its portable 5 ms

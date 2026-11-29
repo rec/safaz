@@ -118,10 +118,15 @@ while approaching sustain and while holding it. The `egN_ampeg` extension
 also round-trips as the voice amplitude envelope, including shared
 modulation, and the fixtures check voice retirement when it reaches zero.
 Those fixtures cover instantaneous sustain, early note release,
-sustain-pedal release, and choking in both fast and normal mode.
+sustain-pedal release, and fast, normal, and timed choking.
 Shaped envelopes,
 controller-driven depths and stages, and sfizz's within-block coefficient
 smoothing remain open.
+
+Timed choking with a matching conventional `ampeg_release` round-trips
+as a release choke and agrees with pinned sfizz. The explicit
+`portable_fade` profile round-trips other positive durations as
+linear fades, with snapshot coverage in both enge offline backends.
 Keyboard tracking now imports `fil_keytrack`/`fil_keycenter` and their
 second-filter counterparts through the existing integer-key modulation model.
 The explicit `sfizz_rbj` choice remains required. Tracking is verified over

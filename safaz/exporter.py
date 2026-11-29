@@ -58,12 +58,15 @@ from .modulators import (
 from .polyphony import oversized_batch
 from .spatial import stereo_opcodes
 
+ChokeTarget = tuple[int, enums.ChokeMode, float | None]
+
 
 def write(
     instrument: SampleInstrumentScore,
     *,
     midi_binding: PerformanceBindingScore | None = None,
     polyphony_overflow: Literal['diagnose', 'oldest_immediate'] = 'diagnose',
+    timed_choke_response: Literal['diagnose', 'portable_fade'] = 'diagnose',
     sequence_counter: Literal['reject', 'all_note_ons'] = 'reject',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
@@ -71,6 +74,8 @@ def write(
     """Serialize a native instrument without reading or writing sample assets."""
     if polyphony_overflow not in ('diagnose', 'oldest_immediate'):
         raise ValueError(f'Unknown SFZ polyphony overflow rule: {polyphony_overflow}')
+    if timed_choke_response not in ('diagnose', 'portable_fade'):
+        raise ValueError(f'Unknown SFZ timed choke response: {timed_choke_response}')
     if sequence_counter not in ('reject', 'all_note_ons'):
         raise ValueError(f'Unknown SFZ sequence counter rule: {sequence_counter}')
     if cc_crossfade_response not in ('diagnose', 'portable_ramp', 'sfizz_endpoints'):
@@ -82,8 +87,9 @@ def write(
     controllers, bend_control, control_lines, global_lines = _midi_export(
         instrument, midi_binding, issues
     )
-    limits = _polyphony_limits(instrument, polyphony_overflow, issues)
-    groups, victims = _choke_groups(instrument, limits, issues)
+    timed_fades = timed_choke_response == 'portable_fade'
+    limits = _polyphony_limits(instrument, polyphony_overflow, timed_fades, issues)
+    groups, victims = _choke_groups(instrument, limits, timed_fades, issues)
     articulations = instrument.body.settings.articulations
     switches = _keyswitch_map(articulations)
     emitted_switches: set[int] = set()
@@ -284,7 +290,7 @@ def _region(
     slot: SampleSlot,
     index: int,
     groups: dict[str, int],
-    victims: dict[str, tuple[int, enums.ChokeMode]],
+    victims: dict[str, ChokeTarget],
     controllers: dict[str, int],
     bend_control: str | None,
     curves: dict[tuple[float, ...], int],
@@ -351,8 +357,6 @@ def _region(
             document,
             slot,
             path,
-            groups,
-            victims,
             controllers,
             bend_control,
             cc_crossfade_response,
@@ -396,7 +400,7 @@ def _region(
     opcodes.extend(_random_range_opcodes(slot.random_range))
     if not control:
         opcodes.extend(_trigger_opcodes(slot, path, issues))
-    opcodes.extend(_choking(slot, path, groups, victims, issues))
+    opcodes.extend(_choking(slot, groups, victims))
     opcodes.extend(_playback_opcodes(document, slot, path, issues))
     seeded_variation &= slot.trigger == enums.TriggerKind.start
     if seeded_variation:
@@ -437,15 +441,12 @@ def _diagnose_omitted_slot(
     document: SampleInstrumentScore,
     slot: SampleSlot,
     path: str,
-    groups: dict[str, int],
-    victims: dict[str, tuple[int, enums.ChokeMode]],
     controllers: dict[str, int],
     bend_control: str | None,
     cc_crossfade_response: CcCrossfadeResponse,
     issues: list[UnimplementedFeature],
 ) -> None:
     _trigger_opcodes(slot, path, issues)
-    _choking(slot, path, groups, victims, issues)
     _playback_opcodes(document, slot, path, issues)
     instrument = document.body.settings.processing
     local = slot.processing
@@ -878,6 +879,7 @@ def _keyswitch_opcodes(
 def _polyphony_limits(
     document: SampleInstrumentScore,
     overflow: Literal['diagnose', 'oldest_immediate'],
+    timed_fades: bool,
     issues: list[UnimplementedFeature],
 ) -> dict[str, int]:
     result: dict[str, int] = {}
@@ -890,7 +892,9 @@ def _polyphony_limits(
             or pool.policy.same_key != enums.SameKey.stack
         ):
             reason = 'SFZ group polyphony requires stacked notes and oldest replacement'
-        elif not members or len({_choke_signature(s) for s in members}) != 1:
+        elif (
+            not members or len({_choke_signature(s, timed_fades) for s in members}) != 1
+        ):
             reason = 'SFZ polyphony requires one shared group per used voice pool'
         elif oversized_batch(members, maximum):
             reason = 'SFZ polyphony limit can reject simultaneous region layers'
@@ -906,39 +910,58 @@ def _polyphony_limits(
     return result
 
 
-def _choke_signature(slot: SampleSlot) -> tuple[tuple[str, str], ...]:
+def _choke_signature(
+    slot: SampleSlot, timed_fades: bool
+) -> tuple[tuple[str, str, float], ...]:
     return tuple(
         sorted(
-            (c.group, c.mode.value)
+            (c.group, c.mode.value, c.fade_seconds or 0)
             for c in slot.chokes
-            if c.mode != enums.ChokeMode.fade
+            if c.mode != enums.ChokeMode.fade or _timed_choke(c, timed_fades)
         )
+    )
+
+
+def _timed_choke(choke: selection.Choke, timed_fades: bool) -> bool:
+    return (
+        timed_fades and choke.fade_seconds is not None and 0 < choke.fade_seconds <= 100
     )
 
 
 def _choke_groups(
     document: SampleInstrumentScore,
     limits: dict[str, int],
+    timed_fades: bool,
     issues: list[UnimplementedFeature],
-) -> tuple[dict[str, int], dict[str, tuple[int, enums.ChokeMode]]]:
-    signatures: dict[tuple[str | None, tuple[tuple[str, str], ...]], int] = {}
+) -> tuple[dict[str, int], dict[str, ChokeTarget]]:
+    signatures: dict[tuple[str | None, tuple[tuple[str, str, float], ...]], int] = {}
     groups: dict[str, int] = {}
     for slot in document.body.slots:
         pool = slot.voice_pool if slot.voice_pool in limits else None
-        signature = _choke_signature(slot)
+        signature = _choke_signature(slot, timed_fades)
         if pool is not None or signature:
             key = pool, signature
             if key not in signatures:
                 signatures[key] = len(signatures) + 1
             groups[slot.name] = signatures[key]
-    incoming: dict[str, set[tuple[int, enums.ChokeMode]]] = {}
-    for slot in document.body.slots:
-        for choke in slot.chokes:
-            if choke.mode != enums.ChokeMode.fade:
-                incoming.setdefault(choke.group, set()).add(
-                    (groups[slot.name], choke.mode)
+    incoming: dict[str, set[ChokeTarget]] = {}
+    for i, slot in enumerate(document.body.slots):
+        for j, choke in enumerate(slot.chokes):
+            if choke.mode == enums.ChokeMode.fade and not _timed_choke(
+                choke, timed_fades
+            ):
+                _issue(
+                    issues,
+                    f'body.slots[{i}].chokes[{j}]',
+                    choke,
+                    'Timed fade export requires timed_choke_response="portable_fade" '
+                    'and a duration up to 100 seconds',
                 )
-    victims: dict[str, tuple[int, enums.ChokeMode]] = {}
+                continue
+            incoming.setdefault(choke.group, set()).add(
+                (groups[slot.name], choke.mode, choke.fade_seconds)
+            )
+    victims: dict[str, ChokeTarget] = {}
     for group, rules in incoming.items():
         if len(rules) == 1:
             victims[group] = next(iter(rules))
@@ -956,32 +979,23 @@ def _choke_groups(
 
 def _choking(
     slot: SampleSlot,
-    path: str,
     groups: dict[str, int],
-    victims: dict[str, tuple[int, enums.ChokeMode]],
-    issues: list[UnimplementedFeature],
+    victims: dict[str, ChokeTarget],
 ) -> list[Opcode]:
     result: list[Opcode] = []
     if slot.name in groups:
         result.append(Opcode(name='group', value=str(groups[slot.name])))
     if slot.choke_group in victims:
-        off_by, mode = victims[slot.choke_group]
-        result.extend(
-            [
-                Opcode(name='off_by', value=str(off_by)),
+        off_by, mode, seconds = victims[slot.choke_group]
+        result.append(Opcode(name='off_by', value=str(off_by)))
+        if seconds is not None:
+            result.append(Opcode(name='off_time', value=_number_text(seconds)))
+        else:
+            result.append(
                 Opcode(
                     name='off_mode',
                     value='fast' if mode == enums.ChokeMode.immediate else 'normal',
-                ),
-            ]
-        )
-    for i, choke in enumerate(slot.chokes):
-        if choke.mode == enums.ChokeMode.fade:
-            _issue(
-                issues,
-                f'{path}.chokes[{i}]',
-                choke,
-                'Timed instrument fade choking has no exact SFZ off_mode',
+                )
             )
     return result
 

@@ -2028,6 +2028,39 @@ def test_flex_ampeg_fast_choke_preserves_conventional_victims() -> None:
     assert modes[legacy.choke_group] == 'immediate'
 
 
+def test_timed_choke_inheritance_and_fade_round_trip() -> None:
+    text = (
+        '<global> off_time=0.125\n'
+        '<region> sample=audio/glass.wav key=60 off_by=7 ampeg_release=0.125 '
+        '<region> sample=audio/glass.wav key=61 off_by=7 off_mode=fast '
+        '<region> sample=audio/glass.wav key=62 off_by=7 off_time=0.25 '
+        '<region> sample=audio/glass.wav key=63 group=7'
+    )
+    resolved = _compile(text)
+    assert resolved.instrument is not None
+    assert len(resolved.unimplemented) == 1
+    assert [c.mode for c in resolved.instrument.body.slots[-1].chokes] == [
+        'release',
+        'immediate',
+    ]
+    portable = _compile(text, timed_choke_response='portable_fade')
+    assert portable.complete and portable.instrument is not None
+    chokes = portable.instrument.body.slots[-1].chokes
+    assert [(c.mode, c.fade_seconds) for c in chokes] == [
+        ('fade', 0.125),
+        ('immediate', None),
+        ('fade', 0.25),
+    ]
+    assert not exporter.write(portable.instrument).complete
+    exported = exporter.write(portable.instrument, timed_choke_response='portable_fade')
+    assert exported.complete, exported.unimplemented
+    round_trip = _compile(exported.contents, timed_choke_response='portable_fade')
+    assert round_trip.complete and round_trip.instrument is not None
+    assert [
+        (c.mode, c.fade_seconds) for c in round_trip.instrument.body.slots[-1].chokes
+    ] == [(c.mode, c.fade_seconds) for c in chokes]
+
+
 def _compile(
     text: str,
     filter_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
@@ -2041,6 +2074,7 @@ def _compile(
     amplitude_lfo_response: LfoResponse = 'diagnose',
     filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     midi_binding: SfzMidiBindingRequest | None = None,
+    timed_choke_response: Literal['diagnose', 'portable_fade'] = 'diagnose',
 ) -> SfzCompileResult:
     return compiler.compile_instrument(
         parser.parse(text),
@@ -2065,6 +2099,7 @@ def _compile(
         amplitude_lfo_response=amplitude_lfo_response,
         filter_cc_response=filter_cc_response,
         midi_binding=midi_binding,
+        timed_choke_response=timed_choke_response,
         eq_response=eq_response,
         eq_lfo_response=eq_lfo_response,
         flex_envelope_response=flex_envelope_response,

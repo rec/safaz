@@ -106,6 +106,7 @@ def compile_instrument(
     output_channels: list[str],
     sequence_counter: Literal['reject', 'all_note_ons'] = 'reject',
     polyphony_overflow: Literal['diagnose', 'oldest_immediate'] = 'diagnose',
+    timed_choke_response: Literal['diagnose', 'portable_fade'] = 'diagnose',
     filter_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
     eq_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
     eq_lfo_response: EqLfoResponse = 'diagnose',
@@ -130,6 +131,8 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ sequence counter rule: {sequence_counter}')
     if polyphony_overflow not in ('diagnose', 'oldest_immediate'):
         raise ValueError(f'Unknown SFZ polyphony overflow rule: {polyphony_overflow}')
+    if timed_choke_response not in ('diagnose', 'portable_fade'):
+        raise ValueError(f'Unknown SFZ timed choke response: {timed_choke_response}')
     if filter_response not in ('diagnose', 'sfizz_rbj'):
         raise ValueError(f'Unknown SFZ filter response: {filter_response}')
     if eq_response not in ('diagnose', 'sfizz_rbj'):
@@ -276,6 +279,7 @@ def compile_instrument(
     slots: list[SampleSlot] = []
     slices: list[playback.Slice] = []
     slot_regions: list[ParsedRegion] = []
+    choke_targets: dict[str, dict[str, selection.Choke]] = {}
     for index, region in enumerate(source.regions, 1):
         if (
             result := _slot(
@@ -286,6 +290,7 @@ def compile_instrument(
                 region,
                 unimplemented,
                 sequence_counter,
+                timed_choke_response,
                 articulations,
                 output_timebase.rate.numerator / output_timebase.rate.denominator,
                 filter_response,
@@ -304,25 +309,15 @@ def compile_instrument(
                 custom_curves,
             )
         ) is not None:
-            slot, sample_slice = result
+            slot, sample_slice, victim = result
+            if victim is not None:
+                group, choke = victim
+                choke_targets.setdefault(group, {})[choke.group] = choke
             if metadata := source.slot_metadata.get(index):
                 slot = SampleSlot.model_validate(slot.model_dump() | metadata)
             slots.append(slot)
             slices.append(sample_slice)
             slot_regions.append(region)
-    choke_targets: dict[str, list[selection.Choke]] = {}
-    for choke_group in dict.fromkeys(
-        s.choke_group for s in slots if s.choke_group is not None
-    ):
-        group, mode = choke_group.rsplit('-', 1)
-        choke_targets.setdefault(group, []).append(
-            selection.Choke(
-                group=choke_group,
-                mode=enums.ChokeMode.immediate
-                if mode == 'fast'
-                else enums.ChokeMode.release,
-            )
-        )
     for index, region in enumerate(slot_regions):
         group = _group(
             next(
@@ -331,7 +326,7 @@ def compile_instrument(
         )
         if group is not None and group in choke_targets:
             slots[index] = slots[index].model_copy(
-                update={'chokes': choke_targets[group]}
+                update={'chokes': list(choke_targets[group].values())}
             )
     slots, voice_pools = _polyphony_pools(
         slots, slot_regions, unimplemented, polyphony_overflow
@@ -774,6 +769,7 @@ def _slot(
     region: ParsedRegion,
     unimplemented: list[UnimplementedFeature],
     sequence_counter: Literal['reject', 'all_note_ons'],
+    timed_choke_response: Literal['diagnose', 'portable_fade'],
     articulations: selection.Articulations | None,
     output_rate: float,
     filter_response: Literal['diagnose', 'sfizz_rbj'],
@@ -790,7 +786,7 @@ def _slot(
     cc_crossfade_response: CcCrossfadeResponse,
     live_cc_responses: dict[str, Literal['diagnose', 'portable_ramp']],
     custom_curves: dict[int, list[float] | None],
-) -> tuple[SampleSlot, playback.Slice] | None:
+) -> tuple[SampleSlot, playback.Slice, tuple[str, selection.Choke] | None] | None:
     control_trigger = None
     if any(CONTROLLER_TRIGGER.fullmatch(o.opcode) for o in region.opcodes):
         control_trigger = _control_trigger(region, unimplemented)
@@ -1595,14 +1591,68 @@ def _slot(
         kwargs['crossfades'] = layer_fades
     if result := _trigger(values, declarations, unimplemented):
         kwargs['trigger'] = result
+    victim = None
     if off_by := _group(values.get('off_by')):
-        mode = values.get('off_mode', 'fast')
-        if mode not in ('fast', 'normal'):
+        setter = next(
+            (
+                d
+                for d in reversed(region.opcodes)
+                if d.opcode in ('off_mode', 'off_time')
+            ),
+            None,
+        )
+        mode = (
+            'fast'
+            if setter is None
+            else ('time' if setter.opcode == 'off_time' else setter.value)
+        )
+        if mode not in ('fast', 'normal', 'time'):
             raise ValueError(f'Unsupported SFZ off_mode: {mode}')
         if flex_amplitude is not None:
             mode = 'normal'
-        kwargs['choke_group'] = f'{off_by}-{mode}'
-    return SampleSlot.model_validate(kwargs), sample_slice
+        seconds: float | None = None
+        if mode == 'time':
+            assert setter is not None
+            seconds = _number(values.get('off_time', '0.006'), 'off_time')
+            if not 0 <= seconds <= 100:
+                _add_unimplemented(
+                    unimplemented, setter, 'SFZ off_time must be 0 to 100 seconds'
+                )
+                mode = ''
+            elif (
+                (timed_choke_response != 'portable_fade' or not seconds)
+                and not any(
+                    n == 'release-0-time_constant' for n, _, _ in velocity_times
+                )
+                and slot_envelope.release == [release_stage(seconds)]
+            ):
+                mode = 'normal'
+                seconds = None
+            elif timed_choke_response != 'portable_fade' or not seconds:
+                _add_unimplemented(
+                    unimplemented,
+                    setter,
+                    'SFZ timed release requires matching ampeg_release or a positive '
+                    'duration and timed_choke_response="portable_fade"',
+                )
+                mode = ''
+        if mode:
+            suffix = f'time-{index}' if mode == 'time' else mode
+            choke_group = f'{off_by}-{suffix}'
+            kwargs['choke_group'] = choke_group
+            victim = (
+                off_by,
+                selection.Choke(
+                    group=choke_group,
+                    mode={
+                        'fast': enums.ChokeMode.immediate,
+                        'normal': enums.ChokeMode.release,
+                        'time': enums.ChokeMode.fade,
+                    }[mode],
+                    fade_seconds=seconds,
+                ),
+            )
+    return SampleSlot.model_validate(kwargs), sample_slice, victim
 
 
 def _playback(

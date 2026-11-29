@@ -172,6 +172,11 @@ def support_table() -> str:
         'reject simultaneous layers remain diagnosed. Export preserves eligible '
         'pools with the same explicit retirement profile.',
         '',
+        '`off_time` preserves a conventional release when its duration matches '
+        '`ampeg_release`. The explicit `timed_choke_response="portable_fade"` '
+        'profile round-trips positive durations as linear fades. Flexible '
+        'amplitude envelopes keep their authored release under timed choking.',
+        '',
         'Static two-pole `lpf_2p`, `hpf_2p`, `bpf_2p`, and `brf_2p` filters '
         'require `filter_response="sfizz_rbj"` to accept the verified sfizz '
         'static response. Without that choice, the filter is omitted with a '
@@ -422,6 +427,7 @@ PARSABLE_OPCODES = {
     'lovel',
     'off_by',
     'off_mode',
+    'off_time',
     'offset',
     'offset_random',
     'pan',
@@ -490,6 +496,7 @@ ASSET_OPCODES = {
     'md5',
 }
 AMBIGUOUS_OPCODES = {
+    'off_time',
     'amp_random',
     'delay_random',
     'offset_random',

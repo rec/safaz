@@ -310,6 +310,9 @@ def test_moving_numbered_eq_lfo_tracks_reference_and_restores(
         'ampeg',
         'ampeg-instant',
         'ampeg-choke',
+        'ampeg-time-choke',
+        'time-match',
+        'time-fade',
     ],
 )
 def test_linear_envelope_releases_from_current_level(
@@ -321,6 +324,9 @@ def test_linear_envelope_releases_from_current_level(
         'ampeg',
         'ampeg-instant',
         'ampeg-choke',
+        'ampeg-time-choke',
+        'time-match',
+        'time-fade',
     ],
     reference_paths: tuple[Path, Path, Path, Path],
 ) -> None:
@@ -335,7 +341,13 @@ def test_linear_envelope_releases_from_current_level(
     track = midi.tracks[0]
     note_off = next(i for i, m in enumerate(track) if m.type == 'note_off')
     ampeg = destinations.startswith('ampeg')
-    choke = destinations == 'ampeg-choke'
+    portable_fade = destinations == 'time-fade'
+    choke = destinations in (
+        'ampeg-choke',
+        'ampeg-time-choke',
+        'time-match',
+        'time-fade',
+    )
     pedal = ampeg and not choke and gate == 960
     note_gate = gate // 2 if pedal else gate
     track[note_off].time = note_gate
@@ -367,11 +379,29 @@ def test_linear_envelope_releases_from_current_level(
             f'off_mode={"fast" if gate == 240 else "normal"}'
             '\n<region> sample=b.wav key=61 group=7 loop_mode=no_loop'
         ),
+        'ampeg-time-choke': (
+            'eg1_ampeg=1 eg1_pitch=100 off_by=7 off_time=0.5'
+            '\n<region> sample=b.wav key=61 group=7 loop_mode=no_loop'
+        ),
+        'time-match': (
+            'ampeg_release=0.08 off_by=7 off_time=0.08'
+            '\n<region> sample=b.wav key=61 group=7 loop_mode=no_loop'
+        ),
+        'time-fade': (
+            'off_by=7 off_time=0.08'
+            '\n<region> sample=b.wav key=61 group=7 loop_mode=no_loop'
+        ),
     }[destinations]
-    sfz.write_text(
-        sfz.read_text() + '\nloop_mode=no_loop ampeg_release=0.4 '
+    stages = (
         'eg1_time0=0.08 eg1_level0=1 eg1_time1=0.2 eg1_level1=0.65 '
-        'eg1_sustain=1 eg1_time2=0.08 eg1_level2=0 ' + mapping + '\n'
+        'eg1_sustain=1 eg1_time2=0.08 eg1_level2=0 '
+    )
+    sfz.write_text(
+        sfz.read_text()
+        + '\nloop_mode=no_loop ampeg_release=0.4 '
+        + ('' if destinations.startswith('time-') else stages)
+        + mapping
+        + '\n'
     )
     sample = folder / 'a.wav'
     source = 0.035 * np.sin(2 * np.pi * 2300 * np.arange(rate) / rate)
@@ -388,6 +418,7 @@ def test_linear_envelope_releases_from_current_level(
         eq_response='sfizz_rbj',
         filter_response='sfizz_rbj',
         flex_envelope_response='portable_linear',
+        timed_choke_response='portable_fade' if portable_fade else 'diagnose',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -466,9 +497,18 @@ def test_linear_envelope_releases_from_current_level(
         if ampeg:
             np.testing.assert_array_equal(rendered[release + 6000 :], 0)
             assert all(v.trigger_id != 'note' for v in full.snapshot().voices)
-        np.testing.assert_allclose(
-            rms(rendered * harness.MASTER_GAIN), reference, rtol=0.03, atol=0.0003
-        )
+        if portable_fade:
+            tail_gain = np.clip(1 - (np.arange(rate) - release) / (0.08 * rate), 0, 1)
+            unchoked = OfflineSampler(prepared, backend).advance(
+                [a for a in actions if a.tick < release], 0, rate
+            )
+            np.testing.assert_allclose(
+                rendered, unchoked * tail_gain[:, None], atol=1e-12
+            )
+        else:
+            np.testing.assert_allclose(
+                rms(rendered * harness.MASTER_GAIN), reference, rtol=0.03, atol=0.0003
+            )
         split = release + 1513
         sampler = OfflineSampler(prepared, backend)
         sampler.advance(actions, 0, split)
