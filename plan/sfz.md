@@ -104,10 +104,14 @@ claim support.
   input ramp interpolates the 7-bit gains and survives snapshot restore.
   Continuous analytic square-root curves between MIDI values and sfizz's
   block interpolation and 16-frame gain smoothing remain open.
-- **Equalizer.** Live EQ needs time-varying coefficient preparation and a
-  verified state contract. Pinned sfizz targets frequency, gain, and
-  bandwidth and updates smoothed coefficients. The onset-only profile
-  matches verified velocity ranges without entering the DSP clamps.
+- **Equalizer.** enge resolves live frequency, gain, and width with the
+  shared modulation evaluator. It updates coefficients per sample and
+  preserves the filter delays through snapshot restore. safaz still needs
+  the SFZ controller mappings for frequency, gain, and bandwidth, including
+  export and diagnostics when combined velocity and controller ranges reach
+  the pinned DSP clamps. Qualify held controller values against pinned sfizz.
+  Its within-block coefficient smoothing remains a separate compatibility
+  question.
 
 ## Additional work beyond the prompt
 
