@@ -202,7 +202,7 @@ def support_table() -> str:
         'or `"portable_seeded"`. With `flex_envelope_response="portable_linear"`, '
         'fixed envelope stages can drive EQ, both filters, pitch, volume, and '
         'nonnegative amplitude. The sfizz extension `egN_ampeg` can replace '
-        'the voice amplitude envelope for ordinary releases. '
+        'the voice amplitude envelope for note, pedal, and choke release. '
         'Controller-driven depths and envelope modifiers remain diagnosed. '
         'Export recovers representable widths at the same rate. '
         'Basic first-filter LFOs additionally require '

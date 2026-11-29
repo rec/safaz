@@ -303,12 +303,24 @@ def test_moving_numbered_eq_lfo_tracks_reference_and_restores(
 @pytest.mark.parametrize('gate', [240, 960], ids=['before-sustain', 'held'])
 @pytest.mark.parametrize(
     'destinations',
-    ['eq', 'filter-pitch-volume', 'zero-amplitude', 'ampeg', 'ampeg-instant'],
+    [
+        'eq',
+        'filter-pitch-volume',
+        'zero-amplitude',
+        'ampeg',
+        'ampeg-instant',
+        'ampeg-choke',
+    ],
 )
 def test_linear_envelope_releases_from_current_level(
     gate: int,
     destinations: Literal[
-        'eq', 'filter-pitch-volume', 'zero-amplitude', 'ampeg', 'ampeg-instant'
+        'eq',
+        'filter-pitch-volume',
+        'zero-amplitude',
+        'ampeg',
+        'ampeg-instant',
+        'ampeg-choke',
     ],
     reference_paths: tuple[Path, Path, Path, Path],
 ) -> None:
@@ -323,9 +335,12 @@ def test_linear_envelope_releases_from_current_level(
     track = midi.tracks[0]
     note_off = next(i for i, m in enumerate(track) if m.type == 'note_off')
     ampeg = destinations.startswith('ampeg')
-    pedal = ampeg and gate == 960
+    choke = destinations == 'ampeg-choke'
+    pedal = ampeg and not choke and gate == 960
     note_gate = gate // 2 if pedal else gate
     track[note_off].time = note_gate
+    if choke:
+        track[note_off] = mido.Message('note_on', note=61, velocity=127, time=gate)
     if pedal:
         track.insert(
             note_off + 1,
@@ -347,6 +362,11 @@ def test_linear_envelope_releases_from_current_level(
             'eg1_ampeg=1 eg1_sustain=0 eg1_time0=0 eg1_time1=0.08 eg1_level1=0 '
             'eg1_time2=0 ampeg_attack=4'
         ),
+        'ampeg-choke': (
+            'eg1_ampeg=1 eg1_pitch=100 off_by=7 '
+            f'off_mode={"fast" if gate == 240 else "normal"}'
+            '\n<region> sample=b.wav key=61 group=7 loop_mode=no_loop'
+        ),
     }[destinations]
     sfz.write_text(
         sfz.read_text() + '\nloop_mode=no_loop ampeg_release=0.4 '
@@ -359,6 +379,10 @@ def test_linear_envelope_releases_from_current_level(
         sample, np.column_stack([source, np.zeros(rate)]), rate, subtype='PCM_16'
     )
     decoded = soundfile.read(sample, always_2d=True)[0]
+    if choke:
+        soundfile.write(
+            folder / 'b.wav', np.zeros_like(decoded), rate, subtype='PCM_16'
+        )
     compiled = read(
         sfz,
         eq_response='sfizz_rbj',
@@ -372,7 +396,10 @@ def test_linear_envelope_releases_from_current_level(
     )
     assert compiled.complete and compiled.instrument is not None
     document = compiled.instrument
-    prepared = prepare(document, {document.assets[0].name: decoded})
+    assets = {document.assets[0].name: decoded}
+    if choke:
+        assets[document.assets[1].name] = np.zeros_like(decoded)
+    prepared = prepare(document, assets)
     onset = note.tick * 25
     release = onset + gate * 25
     events: list[Trigger | Release | ControlChange] = [
@@ -384,8 +411,24 @@ def test_linear_envelope_releases_from_current_level(
             key=note.key,
             pitch_hz=440 * 2 ** ((note.key - 69) / 12),
         ),
-        Release(tick=onset + note_gate * 25, ordinal=2, part='main', trigger_id='note'),
     ]
+    if choke:
+        events.append(
+            Trigger(
+                tick=release,
+                ordinal=2,
+                part='main',
+                trigger_id='choke',
+                key=61,
+                pitch_hz=440 * 2 ** ((61 - 69) / 12),
+            )
+        )
+    else:
+        events.append(
+            Release(
+                tick=onset + note_gate * 25, ordinal=2, part='main', trigger_id='note'
+            )
+        )
     if pedal:
         events.extend(
             ControlChange(
@@ -422,7 +465,7 @@ def test_linear_envelope_releases_from_current_level(
             np.testing.assert_array_equal(rendered, 0)
         if ampeg:
             np.testing.assert_array_equal(rendered[release + 6000 :], 0)
-            assert not full.snapshot().voices
+            assert all(v.trigger_id != 'note' for v in full.snapshot().voices)
         np.testing.assert_allclose(
             rms(rendered * harness.MASTER_GAIN), reference, rtol=0.03, atol=0.0003
         )

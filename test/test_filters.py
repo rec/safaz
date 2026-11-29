@@ -2005,6 +2005,29 @@ def test_flex_ampeg_uses_lowest_enabled_envelope_and_shares_stages() -> None:
     assert restored.instrument.body.slots[0] == slot
 
 
+def test_flex_ampeg_fast_choke_preserves_conventional_victims() -> None:
+    original = _compile(
+        '<region> sample=audio/glass.wav key=60 off_by=7 off_mode=fast '
+        'eg1_ampeg=1 eg1_level0=1 eg1_time1=0.1 '
+        '<region> sample=audio/glass.wav key=61 off_by=7 off_mode=fast '
+        '<region> sample=audio/glass.wav key=62 group=7',
+        flex_envelope_response='portable_linear',
+    )
+    assert original.complete and original.instrument is not None
+    flexible, legacy, trigger = original.instrument.body.slots
+    modes = {c.group: c.mode for c in trigger.chokes}
+    assert modes[flexible.choke_group] == 'release'
+    assert modes[legacy.choke_group] == 'immediate'
+    exported = exporter.write(original.instrument)
+    assert exported.complete, exported.unimplemented
+    restored = _compile(exported.contents, flex_envelope_response='portable_linear')
+    assert restored.complete and restored.instrument is not None
+    flexible, legacy, trigger = restored.instrument.body.slots
+    modes = {c.group: c.mode for c in trigger.chokes}
+    assert modes[flexible.choke_group] == 'release'
+    assert modes[legacy.choke_group] == 'immediate'
+
+
 def _compile(
     text: str,
     filter_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',

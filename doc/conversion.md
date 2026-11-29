@@ -408,9 +408,11 @@ booleans. The selected envelope uses the same fixed linear stages, with
 nonnegative levels, and ends the voice when its release finishes. Legacy
 `ampeg_*` stages and their velocity modifiers do not apply to a successful
 replacement. Export can share an envelope index with its other modulation
-destinations. This profile covers ordinary note-on voices with note and
-pedal release. Flexible replacement on voices that can be choked remains
-diagnosed because pinned sfizz releases those voices on a different path.
+destinations. For ordinary note-on voices, the same stages govern note,
+pedal, and choke release. A flexible envelope keeps its own release under
+both `off_mode=fast` and `off_mode=normal`. Export writes normal choking
+for flexible-envelope victims. A triggering group can still choke
+conventional fast-choke victims immediately.
 
 ## Amplifier envelope velocity
 

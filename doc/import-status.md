@@ -117,8 +117,8 @@ level. Pinned sfizz fixtures compare windowed audio before and after release
 while approaching sustain and while holding it. The `egN_ampeg` extension
 also round-trips as the voice amplitude envelope, including shared
 modulation, and the fixtures check voice retirement when it reaches zero.
-Those fixtures cover instantaneous sustain, early note release, and
-sustain-pedal release.
+Those fixtures cover instantaneous sustain, early note release,
+sustain-pedal release, and choking in both fast and normal mode.
 Shaped envelopes,
 controller-driven depths and stages, and sfizz's within-block coefficient
 smoothing remain open.

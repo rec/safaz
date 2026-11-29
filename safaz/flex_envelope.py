@@ -27,7 +27,6 @@ def flex_envelopes(
     declarations: list[ParsedOpcode],
     response: FlexEnvelopeResponse,
     ordinary_attack: bool,
-    choke_victim: bool,
     unimplemented: list[UnimplementedFeature],
 ) -> tuple[
     envelfo.Envelope | None,
@@ -89,12 +88,11 @@ def flex_envelopes(
         source = f'flex-envelope-{number}'
         minimum = -1 if body.polarity == Polarity.bipolar else 0
         if replaces_amplitude and ampeg is not None:
-            if minimum < 0 or choke_victim:
+            if minimum < 0:
                 _add_unimplemented(
                     unimplemented,
                     ampeg,
-                    'Flexible SFZ amplitude replacement requires nonnegative levels '
-                    'and ordinary voice release',
+                    'Flexible SFZ amplitude replacement requires nonnegative levels',
                 )
             else:
                 amplitude = body

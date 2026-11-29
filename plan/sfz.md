@@ -13,8 +13,8 @@ spans uFor, enveLFO, enge and safaz. See [the design](../doc/filter-envelope-des
 
 ## Remaining feature priorities
 
-1. Scope richer filter-envelope modifiers, including flexible envelope shapes,
-   live stage parameters, and flexible amplitude retirement under choke.
+1. Scope richer filter-envelope modifiers, including flexible envelope shapes
+   and live stage parameters.
 2. Scope aftertouch, additional LFO and CC destinations, and live modifiers.
    Player-specific gain smoothing and within-block controller step timing
    still need verified mappings.
@@ -95,8 +95,8 @@ claim support.
   restore across both enge offline backends. Fixed linear flexible envelopes
   now share those same filter targets with pitch, volume, nonnegative
   amplitude, and EQ. Fixed linear amplitude-envelope replacement is
-  qualified for ordinary release, including release before sustain.
-  Choke retirement, shaped stages, and signed amplitude remain open.
+  qualified for note, pedal, and choke release, including release before
+  sustain. Shaped stages and signed amplitude remain open.
 - **Articulation history and retirement.** Release-region conditions need
   per-trigger records of the note-on conditions and an explicit choice of
   when to read any live controls. Repeated notes and release tails need

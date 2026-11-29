@@ -276,18 +276,6 @@ def compile_instrument(
     slots: list[SampleSlot] = []
     slices: list[playback.Slice] = []
     slot_regions: list[ParsedRegion] = []
-    choke_targets: dict[str, dict[str, enums.ChokeMode]] = {}
-    for region in source.regions:
-        values = {o.opcode: o.value for o in region.opcodes}
-        if values.get('sample', '').startswith('*'):
-            continue
-        if off_by := _group(values.get('off_by')):
-            mode = values.get('off_mode', 'fast')
-            if mode not in ('fast', 'normal'):
-                raise ValueError(f'Unsupported SFZ off_mode: {mode}')
-            choke_targets.setdefault(off_by, {})[mode] = (
-                enums.ChokeMode.immediate if mode == 'fast' else enums.ChokeMode.release
-            )
     for index, region in enumerate(source.regions, 1):
         if (
             result := _slot(
@@ -298,7 +286,6 @@ def compile_instrument(
                 region,
                 unimplemented,
                 sequence_counter,
-                choke_targets,
                 articulations,
                 output_timebase.rate.numerator / output_timebase.rate.denominator,
                 filter_response,
@@ -323,6 +310,29 @@ def compile_instrument(
             slots.append(slot)
             slices.append(sample_slice)
             slot_regions.append(region)
+    choke_targets: dict[str, list[selection.Choke]] = {}
+    for choke_group in dict.fromkeys(
+        s.choke_group for s in slots if s.choke_group is not None
+    ):
+        group, mode = choke_group.rsplit('-', 1)
+        choke_targets.setdefault(group, []).append(
+            selection.Choke(
+                group=choke_group,
+                mode=enums.ChokeMode.immediate
+                if mode == 'fast'
+                else enums.ChokeMode.release,
+            )
+        )
+    for index, region in enumerate(slot_regions):
+        group = _group(
+            next(
+                (o.value for o in reversed(region.opcodes) if o.opcode == 'group'), None
+            )
+        )
+        if group is not None and group in choke_targets:
+            slots[index] = slots[index].model_copy(
+                update={'chokes': choke_targets[group]}
+            )
     slots, voice_pools = _polyphony_pools(
         slots, slot_regions, unimplemented, polyphony_overflow
     )
@@ -764,7 +774,6 @@ def _slot(
     region: ParsedRegion,
     unimplemented: list[UnimplementedFeature],
     sequence_counter: Literal['reject', 'all_note_ons'],
-    choke_targets: dict[str, dict[str, enums.ChokeMode]],
     articulations: selection.Articulations | None,
     output_rate: float,
     filter_response: Literal['diagnose', 'sfizz_rbj'],
@@ -1080,7 +1089,6 @@ def _slot(
         region.opcodes,
         flex_envelope_response,
         ordinary_attack,
-        _group(values.get('off_by')) is not None,
         unimplemented,
     )
     eq_modulators.extend(
@@ -1589,12 +1597,11 @@ def _slot(
         kwargs['trigger'] = result
     if off_by := _group(values.get('off_by')):
         mode = values.get('off_mode', 'fast')
+        if mode not in ('fast', 'normal'):
+            raise ValueError(f'Unsupported SFZ off_mode: {mode}')
+        if flex_amplitude is not None:
+            mode = 'normal'
         kwargs['choke_group'] = f'{off_by}-{mode}'
-    if group := _group(values.get('group')):
-        kwargs['chokes'] = [
-            selection.Choke(group=f'{group}-{mode}', mode=choke_mode)
-            for mode, choke_mode in choke_targets.get(group, {}).items()
-        ]
     return SampleSlot.model_validate(kwargs), sample_slice
 
 

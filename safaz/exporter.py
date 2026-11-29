@@ -1277,8 +1277,13 @@ def _envelope_opcodes(
             slot.trigger == enums.TriggerKind.start
             and slot.control_trigger is None
             and not slot.event_connections
-            and slot.choke_group is None
             and value.polarity == 'unipolar'
+            and all(
+                c.mode == enums.ChokeMode.release
+                for s in document.body.slots
+                for c in s.chokes
+                if c.group == slot.choke_group
+            )
         ):
             occupied = {
                 n: b for n, b in slot.envelfos.items() if n.startswith('flex-envelope-')
