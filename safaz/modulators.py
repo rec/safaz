@@ -1,7 +1,7 @@
 """SFZ modulation signals expressed using portable generator composition."""
 
 from fractions import Fraction
-from math import ceil, copysign, floor, inf, isfinite, nextafter, prod
+from math import ceil, copysign, floor, inf, isfinite, nextafter, prod, sqrt
 from typing import Literal
 
 from ufor import envelfo, modulation, oscillator, segments
@@ -285,6 +285,21 @@ def amplitude_parameter(routes: list[modulation.Route]) -> modulation.Parameter:
         maximum=prod(max(1, *(p.amount for p in r.points)) for r in routes),
         default=1,
     )
+
+
+def pitch_cc_points(depth: float, curve: int) -> list[modulation.Point]:
+    if curve < 4:
+        start, end = ((0, 1), (-1, 1), (1, 0), (1, -1))[curve]
+        return [
+            modulation.Point(input=0, amount=start * depth),
+            modulation.Point(input=1, amount=end * depth),
+        ]
+    points: list[modulation.Point] = []
+    for index in range(128):
+        value = index / 127
+        gain = value * value if curve == 4 else sqrt(value if curve == 5 else 1 - value)
+        points.append(modulation.Point(input=value, amount=gain * depth))
+    return points
 
 
 def stepped_bend_points(up: float, down: float, step: float) -> list[modulation.Point]:

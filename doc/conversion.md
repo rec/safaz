@@ -437,6 +437,24 @@ thresholds. sfizz spaces steps within its render block. Export recovers
 an SFZ bend range that reproduces the quantized curve, including when
 several authored ranges produce the same held values.
 
+## Live pitch CC modulation
+
+`pitch_cc_response="portable_ramp"` maps `pitch_onccN` and the legacy
+`pitch_ccN` and `tune_ccN` spellings to signed pitch depths of −12000 to
+12000 cents. It requires the shared MIDI binding. Multiple controller
+contributions add to tuning, pitch bend, and pitch LFOs.
+
+`pitch_curveccN` selects one of the seven predefined sfizz curves. The
+default curve is unipolar linear. The square and square-root curves use
+linear interpolation between the 128 MIDI levels. `pitch_smoothccN` applies
+a part-local ramp to the controller before evaluating its curve. Held values
+follow sfizz; the portable transition is independent of renderer block size.
+Explicit `set_ccN` values override the implicit controller defaults. An
+uninitialized pitch CC starts at zero except for CC 7, 10, and 11, which use
+100/127, 0.5, and 1 respectively. Export preserves the effective curve, depth,
+duration, and MIDI controller. Custom curve tables and nonzero pitch CC
+steps retain diagnostics.
+
 ## Live CC layer crossfades
 
 `xfin_loccN`/`xfin_hiccN` and `xfout_loccN`/`xfout_hiccN` can

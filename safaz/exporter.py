@@ -39,6 +39,7 @@ from .modulators import (
     lfo_values,
     numbered_signal_minimum,
     numbered_source_extent,
+    pitch_cc_points,
     stepped_bend_values,
     subwave_extent,
 )
@@ -327,7 +328,7 @@ def _region(
     mapping_eligible = _mapping_eligible(slot.mapping, path, issues)
     if not sample_safe or not mapping_eligible:
         _diagnose_omitted_slot(
-            document, slot, path, groups, victims, bend_control, issues
+            document, slot, path, groups, victims, controllers, bend_control, issues
         )
         return None
 
@@ -387,6 +388,7 @@ def _region(
             issues,
             filter_routes + envelope_routes,
             generators,
+            controllers,
             bend_control,
         )
         if o not in filters
@@ -401,6 +403,7 @@ def _diagnose_omitted_slot(
     path: str,
     groups: dict[str, int],
     victims: dict[str, tuple[int, enums.ChokeMode]],
+    controllers: dict[str, int],
     bend_control: str | None,
     issues: list[UnimplementedFeature],
 ) -> None:
@@ -435,6 +438,7 @@ def _diagnose_omitted_slot(
         issues,
         filter_routes + envelope_routes,
         generators,
+        controllers,
         bend_control,
     )
     _slot_issues(slot, path, issues, generators)
@@ -590,6 +594,19 @@ def _midi_export(
                 result[name] = number
             continue
         initial = _velocity_number(declaration.default)
+        if (
+            number == 10
+            and declaration == controls.ControlDeclaration(default=0.5)
+            and any(
+                isinstance(b, processing.ControlBinding)
+                and b.name == 'pitch-cc-10'
+                and b.control == name
+                for s in document.body.slots
+                for b in s.bindings
+            )
+        ):
+            result[name] = number
+            continue
         if (
             number is None
             or initial is None
@@ -1827,7 +1844,10 @@ def _numbered_lfo_export(
 
 
 def _pitch_modulation_export(
-    document: SampleInstrumentScore, slot: SampleSlot, bend_control: str | None
+    document: SampleInstrumentScore,
+    slot: SampleSlot,
+    controllers: dict[str, int],
+    bend_control: str | None,
 ) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
     target = modulation.Target(name='processing', parameter='tuning_cents')
     routes = [r for r in slot.modulation.routes if r.target == target]
@@ -1852,6 +1872,11 @@ def _pitch_modulation_export(
             if bend is not None:
                 values.update(bend)
                 continue
+        if cc := _pitch_cc_export(slot, route, controllers):
+            if values.keys() & cc.keys():
+                return {}, [], set()
+            values.update(cc)
+            continue
         if (
             len(route.points) != 2
             or route.interpolation != modulation.Interpolation.linear
@@ -1952,6 +1977,35 @@ def _pitch_bend_export(
     if milliseconds:
         values['bend_smooth'] = str(milliseconds.numerator)
     return values
+
+
+def _pitch_cc_export(
+    slot: SampleSlot, route: modulation.Route, controllers: dict[str, int]
+) -> dict[str, str] | None:
+    binding = next((b for b in slot.bindings if b.name == route.source), None)
+    if (
+        not isinstance(binding, processing.ControlBinding)
+        or (number := controllers.get(binding.control)) is None
+        or route.interpolation != modulation.Interpolation.linear
+        or modulation.Source(name=route.source, scope='part', minimum=0, maximum=1)
+        not in slot.modulation.sources
+    ):
+        return None
+    milliseconds = 1000 * binding.smoothing
+    if milliseconds.denominator != 1 or not 0 <= milliseconds <= 65535:
+        return None
+    candidates = range(4) if len(route.points) == 2 else range(4, 7)
+    for curve in candidates:
+        depth = route.points[0 if curve in (2, 3, 6) else -1].amount
+        if not 0 < abs(depth) <= 12000 or pitch_cc_points(depth, curve) != route.points:
+            continue
+        values = {f'pitch_oncc{number}': _number_text(depth)}
+        if curve:
+            values[f'pitch_curvecc{number}'] = str(curve)
+        if milliseconds:
+            values[f'pitch_smoothcc{number}'] = str(milliseconds.numerator)
+        return values
+    return None
 
 
 def _event_source(
@@ -2073,11 +2127,12 @@ def _modulation_opcodes(
     issues: list[UnimplementedFeature],
     exported_routes: list[modulation.Route],
     generators: set[str],
+    controllers: dict[str, int],
     bend_control: str | None,
 ) -> list[Opcode]:
     supported: list[modulation.Route] = []
     pitch, pitch_routes, pitch_generators = _pitch_modulation_export(
-        document, slot, bend_control
+        document, slot, controllers, bend_control
     )
     volume, volume_routes, volume_generators = _amplitude_lfo_export(document, slot)
     generators.update(pitch_generators, volume_generators)

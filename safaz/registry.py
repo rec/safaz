@@ -27,11 +27,18 @@ def opcode_support(name: str) -> tuple[Support, str | None, str | None]:
             None,
         )
     version, category = entry if entry is not None else (None, None)
+    pitch_cc = PITCH_CC.fullmatch(canonical) is not None or canonical in (
+        'pitch_onccN',
+        'pitch_curveccN',
+        'pitch_smoothccN',
+        'pitch_stepccN',
+    )
     if (
         canonical in PARSABLE_OPCODES
         or CONTROLLER_CONDITION.fullmatch(canonical)
         or CONTROLLER_TRIGGER.fullmatch(canonical)
         or CONTROLLER_CROSSFADE.fullmatch(canonical)
+        or pitch_cc
         or _numbered_lfo_option(canonical)
         or EQUALIZER_BAND.fullmatch(canonical)
         or name == 'amp_velcurve_N'
@@ -49,6 +56,7 @@ def opcode_support(name: str) -> tuple[Support, str | None, str | None]:
             canonical in CONDITIONAL_BINDING_OPCODES
             or CONTROLLER_TRIGGER.fullmatch(canonical)
             or CONTROLLER_CROSSFADE.fullmatch(canonical)
+            or pitch_cc
         ):
             return Support.controller_binding, version, category
         return Support.supported, version, category
@@ -232,6 +240,9 @@ def support_table() -> str:
         'Nonordinary triggers and mixed channel ranges remain diagnosed. '
         'No bend is added to instruments without explicit bend declarations.',
         'Export with the MIDI binding preserves the verified bend curve.',
+        '`pitch_cc_response="portable_ramp"` accepts `pitch_onccN` with '
+        'the shared MIDI binding, predefined curves 0–6, and integer smoothing '
+        'times in milliseconds. Custom curve tables and CC steps retain diagnostics.',
         '',
         '`set_ccN` imports under `<control>` as a named-control default, '
         'including sustain for CC 64. It remains classified as '
@@ -500,6 +511,7 @@ AMP_VELOCITY_CURVE = re.compile(r'amp_velcurve_(\d+)')
 CONTROLLER_CONDITION = re.compile(r'(lo|hi)cc(\d+)')
 CONTROLLER_TRIGGER = re.compile(r'(on_lo|on_hi)cc(\d+)')
 CONTROLLER_CROSSFADE = re.compile(r'(xf(?:in|out)_(?:lo|hi))cc(\d+)')
+PITCH_CC = re.compile(r'(?:pitch|tune)_(oncc|cc|curvecc|smoothcc|stepcc)(\d+)')
 INITIAL_CONTROLLER = re.compile(r'set_cc(\d+)')
 EQUALIZER_BAND = re.compile(r'eq(\d+|N)_(freq|bw|gain|type)')
 STANDARD_OPCODES: dict[str, tuple[str, str]] = {

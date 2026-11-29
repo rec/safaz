@@ -22,6 +22,7 @@ def compile_modulation(
     midi: bool = False,
     bend: Literal['diagnose', 'sfizz_symmetric', 'portable_ramp'] = 'sfizz_symmetric',
     document: bool = False,
+    pitch_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
 ) -> SfzCompileResult:
     return compiler.compile_instrument(
         parser.parse(
@@ -46,6 +47,7 @@ def compile_modulation(
         pitch_lfo_response=pitch,
         amplitude_lfo_response=amplitude,
         pitch_bend_response=bend,
+        pitch_cc_response=pitch_cc,
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -100,6 +102,51 @@ def test_smoothed_pitch_bend_preserves_the_authored_ramp_on_round_trip(
     assert restored.complete and restored.instrument is not None
     assert restored.instrument.body.slots[0].bindings == slot.bindings
     assert restored.instrument.body.slots[0].modulation == slot.modulation
+
+
+@pytest.mark.parametrize('curve', range(7))
+def test_pitch_cc_preserves_curve_and_smoothing_through_export(curve: int) -> None:
+    original = compile_modulation(
+        f'tune_cc10=-700 pitch_curvecc10={curve} pitch_smoothcc10=11 amp_veltrack=0',
+        midi=True,
+        pitch_cc='portable_ramp',
+    )
+    assert original.complete and original.instrument is not None
+    slot = original.instrument.body.slots[0]
+    default = original.instrument.body.settings.controls['cc-10'].default
+    assert default == 0.5
+    x = 64 / 127
+    gain = (x, 2 * x - 1, 1 - x, 1 - 2 * x, x * x, x**0.5, (1 - x) ** 0.5)[curve]
+    measured = modulation.evaluate(
+        slot.modulation, {'pitch-cc-10': modulation.SourceValue(value=x)}
+    )
+    assert measured[0].value == pytest.approx(-700 * gain)
+    exported = exporter.write(original.instrument, midi_binding=original.binding)
+    assert exported.complete, exported.unimplemented
+    assert 'set_cc10=' not in exported.contents
+    restored = compile_modulation(
+        exported.contents, document=True, midi=True, pitch_cc='portable_ramp'
+    )
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[0].bindings == slot.bindings
+    assert restored.instrument.body.slots[0].modulation == slot.modulation
+    assert restored.instrument.body.settings.controls['cc-10'].default == default
+
+
+def test_pitch_cc_does_not_use_a_predefined_curve_that_was_overridden() -> None:
+    result = compile_modulation(
+        '<curve> curve_index=1 v000=0 v127=0.5\n'
+        '<region> sample=a.wav pitch_oncc1=900 pitch_curvecc1=1 pitch_oncc2=300 '
+        'amp_veltrack=0',
+        document=True,
+        midi=True,
+        pitch_cc='portable_ramp',
+    )
+    assert result.instrument is not None
+    assert [r.name for r in result.instrument.body.slots[0].modulation.routes] == [
+        'pitch-cc-2'
+    ]
+    assert any('custom curves' in i.reason for i in result.unimplemented)
 
 
 @pytest.mark.parametrize(

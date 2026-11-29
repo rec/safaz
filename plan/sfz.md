@@ -85,6 +85,9 @@ claim support.
   per-part state and snapshot coverage. Stepped held levels match pinned
   sfizz. Matching its block-interpolated step timing and cents smoothing
   remains open.
+  Live pitch CCs now support seven predefined curves and portable
+  per-part smoothing. Custom curve tables, pitch CC steps, and additional
+  controller destinations remain open.
   The shared CC crossfade
   runtime does not specify those rules for other modulation targets.
 - **Articulation history and retirement.** Release-region conditions need
