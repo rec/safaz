@@ -1,7 +1,7 @@
 # Frozen sfizz envelope isolation
 
-This diagnostic client links to the unmodified pinned sfizz envelope and filter
-classes. It does not patch sfizz or change safaz, uFor, enveLFO or enge playback.
+This diagnostic client links to the unmodified pinned sfizz envelope, LFO and
+filter classes.
 The normal reference assertions and `2/32768 + 2e-6` waveform limit remain intact.
 
 Build the ordinary upstream renderer using the parent reference README, then
@@ -60,6 +60,13 @@ offset, gain or curve is searched for or fitted to the WAV. `resynthesis.json`
 retains both this explanatory prediction's comparison and the original failing
 native/reference measurement. A truncated reference remains a failed prediction;
 it is not retried, xfailed or silently replaced.
+
+Run `reference_test/test_filter_lfo_residual.py` with the same options to
+isolate the oscillator and dynamic low-pass response on the first 8,192 source
+frames. Its `lfo-trace.txt` columns contain the frozen oscillator level, frozen
+filter output driven by the authored parabolic levels, and frozen filter output
+driven by its own oscillator. `isolated-lfo.json` reports each contribution and
+compares the combined prediction with the renderer using the existing limit.
 
 For comparison with retained normal evidence, first verify `instrument.sfz`,
 `a.wav` and `performance.mid` byte-for-byte with `cmp`. A decoded diagnostic

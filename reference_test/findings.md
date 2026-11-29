@@ -1989,7 +1989,14 @@ profile leaves a peak residual of `0.001145`–`0.001148`, versus `0.015059`
 for the triangle profile. Before accounting for those two events, the
 parabolic residual is `0.005692` with blocks of 64 and `0.011085` with blocks
 of 256 and 257. The constant-cutoff control isolates a remaining difference
-in the modulated path. A comparison of pinned sfizz's LFO output and filter
-response is needed to quantify the contributions of oscillator phase and
-time-varying coefficients separately. The full signed comparisons retain
-their original clocks, inputs and limits.
+in the modulated path.
+
+The optional [direct class probe](envelope_probe/README.md) reproduces the
+renderer within `4.675e-5` over that window across all three block sizes.
+Exchanging only the oscillator output in the frozen filter changes the
+audio peak by `3.417e-6`. Exchanging only the TPT filter for the frozen
+biquad with the same authored oscillator changes it by `0.001121`–`0.001124`.
+The dynamic filter realization accounts for the parabolic profile's remaining
+error in this window. The triangle profile also has the deliberate waveform
+difference measured above. The full signed comparisons retain their original
+clocks, inputs and limits.

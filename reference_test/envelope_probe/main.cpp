@@ -1,9 +1,13 @@
-// Diagnostic client of the unchanged sfizz envelope and filter implementations.
+// Diagnostic client of the unchanged sfizz envelope, LFO and filter implementations.
 #include "ADSREnvelope.h"
 #include "Curve.h"
 #include "EGDescription.h"
+#include "LFO.h"
+#include "LFOCommon.h"
+#include "LFODescription.h"
 #include "MidiState.h"
 #include "Region.h"
+#include "Resources.h"
 #include "SfzFilter.h"
 #include <algorithm>
 #include <cmath>
@@ -11,12 +15,76 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <string_view>
 #include <vector>
+
+std::vector<float> lowpass(int rate, int block, float cutoff, float depth,
+    const std::vector<float>& levels, const std::vector<float>& input)
+{
+    const auto frames = static_cast<int>(input.size());
+    std::vector<float> frequencies(frames), filtered(frames);
+    for (int i = 0; i < frames; ++i)
+        frequencies[i] = cutoff * std::exp2(depth * levels[i] / 1200.0f);
+    sfz::Filter filter;
+    filter.init(rate);
+    filter.setType(sfz::FilterType::kFilterLpf2p);
+    filter.setChannels(1);
+    filter.prepare(frequencies.front(), 0, 0);
+    std::vector<float> resonance(block, 0), gain(block, 0);
+    for (int at = 0; at < frames; at += block) {
+        const int count = std::min(block, frames - at);
+        const float* source[] = {input.data() + at};
+        float* destination[] = {filtered.data() + at};
+        filter.processModulated(source, destination,
+            frequencies.data() + at, resonance.data(), gain.data(), count);
+    }
+    return filtered;
+}
+
+int runLfo(const char* requestPath, const char* tracePath)
+{
+    std::ifstream request(requestPath);
+    int rate, block, frames, triggerDelay;
+    float cutoff, depth;
+    sfz::LFODescription description;
+    if (!(request >> rate >> block >> frames >> triggerDelay >> cutoff >> depth >> description.freq)
+        || rate <= 0 || block <= 0 || frames <= 0 || triggerDelay < 0
+        || triggerDelay >= block) {
+        std::cerr << "invalid LFO probe request\n";
+        return 2;
+    }
+    std::vector<float> input(frames), portable(frames), actual(frames);
+    for (int i = 0; i < frames; ++i) {
+        if (!(request >> input[i] >> portable[i])) {
+            std::cerr << "missing source or portable LFO sample\n";
+            return 2;
+        }
+    }
+    sfz::Resources resources;
+    resources.setSampleRate(rate);
+    resources.setSamplesPerBlock(block);
+    sfz::LFO oscillator(resources);
+    description.sub[0].wave = sfz::LFOWave::Sine; // SFZ v1 default
+    oscillator.configure(&description);
+    oscillator.setSampleRate(rate);
+    oscillator.start(triggerDelay);
+    for (int at = 0; at < frames; at += block)
+        oscillator.process(absl::Span<float>(actual.data() + at, std::min(block, frames - at)));
+    const auto portableFilter = lowpass(rate, block, cutoff, depth, portable, input);
+    const auto actualFilter = lowpass(rate, block, cutoff, depth, actual, input);
+    std::ofstream trace(tracePath);
+    trace << std::setprecision(std::numeric_limits<float>::max_digits10);
+    for (int i = 0; i < frames; ++i)
+        trace << actual[i] << ' ' << portableFilter[i] << ' ' << actualFilter[i] << '\n';
+    return trace ? 0 : 1;
+}
 
 int main(int argc, char** argv)
 {
+    if (argc == 4 && std::string_view(argv[1]) == "lfo")
+        return runLfo(argv[2], argv[3]);
     if (argc != 3) {
-        std::cerr << "usage: envelope_probe REQUEST.txt TRACE.txt\n";
+        std::cerr << "usage: envelope_probe [lfo] REQUEST.txt TRACE.txt\n";
         return 2;
     }
     std::ifstream request(argv[1]);
@@ -60,32 +128,13 @@ int main(int argc, char** argv)
     std::vector<float> amplified(frames);
     for (int i = 0; i < frames; ++i)
         amplified[i] = input[i] * amplitude[i];
-    std::vector<float> frequencies[3], filtered[3];
-    for (int variant = 0; variant < 3; ++variant) {
-        const auto& levels = variant == 0 ? portable : actual;
-        frequencies[variant].resize(frames);
-        filtered[variant].resize(frames);
-        for (int i = 0; i < frames; ++i)
-            frequencies[variant][i] = cutoff * std::exp2(depth * levels[i] / 1200.0f);
-        sfz::Filter filter;
-        filter.init(rate);
-        filter.setType(sfz::FilterType::kFilterLpf2p);
-        filter.setChannels(1);
-        filter.prepare(frequencies[variant][0], 0, 0);
-        std::vector<float> resonance(block, 0), gain(block, 0);
-        for (int at = 0; at < frames; at += block) {
-            const int count = std::min(block, frames - at);
-            const auto& samples = variant == 2 ? amplified : input;
-            const float* source[] = {samples.data() + at};
-            float* destination[] = {filtered[variant].data() + at};
-            filter.processModulated(source, destination,
-                frequencies[variant].data() + at, resonance.data(), gain.data(), count);
-        }
-    }
+    const auto portableFilter = lowpass(rate, block, cutoff, depth, portable, input);
+    const auto actualFilter = lowpass(rate, block, cutoff, depth, actual, input);
+    const auto amplifiedFilter = lowpass(rate, block, cutoff, depth, actual, amplified);
     std::ofstream trace(argv[2]);
     trace << std::setprecision(std::numeric_limits<float>::max_digits10);
     for (int i = 0; i < frames; ++i)
-        trace << actual[i] << ' ' << filtered[0][i] << ' ' << filtered[1][i]
-              << ' ' << amplitude[i] << ' ' << filtered[2][i] << '\n';
+        trace << actual[i] << ' ' << portableFilter[i] << ' ' << actualFilter[i]
+              << ' ' << amplitude[i] << ' ' << amplifiedFilter[i] << '\n';
     return trace ? 0 : 1;
 }

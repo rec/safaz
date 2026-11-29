@@ -1,3 +1,4 @@
+import subprocess
 from pathlib import Path
 from typing import cast
 
@@ -5,12 +6,14 @@ import harness
 import numpy as np
 import pytest
 import soundfile
-from filter_oracle import FilterProfile, FilterSpec, render
+from filter_oracle import FilterProfile, FilterSpec, cutoffs, render
 
 
 @pytest.mark.parametrize('block', [64, 256, 257])
 def test_constant_cutoff_isolates_timing_from_filter_lfo_residual(
-    block: int, reference_paths: tuple[Path, Path, Path, Path]
+    block: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    pytestconfig: pytest.Config,
 ) -> None:
     _, executable, _, output = reference_paths
     note = harness.Note(tick=11)
@@ -89,3 +92,75 @@ def test_constant_cutoff_isolates_timing_from_filter_lfo_residual(
         < cast(float, report['parabolic_with_client_timing']['maximum_error'])
         < cast(float, report['triangle_with_client_timing']['maximum_error'])
     )
+    if probe := pytestconfig.getoption('--sfizz-envelope-probe'):
+        folder = output / f'{case.name}-{block}-parabolic'
+        delay = frozen_onset % block
+        gain = harness.MASTER_GAIN * harness.authored_pan_gains(case)[0]
+        portable = np.log2(
+            cutoffs(parabolic, note.key, 1, frames, harness.RATE) / parabolic.cutoff
+        ) * (1200 / parabolic.lfo_depth)
+        trace = run_lfo_probe(
+            Path(probe), folder, parabolic, block, delay, source[positions, 0], portable
+        )
+        reference_audio = reference['parabolic'][frozen_window, 0]
+        oscillator_error = float(gain * np.max(np.abs(trace[:, 1] - trace[:, 2])))
+        filter_error = float(
+            np.max(np.abs(gain * trace[:, 1] - predicted['parabolic'][:, 0]))
+        )
+        reconstruction = harness.compare(
+            (gain * trace[:, 2])[:, None], reference_audio[:, None]
+        )
+        metrics = {
+            'oscillator_peak_error': float(np.max(np.abs(trace[:, 0] - portable))),
+            'oscillator_audio_peak_error': oscillator_error,
+            'filter_audio_peak_error': filter_error,
+            'pinned_components_vs_renderer': reconstruction,
+        }
+        harness.write_json(folder / 'isolated-lfo.json', metrics)
+        assert reconstruction['passed']
+        assert oscillator_error < harness.PCM_ERROR + harness.FLOAT_ERROR < filter_error
+
+
+def run_lfo_probe(
+    executable: Path,
+    folder: Path,
+    spec: FilterSpec,
+    block: int,
+    delay: int,
+    source: np.ndarray,
+    portable: np.ndarray,
+) -> np.ndarray:
+    request = folder / 'lfo-request.txt'
+    trace = folder / 'lfo-trace.txt'
+    header = [
+        harness.RATE,
+        block,
+        delay + len(source),
+        delay,
+        spec.cutoff,
+        spec.lfo_depth,
+        spec.lfo_frequency,
+    ]
+    with request.open('w') as stream:
+        stream.write(' '.join(str(v) for v in header) + '\n')
+        np.savetxt(
+            stream,
+            np.pad(np.column_stack([source, portable]), ((delay, 0), (0, 0))),
+            fmt='%.17g',
+        )
+    process = subprocess.run(
+        [str(executable.resolve()), 'lfo', str(request), str(trace)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    harness.write_json(
+        folder / 'lfo-process.json',
+        {
+            'arguments': process.args,
+            'exit_status': process.returncode,
+            'stderr': process.stderr,
+        },
+    )
+    process.check_returncode()
+    return np.loadtxt(trace)[delay:]
