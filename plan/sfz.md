@@ -66,10 +66,11 @@ claim support.
   resonance modulation, including shared sources and independent phase and timing.
   Up to eight deterministic subwaves combine with per-wave frequency ratios,
   output scales and offsets before the shared delay and fade. A pinned sfizz
-  fixture checks a static sum above unity against both enge backends. Unit
-  tests cover moving subwaves, the fade, and export/import. Dynamic subwave
-  agreement with sfizz still needs qualification. Other destinations, step
-  composition, numbered sample-and-hold, beat clocks, and live modifiers remain open.
+  fixture checks a static sum above unity against both enge backends. A second
+  fixture compares moving saw, triangle and parabolic subwaves on the pitch
+  and volume paths, including unequal rates, delay and fade. Unit tests cover
+  export/import. Other destinations, step composition, numbered sample-and-hold,
+  beat clocks, and live modifiers remain open.
   The shared CC crossfade
   runtime does not specify those rules for other modulation targets.
 - **Articulation history and retirement.** Release-region conditions need

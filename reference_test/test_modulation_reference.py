@@ -116,19 +116,25 @@ def test_numbered_lfo_modulates_both_filters(
 
 
 @pytest.mark.parametrize(
-    'volume,subwaves',
-    [(False, False), (True, False), (True, True)],
-    ids=['pitch', 'pitch-and-volume', 'summed-subwaves'],
+    'volume,subwaves,dynamic',
+    [
+        (False, False, False),
+        (True, False, False),
+        (True, True, False),
+        (True, True, True),
+    ],
+    ids=['pitch', 'pitch-and-volume', 'summed-subwaves', 'moving-subwaves'],
 )
-def test_numbered_static_pitch_and_volume_match_sfizz(
+def test_numbered_pitch_and_volume_match_sfizz(
     volume: bool,
     subwaves: bool,
+    dynamic: bool,
     reference_paths: tuple[Path, Path, Path, Path],
 ) -> None:
     _, executable, _, output = reference_paths
     note = harness.Note(tick=11, velocity=64 if volume else 127)
     case = harness.Case(name='unity', notes=[note], end_tick=2500)
-    folder = output / f'numbered-static-volume-{volume}-subwaves-{subwaves}'
+    folder = output / f'numbered-volume-{volume}-subwaves-{subwaves}-dynamic-{dynamic}'
     harness.create_inputs(case, folder)
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
@@ -137,8 +143,14 @@ def test_numbered_static_pitch_and_volume_match_sfizz(
         + 'lfo2_phase=0.125 lfo2_pitch=-40\n'
         + ('lfo1_volume=6 lfo2_volume=-4\n' if volume else '')
         + (
-            'lfo1_scale=0.5 lfo1_offset=0.25 lfo1_wave3=3 lfo1_offset3=0.125\n'
+            f'lfo1_scale=0.5 lfo1_offset=0.25 lfo1_wave3={1 if dynamic else 3} '
+            'lfo1_offset3=0.125\n'
             if subwaves
+            else ''
+        )
+        + (
+            'lfo1_freq=2 lfo1_ratio3=1.5 lfo1_delay=0.015625 lfo1_fade=0.0625\n'
+            if dynamic
             else ''
         )
     )
@@ -181,13 +193,32 @@ def test_numbered_static_pitch_and_volume_match_sfizz(
     signal = 0.5 * 0.5 + 0.25 + 1 + 1 + 0.125 if subwaves else 0.5
     step = 2 ** ((120 * signal - 40 * 0.5) / 1200)
     volume_db = 6 * signal - 4 * 0.5 if volume else 0
-    gain = (
+    base_gain = (
         harness.MASTER_GAIN
         * harness.authored_pan_gains(case)[0]
         * (note.velocity / 127) ** 2
-        * 10 ** (volume_db / 20)
     )
-    expected_rise = step * (end - start) * gain / harness.RATE
+    expected_rise = (
+        step * (end - start) * base_gain * 10 ** (volume_db / 20) / harness.RATE
+    )
+    if dynamic:
+        # Over this window the first two waves stay on their falling sides.
+        # The parabolic third wave moves 1.5 times as fast as the other two.
+        frames = np.arange(end) - onset
+        elapsed = np.maximum(0, frames - 750)
+        phase = 0.25 + 2 * elapsed / harness.RATE
+        phase3 = 0.25 + 3 * elapsed / harness.RATE
+        x = 2 * phase3 - 1
+        mix = 0.25 + 0.5 * (1 - 2 * phase) + (2 - 4 * phase)
+        mix += 0.125 - 4 * x * (1 - np.abs(x))
+        signal = mix * np.minimum(1, elapsed / 3000)
+        increments = 2 ** ((120 * signal - 20) / 1200)
+        increments[frames < 0] = 0
+        position = np.cumsum(increments) - increments
+        gain_curve = base_gain * 10 ** ((6 * signal - 2) / 20)
+        expected = (
+            np.interp(position, np.arange(len(decoded)), decoded[:, 0]) * gain_curve
+        )
     for backend in ('numpy', 'native'):
         audio = sample_instrument.OfflineSampler(definition, backend).advance(
             actions, 0, harness.RATE
@@ -198,12 +229,26 @@ def test_numbered_static_pitch_and_volume_match_sfizz(
             harness.RATE,
             subtype='FLOAT',
         )
-        rise = harness.MASTER_GAIN * (audio[end, 0] - audio[start, 0])
-        assert rise == pytest.approx(expected_rise, abs=harness.PCM_ERROR)
+        if dynamic:
+            assert (
+                np.max(
+                    np.abs(audio[start:end, 0] * harness.MASTER_GAIN - expected[start:])
+                )
+                <= harness.PCM_ERROR
+            )
+        else:
+            rise = harness.MASTER_GAIN * (audio[end, 0] - audio[start, 0])
+            assert rise == pytest.approx(expected_rise, abs=harness.PCM_ERROR)
     reference = harness.render_reference(executable, folder, 256)
-    assert reference[end, 0] - reference[start, 0] == pytest.approx(
-        expected_rise, abs=harness.PCM_ERROR
-    )
+    if dynamic:
+        assert (
+            np.max(np.abs(reference[start:end, 0] - expected[start:]))
+            <= harness.PCM_ERROR
+        )
+    else:
+        assert reference[end, 0] - reference[start, 0] == pytest.approx(
+            expected_rise, abs=harness.PCM_ERROR
+        )
 
 
 @pytest.fixture(
