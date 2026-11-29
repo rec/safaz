@@ -188,6 +188,45 @@ def test_volume_cc_scales_gain_in_db_and_round_trips_with_pitch(curve: int) -> N
     assert restored.instrument.body.slots[0].modulation == slot.modulation
 
 
+@pytest.mark.parametrize('volume_depth,expected_db', [(12, 2.5), (-12, -384 / 127)])
+def test_controller_steps_quantize_held_levels_and_preserve_the_effective_curve(
+    volume_depth: int, expected_db: float
+) -> None:
+    result = compile_modulation(
+        'pitch_oncc1=800 pitch_curvecc1=1 pitch_stepcc1=37.5 '
+        f'volume_oncc1={volume_depth} volume_stepcc1=1.25 amp_veltrack=0',
+        midi=True,
+        pitch_cc='portable_ramp',
+        volume_cc='portable_ramp',
+    )
+    assert result.complete and result.instrument is not None
+    slot = result.instrument.body.slots[0]
+    resolved = {
+        p.target.parameter: p.value
+        for p in modulation.evaluate(
+            slot.modulation,
+            {
+                s.name: modulation.SourceValue(value=32 / 127)
+                for s in slot.modulation.sources
+            },
+        )
+    }
+    assert resolved == pytest.approx(
+        {'amplitude': 10 ** (expected_db / 20), 'tuning_cents': -375}
+    )
+    exported = exporter.write(result.instrument, midi_binding=result.binding)
+    assert exported.complete, exported.unimplemented
+    restored = compile_modulation(
+        exported.contents,
+        document=True,
+        midi=True,
+        pitch_cc='portable_ramp',
+        volume_cc='portable_ramp',
+    )
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[0].modulation == slot.modulation
+
+
 def test_sparse_pitch_cc_curves_keep_sfizz_indexing_and_round_trip() -> None:
     original = compile_modulation(
         '<curve> v064=0.25\n'

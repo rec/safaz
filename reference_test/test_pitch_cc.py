@@ -18,22 +18,26 @@ from safaz.reader import read
 
 @pytest.mark.parametrize('custom', [False, True], ids=['predefined', 'custom'])
 @pytest.mark.parametrize('target', ['pitch', 'volume'])
+@pytest.mark.parametrize('stepped', [False, True], ids=['continuous', 'stepped'])
 def test_cc_curve_matches_held_sfizz_and_resumes_a_portable_ramp(
     reference_paths: tuple[Path, Path, Path, Path],
     custom: bool,
     target: str,
+    stepped: bool,
 ) -> None:
     _, executable, _, output = reference_paths
-    folder = output / f'{target}-cc-curve-{custom}'
+    folder = output / f'{target}-cc-curve-{custom}-{stepped}'
     note = harness.Note(tick=11)
     case = harness.Case(name='unity', notes=[note], end_tick=2500, source_channels=1)
     harness.create_inputs(case, folder)
     sfz = folder / 'instrument.sfz'
-    depth = 800 if target == 'pitch' else -12
+    depth = 800 if target == 'pitch' else 6 if stepped else -12
+    step = 37.5 if target == 'pitch' else 0.25
     sfz.write_text(
         sfz.read_text()
         + f'\n{target}_oncc1={depth} {target}_curvecc1={7 if custom else 4} '
         + f'{target}_smoothcc1=8\n'
+        + (f'{target}_stepcc1={step}\n' if stepped else '')
         + ('<curve> curve_index=7 v000=-0.5 v064=0.75 v127=0.25\n' if custom else '')
         + '<control> set_cc1=32\n'
     )
@@ -81,7 +85,10 @@ def test_cc_curve_matches_held_sfizz_and_resumes_a_portable_ramp(
         if custom
         else (np.arange(128) / 127) ** 2
     )
-    amount = np.interp(wheel, np.arange(128), depth * values)
+    levels = depth * values
+    if stepped:
+        levels = np.trunc(levels / step) * step
+    amount = np.interp(wheel, np.arange(128), levels)
     if target == 'pitch':
         position = np.concatenate(([0.0], np.cumsum(2 ** (amount[:-1] / 1200))))
         gain = np.ones_like(amount)
@@ -115,10 +122,10 @@ def test_cc_curve_matches_held_sfizz_and_resumes_a_portable_ramp(
     assert reference[end, 0] - reference[start, 0] == pytest.approx(
         expected[end, 0] - expected[start, 0], abs=harness.PCM_ERROR
     )
-    if custom:
+    if custom or stepped:
         exported = write(document, midi_binding=imported.binding)
         assert exported.complete, exported.unimplemented
-        round_trip = output / f'{target}-cc-custom-export'
+        round_trip = output / f'{target}-cc-export-{custom}-{stepped}'
         round_trip.mkdir()
         for name in (sample.name, 'performance.mid'):
             copyfile(folder / name, round_trip / name)

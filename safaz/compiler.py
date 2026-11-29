@@ -2309,6 +2309,7 @@ def _continuous_cc(
         low, high, unit = (-144, 48, 'dB') if volume else (-12000, 12000, 'cents')
         values = {n: d.value for n, d in group.items()}
         depth = _number(values.get('oncc', '0'), f'{target}_oncc{number}')
+        step = _number(values.get('stepcc', '0'), f'{target}_stepcc{number}')
         try:
             curve = int(values.get('curvecc', '0'))
             smooth = int(values.get('smoothcc', '0'))
@@ -2329,8 +2330,8 @@ def _continuous_cc(
             reason = f'SFZ {target} CC references an invalid curve'
         elif not 0 <= smooth <= 65535:
             reason = f'SFZ {target} CC smoothing must be 0 to 65535 whole milliseconds'
-        elif _number(values.get('stepcc', '0'), f'{target}_stepcc{number}'):
-            reason = f'SFZ {target} CC steps have no verified mapping'
+        elif not isfinite(step) or step < 0:
+            reason = f'SFZ {target} CC step must be finite and nonnegative'
         elif any(
             abs(depth * level) > (6000 if volume else 120000)
             for level in custom_curves.get(curve) or []
@@ -2347,6 +2348,7 @@ def _continuous_cc(
             curve if curve <= 6 else 0,
             custom_curves.get(curve),
             volume=volume,
+            step=step,
         )
         if volume:
             ceiling = gain_ceiling * max(1.0, *(p.amount for p in points))

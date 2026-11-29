@@ -247,7 +247,8 @@ def support_table() -> str:
         '`pitch_cc_response="portable_ramp"` accepts `pitch_onccN` with '
         'the shared MIDI binding, predefined curves 0–6, and integer smoothing '
         'times in milliseconds. It also resolves sparse `<curve>` tables '
-        'for pitch CCs. CC steps retain diagnostics.',
+        'for pitch CCs. Positive depths support CC steps through a held-value '
+        'lookup table.',
         '`volume_cc_response="portable_ramp"` maps `volume_onccN` to dB gain '
         'with the same curves and portable controller ramp.',
         '',

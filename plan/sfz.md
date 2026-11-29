@@ -86,8 +86,9 @@ claim support.
   remains open.
   Live pitch and volume CCs support seven predefined curves, sparse custom
   tables, and portable per-part smoothing. Volume uses dB interpolation and
-  multiplies the other gain terms. CC steps and additional controller
-  destinations remain open.
+  multiplies the other gain terms. CC steps are verified at held MIDI values
+  and use portable interpolation during a ramp. Additional controller
+  destinations and sfizz's within-block CC step timing remain open.
   The shared CC crossfade
   runtime does not specify those rules for other modulation targets.
 - **Articulation history and retirement.** Release-region conditions need

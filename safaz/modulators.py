@@ -1,7 +1,8 @@
 """SFZ modulation signals expressed using portable generator composition."""
 
+from collections.abc import Sequence
 from fractions import Fraction
-from math import ceil, copysign, floor, inf, isfinite, nextafter, prod, sqrt
+from math import ceil, copysign, floor, inf, isfinite, nextafter, prod, sqrt, trunc
 from typing import Literal
 
 from ufor import envelfo, modulation, oscillator, segments
@@ -316,23 +317,49 @@ def cc_fade_points(
 
 
 def controller_points(
-    depth: float, curve: int, levels: list[float] | None = None, *, volume: bool = False
+    depth: float,
+    curve: int,
+    levels: list[float] | None = None,
+    *,
+    volume: bool = False,
+    step: float = 0,
 ) -> list[modulation.Point]:
-    if levels is None:
-        if curve < 4:
-            levels = list(((0.0, 1.0), (-1.0, 1.0), (1.0, 0.0), (1.0, -1.0))[curve])
+    grid = Fraction(repr(step)) if step > 0 and depth > 0 else None
+    factors: Sequence[float | Fraction]
+    if levels is not None:
+        factors = levels
+    elif curve < 4:
+        start, end = ((0, 1), (-1, 1), (1, 0), (1, -1))[curve]
+        if grid is None:
+            factors = [float(start), float(end)]
         else:
-            positions = [i / 127 for i in range(128)]
-            levels = [
-                x * x if curve == 4 else sqrt(x if curve == 5 else 1 - x)
-                for x in positions
-            ]
+            factors = [Fraction(start * (127 - i) + end * i, 127) for i in range(128)]
+    else:
+        positions = [i / 127 for i in range(128)]
+        factors = [
+            x * x if curve == 4 else sqrt(x if curve == 5 else 1 - x) for x in positions
+        ]
+    if grid is None:
+        amounts = [depth * float(v) for v in factors]
+    else:
+        exact_depth = Fraction(repr(depth))
+        amounts = [
+            float(
+                grid
+                * trunc(
+                    exact_depth
+                    * (v if isinstance(v, Fraction) else Fraction(repr(v)))
+                    / grid
+                )
+            )
+            for v in factors
+        ]
     return [
         modulation.Point(
-            input=i / (len(levels) - 1),
-            amount=10 ** (depth * v / 20) if volume else depth * v,
+            input=i / (len(amounts) - 1),
+            amount=10 ** (v / 20) if volume else v,
         )
-        for i, v in enumerate(levels)
+        for i, v in enumerate(amounts)
     ]
 
 

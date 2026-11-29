@@ -458,8 +458,7 @@ Explicit `set_ccN` values override the implicit controller defaults. An
 uninitialized pitch CC starts at zero except for CC 7, 10, and 11, which use
 100/127, 0.5, and 1 respectively. Export preserves the effective curve, depth,
 duration, and MIDI controller. It writes custom tables with explicit indices
-and shares identical tables across regions. Nonzero pitch CC steps retain
-diagnostics.
+and shares identical tables across regions.
 
 `volume_cc_response="portable_ramp"` maps `volume_onccN` and its legacy
 `gain_ccN` spelling to depths from −144 to +48 dB. The same MIDI defaults,
@@ -467,7 +466,13 @@ custom tables, predefined curves, and per-part smoothing apply. Contributions
 add in dB and multiply velocity gain, crossfades, and other amplitude routes.
 The portable ramp interpolates the volume curve in dB before converting to
 linear gain. Export preserves representable curves and smoothing times.
-Nonzero volume CC steps retain diagnostics.
+
+`pitch_stepccN` and `volume_stepccN` truncate the 128 held MIDI levels toward
+zero to a multiple of the step in cents or dB. As in pinned sfizz, the step
+applies only when the modulation depth is positive. The portable ramp
+interpolates those resolved levels in cents or dB. Export writes the
+effective curve table so re-import preserves both the held levels and the
+portable ramp. Pinned sfizz distributes steps within the render block.
 
 ## Live CC layer crossfades
 
