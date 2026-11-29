@@ -375,9 +375,19 @@ its phase, subwaves, delay, and fade, when it also drives another supported
 destination. The same signed depth limits and combined DSP bounds apply.
 Export writes the numbered LFO once with every representable depth.
 
-Pinned sfizz's within-block coefficient smoothing, EQ envelopes,
-controller-driven LFO depths, and native pre-amplitude EQ remain diagnosed
-or open for compatibility work.
+With `flex_envelope_response="portable_linear"`, `egN_eqXfreq`,
+`egN_eqXgain`, and `egN_eqXbw` use up to four fixed voice envelopes with
+up to eight points indexed from zero. Omitted point times and levels are
+zero. Times are 0 through 100 seconds and levels are −1 through 1. The
+sustain point defaults to zero and must have positive duration followed by
+at least one release point. The final release level must be zero. Release
+starts from the current level whether the voice was still approaching
+sustain or already holding it. Export preserves the points, sustain index,
+and shared depths. The portable timing uses continuous segment boundaries.
+
+Pinned sfizz's within-block coefficient smoothing, nonzero envelope shapes,
+controller-driven depths and stages, and native pre-amplitude EQ remain
+diagnosed or open for compatibility work.
 
 ## Amplifier envelope velocity
 

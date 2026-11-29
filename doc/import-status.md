@@ -111,8 +111,11 @@ Numbered LFOs can share an oscillator across EQ frequency, gain,
 bandwidth, and other supported targets. Fixed-phase LFO values agree with
 pinned sfizz. A moving triangle fixture checks windowed RMS against sfizz
 and resumes both enge offline backends sample for sample at the same
-render split. EQ envelopes, controller-driven LFO depths, and sfizz's
-within-block coefficient smoothing remain open.
+render split. Fixed linear EQ envelopes round-trip and release from their
+current level. Pinned sfizz fixtures compare windowed audio before and after
+release while approaching sustain and while holding it. Shaped envelopes,
+controller-driven depths and stages, and sfizz's within-block coefficient
+smoothing remain open.
 Keyboard tracking now imports `fil_keytrack`/`fil_keycenter` and their
 second-filter counterparts through the existing integer-key modulation model.
 The explicit `sfizz_rbj` choice remains required. Tracking is verified over

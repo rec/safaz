@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Literal
 
 import harness
+import mido
 import numpy as np
 import pytest
 import soundfile
@@ -11,7 +12,7 @@ from enge.sample_instrument import (
     prepare,
     prepare_trace,
 )
-from ufor.events import ControlChange, Trigger
+from ufor.events import ControlChange, Release, Trigger
 from ufor.interface import ScoreReference
 
 from safaz.model import SfzMidiBindingRequest
@@ -297,3 +298,86 @@ def test_moving_numbered_eq_lfo_tracks_reference_and_restores(
         np.testing.assert_allclose(
             np.concatenate([first, second]), rendered, rtol=0, atol=1e-12
         )
+
+
+@pytest.mark.parametrize('gate', [240, 960], ids=['before-sustain', 'held'])
+def test_linear_eq_envelope_releases_from_current_level(
+    gate: int, reference_paths: tuple[Path, Path, Path, Path]
+) -> None:
+    _, executable, _, output = reference_paths
+    rate = harness.RATE
+    note = harness.Note(tick=11)
+    case = harness.Case(name='unity', notes=[note], end_tick=2500)
+    folder = output / f'eq-flex-envelope-{gate}'
+    harness.create_inputs(case, folder)
+    performance = folder / 'performance.mid'
+    midi = mido.MidiFile(performance)
+    next(m for m in midi.tracks[0] if m.type == 'note_off').time = gate
+    midi.save(performance)
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        sfz.read_text()
+        + '\nloop_mode=no_loop ampeg_release=0.4 eq1_freq=2300 eq1_bw=1 '
+        'eg1_time0=0.08 eg1_level0=1 eg1_time1=0.2 eg1_level1=0.65 '
+        'eg1_sustain=1 eg1_time2=0.08 eg1_level2=0 '
+        'eg1_eq1freq=300 eg1_eq1bw=0.5 eg1_eq1gain=12\n'
+    )
+    sample = folder / 'a.wav'
+    source = 0.035 * np.sin(2 * np.pi * 2300 * np.arange(rate) / rate)
+    soundfile.write(
+        sample, np.column_stack([source, np.zeros(rate)]), rate, subtype='PCM_16'
+    )
+    decoded = soundfile.read(sample, always_2d=True)[0]
+    compiled = read(
+        sfz,
+        eq_response='sfizz_rbj',
+        flex_envelope_response='portable_linear',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert compiled.complete and compiled.instrument is not None
+    document = compiled.instrument
+    prepared = prepare(document, {document.assets[0].name: decoded})
+    onset = note.tick * 25
+    release = onset + gate * 25
+    actions = prepare_trace(
+        document.body,
+        [
+            Trigger(
+                tick=onset,
+                ordinal=0,
+                part='main',
+                trigger_id='note',
+                key=note.key,
+                pitch_hz=440 * 2 ** ((note.key - 69) / 12),
+            ),
+            Release(tick=release, ordinal=1, part='main', trigger_id='note'),
+        ],
+        seed=0,
+    ).actions
+
+    def rms(audio: np.ndarray) -> np.ndarray:
+        windows = audio[release - 4096 : release + 4096, 0].reshape(-1, 1024)
+        return np.sqrt(np.mean(windows**2, axis=1))
+
+    reference = rms(harness.render_reference(executable, folder, 256))
+    assert reference[3] > 2 * reference[-1]
+    for backend in ('numpy', 'native'):
+        rendered = OfflineSampler(prepared, backend).advance(actions, 0, rate)
+        soundfile.write(folder / f'{backend}.wav', rendered, rate, subtype='FLOAT')
+        np.testing.assert_allclose(
+            rms(rendered * harness.MASTER_GAIN), reference, rtol=0.03, atol=0.0003
+        )
+        split = release + 1513
+        sampler = OfflineSampler(prepared, backend)
+        sampler.advance(actions, 0, split)
+        snapshot = SamplerSnapshot.model_validate_json(
+            sampler.snapshot().model_dump_json()
+        )
+        second = sampler.advance([], split, rate)
+        restored = OfflineSampler(prepared, backend)
+        restored.restore(snapshot)
+        np.testing.assert_array_equal(restored.advance([], split, rate), second)

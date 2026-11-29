@@ -32,6 +32,7 @@ from .filters import (
     inverse_value,
     nearby_values,
 )
+from .flex_envelope import flex_eq_export
 from .model import (
     InstrumentLocation,
     Opcode,
@@ -1458,6 +1459,12 @@ def _eq_opcodes(
                     if lfo is None:
                         continue
                     opcodes, reference = lfo
+                    field_generators.add(reference)
+                elif route.source.startswith('flex-envelope-'):
+                    exported = flex_eq_export(slot, route, f'eq{index}{name}')
+                    if exported is None:
+                        continue
+                    opcodes, reference = exported
                     field_generators.add(reference)
                 else:
                     opcodes = _continuous_cc_export(

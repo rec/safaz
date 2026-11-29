@@ -25,6 +25,7 @@ from .registry import (
     CONTROLLER_CROSSFADE,
     CONTROLLER_TRIGGER,
     EQUALIZER_BAND,
+    FLEX_ENVELOPE,
     INITIAL_CONTROLLER,
     NUMBERED_LFO,
     OPCODE_ALIASES,
@@ -314,6 +315,7 @@ def _parse(
             or CONTROLLER_TRIGGER.fullmatch(canonical)
             or CONTROLLER_CROSSFADE.fullmatch(canonical)
             or NUMBERED_LFO.fullmatch(canonical)
+            or FLEX_ENVELOPE.fullmatch(canonical)
             or CONTINUOUS_CC.fullmatch(canonical)
             or (
                 EQUALIZER_BAND.fullmatch(canonical) and not canonical.startswith('eqN_')

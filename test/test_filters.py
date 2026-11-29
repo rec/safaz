@@ -17,6 +17,7 @@ from ufor.samples.metadata import AudioMetadata
 from ufor.time import Rate, Timebase
 
 from safaz import compiler, exporter, parser, registry
+from safaz.flex_envelope import FlexEnvelopeResponse
 from safaz.model import SfzCompileResult, SfzLocation, SfzMidiBindingRequest
 from safaz.modulators import EqLfoResponse, FilterLfoResponse, LfoResponse
 
@@ -1917,6 +1918,34 @@ def test_eq_numbered_lfo_shares_waveform_and_round_trips_with_velocity() -> None
     assert unsupported.instrument.body.slots[0] == slot
 
 
+def test_linear_eq_envelope_round_trips_shared_held_and_release_stages() -> None:
+    text = (
+        '<global> eg1_time0=0 eg1_level0=0.1 eg1_time1=0.05 eg1_level1=1 '
+        'eg1_time2=0.2 eg1_level2=0.6 eg1_sustain=2 eg1_time3=0.1 eg1_level3=0 '
+        'eg1_eq1freq=500 eg1_eq1gain=10\n'
+        '<region> sample=audio/glass.wav eq1_freq=2000 eg1_eq1bw=0.5'
+    )
+    options = {'eq_response': 'sfizz_rbj', 'flex_envelope_response': 'portable_linear'}
+    result = _compile(text, **options)
+    assert result.complete and result.instrument is not None
+    slot = result.instrument.body.slots[0]
+    assert list(slot.envelfos) == ['flex-envelope-1']
+    assert slot.bindings[-1] == processing.GeneratorBinding(
+        name='flex-envelope-1',
+        reference='flex-envelope-1',
+        release_timing=processing.ReleaseTiming.voice,
+    )
+    exported = exporter.write(result.instrument)
+    assert exported.complete, exported.unimplemented
+    assert exported.contents.count('eg1_sustain=2') == 1
+    restored = _compile(exported.contents, **options)
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[0] == slot
+    unsupported = _compile(text + ' eg1_shape1=1', **options)
+    assert unsupported.instrument is not None and not unsupported.complete
+    assert not unsupported.instrument.body.slots[0].envelfos
+
+
 def _compile(
     text: str,
     filter_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
@@ -1924,6 +1953,7 @@ def _compile(
     filter_lfo_response: FilterLfoResponse = 'diagnose',
     eq_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
     eq_lfo_response: EqLfoResponse = 'diagnose',
+    flex_envelope_response: FlexEnvelopeResponse = 'diagnose',
     eq_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     pitch_lfo_response: LfoResponse = 'diagnose',
     amplitude_lfo_response: LfoResponse = 'diagnose',
@@ -1955,5 +1985,6 @@ def _compile(
         midi_binding=midi_binding,
         eq_response=eq_response,
         eq_lfo_response=eq_lfo_response,
+        flex_envelope_response=flex_envelope_response,
         eq_cc_response=eq_cc_response,
     )

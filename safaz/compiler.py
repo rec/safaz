@@ -41,6 +41,7 @@ from .filters import (
     eq_resonance,
     eq_velocity_in_range,
 )
+from .flex_envelope import FlexEnvelopeResponse, flex_eq_envelopes
 from .model import (
     ParsedOpcode,
     ParsedRegion,
@@ -108,6 +109,7 @@ def compile_instrument(
     filter_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
     eq_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
     eq_lfo_response: EqLfoResponse = 'diagnose',
+    flex_envelope_response: FlexEnvelopeResponse = 'diagnose',
     filter_lfo_response: FilterLfoResponse = 'diagnose',
     filter_envelope_response: Literal['diagnose', 'portable_exponential'] = 'diagnose',
     pitch_lfo_response: LfoResponse = 'diagnose',
@@ -134,6 +136,10 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ EQ response: {eq_response}')
     if eq_lfo_response not in ('diagnose', 'sfizz_waveforms', 'portable_seeded'):
         raise ValueError(f'Unknown SFZ EQ LFO response: {eq_lfo_response}')
+    if flex_envelope_response not in ('diagnose', 'portable_linear'):
+        raise ValueError(
+            f'Unknown SFZ flexible envelope response: {flex_envelope_response}'
+        )
     if filter_lfo_response not in (
         'diagnose',
         'sfizz_triangle',
@@ -298,6 +304,7 @@ def compile_instrument(
                 filter_response,
                 eq_response,
                 eq_lfo_response,
+                flex_envelope_response,
                 filter_lfo_response,
                 filter_envelope_response,
                 pitch_lfo_response,
@@ -763,6 +770,7 @@ def _slot(
     filter_response: Literal['diagnose', 'sfizz_rbj'],
     eq_response: Literal['diagnose', 'sfizz_rbj'],
     eq_lfo_response: EqLfoResponse,
+    flex_envelope_response: FlexEnvelopeResponse,
     filter_lfo_response: FilterLfoResponse,
     filter_envelope_response: Literal['diagnose', 'portable_exponential'],
     pitch_lfo_response: LfoResponse,
@@ -1026,6 +1034,9 @@ def _slot(
         {f.name for f in filters},
         unimplemented,
     )
+    ordinary_attack = (
+        control_trigger is None and values.get('trigger', 'attack') == 'attack'
+    )
     numbered = numbered_lfos(
         region.opcodes,
         pitch_lfo_response,
@@ -1033,7 +1044,7 @@ def _slot(
         filter_lfo_response,
         eq_lfo_response,
         output_rate,
-        control_trigger is None and values.get('trigger', 'attack') == 'attack',
+        ordinary_attack,
         unimplemented,
     )
     eq_modulators = [
@@ -1065,6 +1076,10 @@ def _slot(
                     ),
                 )
             )
+    flex_bodies, flex_routes = flex_eq_envelopes(
+        region.opcodes, flex_envelope_response, ordinary_attack, unimplemented
+    )
+    eq_modulators.extend(flex_routes)
     equalizer, equalizer_parameters, eq_routes = _equalizer(
         declarations, output_rate, eq_response, eq_modulators, unimplemented
     )
@@ -1115,6 +1130,24 @@ def _slot(
             bindings.append(processing.EventBinding(name='velocity', kind='velocity'))
         parameters.extend(equalizer_parameters)
         routes.extend(eq_routes)
+    eq_sources = {r.source for r in eq_routes}
+    for name, body in flex_bodies.items():
+        if name not in eq_sources:
+            continue
+        generators[name] = body
+        sources.append(
+            modulation.Source(
+                name=name,
+                scope='voice',
+                minimum=-1 if body.polarity == 'bipolar' else 0,
+                maximum=1,
+            )
+        )
+        bindings.append(
+            processing.GeneratorBinding(
+                name=name, reference=name, release_timing=processing.ReleaseTiming.voice
+            )
+        )
     for parameter_name, base, amount in _velocity_envelope_times(values, slot_envelope):
         if not any(source.name == 'velocity' for source in sources):
             sources.append(
@@ -1374,7 +1407,6 @@ def _slot(
             )
         )
     gain_modulated = False
-    eq_sources = {r.source for r in eq_routes}
     for number, extent, depths, oscillator in numbered:
         source = f'numbered-lfo-{number}'
         if (
