@@ -49,6 +49,28 @@ def test_static_equalizer_uses_digital_bandwidth_and_round_trips(rate: int) -> N
     assert restored.instrument.body.slots[0].processing == settings
 
 
+def test_static_equalizer_round_trips_effective_dsp_limits() -> None:
+    compiled = _compile(
+        '<region> sample=audio/glass.wav eq1_freq=2500 eq1_bw=0.001 eq1_gain=96 '
+        'eq2_freq=20000 eq2_bw=4 eq2_gain=-9',
+        eq_response='sfizz_rbj',
+    )
+    assert compiled.complete and compiled.instrument is not None
+    settings = compiled.instrument.body.slots[0].processing
+    first, second = settings.equalizer
+    omega = tau * 2500 / 48000
+    assert first.gain_db == 60
+    assert first.resonance == pytest.approx(
+        1 / (2 * sinh(log(2) * 0.01 * omega / (2 * sin(omega))))
+    )
+    assert second.resonance == 0.001
+    exported = exporter.write(compiled.instrument)
+    assert exported.complete, exported.unimplemented
+    restored = _compile(exported.contents, eq_response='sfizz_rbj')
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[0].processing == settings
+
+
 @pytest.mark.parametrize(
     ('settings', 'response', 'message'),
     [

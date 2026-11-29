@@ -100,3 +100,36 @@ def test_static_eq_matches_pinned_reference_at_center_and_both_sides(
     np.testing.assert_allclose(
         reference_amplitudes, expected, rtol=0, atol=2 * harness.PCM_ERROR
     )
+
+
+@pytest.mark.parametrize(
+    ('authored_band', 'effective_band', 'frequency', 'amplitude'),
+    [
+        ('eq1_gain=96 eq1_bw=0.001', 'eq1_gain=60 eq1_bw=0.01', 2500, 0.0004),
+        ('eq1_gain=-9 eq1_bw=4', 'eq1_gain=-9 eq1_bw=3.99', 20000, 0.25),
+    ],
+)
+def test_pinned_eq_clamps_gain_bandwidth_and_q(
+    authored_band: str,
+    effective_band: str,
+    frequency: int,
+    amplitude: float,
+    reference_paths: tuple[Path, Path, Path, Path],
+) -> None:
+    _, executable, _, output = reference_paths
+    rate = harness.RATE
+    note = harness.Note(tick=11)
+    case = harness.Case(name='unity', notes=[note], end_tick=6000, source_channels=1)
+    source = amplitude * np.sin(np.arange(rate) * (2 * np.pi * frequency / rate))
+    rendered: list[np.ndarray] = []
+    for name, band in (('authored', authored_band), ('effective', effective_band)):
+        folder = output / f'eq-dsp-limits-{frequency}-{name}'
+        harness.create_inputs(case, folder)
+        soundfile.write(folder / 'a.wav', source, rate, subtype='PCM_16')
+        sfz = folder / 'instrument.sfz'
+        sfz.write_text(sfz.read_text() + f'\neq1_freq={frequency} {band}\n')
+        audio = harness.render_reference(executable, folder, 256)
+        onset = note.tick * 25
+        rendered.append(audio[onset : onset + 8000])
+    assert np.max(np.abs(rendered[0])) > 2 * harness.PCM_ERROR
+    np.testing.assert_array_equal(*rendered)

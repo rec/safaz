@@ -21,6 +21,7 @@ from ufor.streams import AudioType
 
 from .filter_envelope import filter_envelope_values
 from .filters import (
+    EQ_MAX_GAIN_DB,
     FILTER_RESPONSES,
     cutoff_limit,
     eq_bandwidth,
@@ -1367,7 +1368,7 @@ def _eq_opcodes(
             index > 3
             or order != processing.FilterOrder.after_amplitude
             or bandwidth is None
-            or not -96 <= band.gain_db <= 96
+            or not -96 <= band.gain_db <= EQ_MAX_GAIN_DB
         ):
             _issue(
                 issues,

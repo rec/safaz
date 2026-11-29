@@ -32,7 +32,7 @@ from ufor.streams import AudioType
 from ufor.time import Rate, Timebase
 
 from .filter_envelope import filter_envelope
-from .filters import FILTER_RESPONSES, cutoff_limit, eq_resonance
+from .filters import EQ_MAX_GAIN_DB, FILTER_RESPONSES, cutoff_limit, eq_resonance
 from .model import (
     ParsedOpcode,
     ParsedRegion,
@@ -1771,15 +1771,13 @@ def _equalizer(
             continue
         elif not 1 <= frequency <= cutoff_limit(rate):
             reason = 'SFZ equalizer frequency is outside the verified output-rate range'
-        elif not (resonance := eq_resonance(frequency, bandwidth, rate)):
-            reason = 'SFZ equalizer bandwidth does not yield a positive finite Q'
         else:
             result.append(
                 processing.EqualizerBand(
                     name=f'sfz-eq-{index}',
                     frequency_hz=frequency,
-                    gain_db=gain,
-                    resonance=resonance,
+                    gain_db=min(EQ_MAX_GAIN_DB, gain),
+                    resonance=eq_resonance(frequency, bandwidth, rate),
                 )
             )
         if reason is not None:

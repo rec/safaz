@@ -335,8 +335,10 @@ Pinned sfizz fills a leading run of zero or omitted frequencies with
 50, 500, and 5,000 Hz. A subsequent active band with no positive frequency
 retains a diagnostic.
 
-The compiler maps octave bandwidth to the digital Q at the declared output
-rate. The peaking stage follows amplitude and the resonant filter cascade.
+The compiler applies pinned sfizz's DSP limits of 60 dB maximum gain,
+0.01 octaves minimum bandwidth, and a digital Q of at least 0.001. It
+calculates Q at the declared output rate. The peaking stage follows amplitude
+and the resonant filter cascade.
 Export writes explicit frequencies and recovers bandwidth from the native Q
 at the same rate. Shelves, note and CC modulation, and native pre-amplitude
 EQ retain diagnostics.

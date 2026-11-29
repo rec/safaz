@@ -15,19 +15,19 @@ def eq_resonance(frequency: float, bandwidth: float, rate: float) -> float:
     omega = tau * frequency / rate
     scale = log(2) * omega / (2 * sin(omega))
     try:
-        return 1 / (2 * sinh(scale * bandwidth))
+        return max(0.001, 1 / (2 * sinh(scale * max(0.01, bandwidth))))
     except OverflowError:
-        return 0
+        return 0.001
 
 
 def eq_bandwidth(frequency: float, resonance: float, rate: float) -> float | None:
     omega = tau * frequency / rate
     scale = log(2) * omega / (2 * sin(omega))
     return inverse_value(
-        asinh(0.5 / resonance) / scale,
+        min(4, max(0.01, asinh(0.5 / resonance) / scale)),
         lambda value: eq_resonance(frequency, value, rate),
         resonance,
-        0.001,
+        0.01,
         4,
     )
 
@@ -54,6 +54,9 @@ def inverse_value(
         ),
         None,
     )
+
+
+EQ_MAX_GAIN_DB = 60
 
 
 FILTER_RESPONSES = {
