@@ -11,9 +11,10 @@ are implemented. Their contract and historical rollout are in
 1. Investigate retained signed waveform and block-repeatability failures.
    Native/authored agreement and matching failure counts do not establish
    sfizz equivalence or identify which implementation is responsible.
-2. Isolate remaining residuals for both first-filter LFO profiles. The
-   parabolic profile uses the pinned player's waveform equation, and the
-   triangle profile retains its original convention.
+2. Isolate LFO phase and time-varying filter coefficients in the remaining
+   first-filter LFO residual. The constant-cutoff probe accounts for the
+   pinned player's onset and repeated source sample across three block sizes.
+   The two waveform profiles still differ in the modulated comparison.
 3. Wait for the user's human review before reporting the packaged intermittent
    sfizz cutoff upstream. The reproducer is committed under
    `reference_test/reproducers/sfizz-preload-cutoff/`.

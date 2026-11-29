@@ -1975,3 +1975,21 @@ starts and ends both notes one frame earlier. Unshifted comparisons show
 budget remains unchanged, and the fixture reports the disagreement using
 the suite's named expected-failure policy. The observed frame difference
 does not establish the cause of the entire residual.
+
+The [onset and source-traversal experiment](test_filter_lfo_residual.py)
+compares the first 8,192 source frames with blocks of 64, 256 and 257. The
+audited fmidi clock gives frame 274 for the note authored at 275, and sfizz
+repeats one source sample after the first voice block, at frames 320, 512
+and 514 respectively. Predicting both events from the client and voice
+rules gives a constant-cutoff peak error of `4.612e-5` for all three blocks,
+within the existing `6.304e-5` limit.
+
+With the same onset and traversal, the independently authored parabolic
+profile leaves a peak residual of `0.001145`–`0.001148`, versus `0.015059`
+for the triangle profile. Before accounting for those two events, the
+parabolic residual is `0.005692` with blocks of 64 and `0.011085` with blocks
+of 256 and 257. The constant-cutoff control isolates a remaining difference
+in the modulated path. A comparison of pinned sfizz's LFO output and filter
+response is needed to quantify the contributions of oscillator phase and
+time-varying coefficients separately. The full signed comparisons retain
+their original clocks, inputs and limits.
