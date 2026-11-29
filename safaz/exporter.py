@@ -1916,17 +1916,25 @@ def _pitch_bend_export(
     if (
         control is None
         or slot.trigger != enums.TriggerKind.start
-        or processing.ControlBinding(name=route.source, control=control, smoothing=0)
-        not in slot.bindings
+        or slot.control_trigger is not None
         or modulation.Source(name=route.source, scope='part', minimum=-1, maximum=1)
         not in slot.modulation.sources
         or [p.input for p in route.points] != [-1, -8191 / 8192, 0, 1]
     ):
         return None
+    binding = next((b for b in slot.bindings if b.name == route.source), None)
+    if not isinstance(binding, processing.ControlBinding) or binding.control != control:
+        return None
+    milliseconds = 1000 * binding.smoothing
+    if milliseconds.denominator != 1 or not 0 <= milliseconds <= 65535:
+        return None
     down, plateau, center, up = (p.amount for p in route.points)
     if down != plateau or center or max(abs(up), abs(down)) > 12000:
         return None
-    return {'bend_down': _number_text(down), 'bend_up': _number_text(up)}
+    values = {'bend_down': _number_text(down), 'bend_up': _number_text(up)}
+    if milliseconds:
+        values['bend_smooth'] = str(milliseconds.numerator)
+    return values
 
 
 def _event_source(

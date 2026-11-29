@@ -35,7 +35,9 @@ def read(
     filter_envelope_response: Literal['diagnose', 'portable_exponential'] = 'diagnose',
     pitch_lfo_response: LfoResponse = 'diagnose',
     amplitude_lfo_response: LfoResponse = 'diagnose',
-    pitch_bend_response: Literal['diagnose', 'sfizz_symmetric'] = 'diagnose',
+    pitch_bend_response: Literal[
+        'diagnose', 'sfizz_symmetric', 'portable_ramp'
+    ] = 'diagnose',
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
     cc_crossfade_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     midi_binding: SfzMidiBindingRequest | None = None,

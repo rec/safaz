@@ -6,6 +6,7 @@ from envelfo import patch
 from envelfo.runtime import envelfo_at, initial_envelfo
 from ufor import envelfo, modulation
 from ufor.interface import ScoreReference
+from ufor.samples import processing
 from ufor.samples.metadata import AudioMetadata
 from ufor.time import Rate, Timebase
 
@@ -18,7 +19,7 @@ def compile_modulation(
     pitch: Literal['diagnose', 'sfizz_parabolic'] = 'sfizz_parabolic',
     amplitude: Literal['diagnose', 'sfizz_parabolic'] = 'sfizz_parabolic',
     midi: bool = False,
-    bend: Literal['diagnose', 'sfizz_symmetric'] = 'sfizz_symmetric',
+    bend: Literal['diagnose', 'sfizz_symmetric', 'portable_ramp'] = 'sfizz_symmetric',
     document: bool = False,
 ) -> SfzCompileResult:
     return compiler.compile_instrument(
@@ -74,6 +75,30 @@ def test_pitch_and_amplitude_lfos_export_and_round_trip(velocity: int) -> None:
     assert after.bindings == before.bindings
     assert after.modulation == before.modulation
     assert restored.binding == original.binding
+
+
+@pytest.mark.parametrize('milliseconds', [1, 65535])
+def test_smoothed_pitch_bend_preserves_the_authored_ramp_on_round_trip(
+    milliseconds: int,
+) -> None:
+    original = compile_modulation(
+        f'bend_up=1200 bend_down=-300 bend_smooth={milliseconds}',
+        midi=True,
+        bend='portable_ramp',
+    )
+    assert original.complete and original.instrument is not None
+    slot = original.instrument.body.slots[0]
+    binding = next(b for b in slot.bindings if b.name == 'pitch-bend')
+    assert isinstance(binding, processing.ControlBinding)
+    assert binding.smoothing == Fraction(milliseconds, 1000)
+    exported = exporter.write(original.instrument, midi_binding=original.binding)
+    assert exported.complete, exported.unimplemented
+    restored = compile_modulation(
+        exported.contents, document=True, midi=True, bend='portable_ramp'
+    )
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[0].bindings == slot.bindings
+    assert restored.instrument.body.slots[0].modulation == slot.modulation
 
 
 @pytest.mark.parametrize('depth', [-1200, 333.5, 1200])

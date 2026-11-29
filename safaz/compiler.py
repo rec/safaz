@@ -90,7 +90,9 @@ def compile_instrument(
     filter_envelope_response: Literal['diagnose', 'portable_exponential'] = 'diagnose',
     pitch_lfo_response: LfoResponse = 'diagnose',
     amplitude_lfo_response: LfoResponse = 'diagnose',
-    pitch_bend_response: Literal['diagnose', 'sfizz_symmetric'] = 'diagnose',
+    pitch_bend_response: Literal[
+        'diagnose', 'sfizz_symmetric', 'portable_ramp'
+    ] = 'diagnose',
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
     cc_crossfade_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     midi_binding: SfzMidiBindingRequest | None = None,
@@ -132,7 +134,7 @@ def compile_instrument(
         raise ValueError(
             f'Unknown SFZ amplitude LFO response: {amplitude_lfo_response}'
         )
-    if pitch_bend_response not in ('diagnose', 'sfizz_symmetric'):
+    if pitch_bend_response not in ('diagnose', 'sfizz_symmetric', 'portable_ramp'):
         raise ValueError(f'Unknown SFZ pitch bend response: {pitch_bend_response}')
     if variation_response not in ('diagnose', 'portable_seeded'):
         raise ValueError(f'Unknown SFZ variation response: {variation_response}')
@@ -627,7 +629,7 @@ def _slot(
     pitch_lfo_response: LfoResponse,
     amplitude_lfo_response: LfoResponse,
     midi_available: bool,
-    pitch_bend_response: Literal['diagnose', 'sfizz_symmetric'],
+    pitch_bend_response: Literal['diagnose', 'sfizz_symmetric', 'portable_ramp'],
     variation_response: Literal['diagnose', 'portable_seeded'],
     cc_crossfade_response: Literal['diagnose', 'portable_ramp'],
 ) -> tuple[SampleSlot, playback.Slice] | None:
@@ -1241,15 +1243,16 @@ def _slot(
         pitch_bend_response,
         unimplemented,
     ):
+        route, smoothing = bend
         sources.append(
             modulation.Source(name='pitch-bend', scope='part', minimum=-1, maximum=1)
         )
         bindings.append(
             processing.ControlBinding(
-                name='pitch-bend', control='pitch-bend', smoothing=Fraction(0)
+                name='pitch-bend', control='pitch-bend', smoothing=smoothing
             )
         )
-        routes.append(bend)
+        routes.append(route)
     pitch_routes = [r for r in routes if r.target.parameter == 'tuning_cents']
     if pitch_routes:
         parameters.append(
@@ -2094,9 +2097,9 @@ def _pitch_bend(
     declarations: dict[str, ParsedOpcode],
     midi_available: bool,
     control_triggered: bool,
-    response: Literal['diagnose', 'sfizz_symmetric'],
+    response: Literal['diagnose', 'sfizz_symmetric', 'portable_ramp'],
     unimplemented: list[UnimplementedFeature],
-) -> modulation.Route | None:
+) -> tuple[modulation.Route, Fraction] | None:
     names = [
         n for n in ('bend_up', 'bend_down', 'bend_step', 'bend_smooth') if n in values
     ]
@@ -2105,12 +2108,19 @@ def _pitch_bend(
     up = _number(values.get('bend_up', '200'), 'bend_up')
     down = _number(values.get('bend_down', '-200'), 'bend_down')
     step = _number(values.get('bend_step', '1'), 'bend_step')
-    smooth = _number(values.get('bend_smooth', '0'), 'bend_smooth')
+    try:
+        smooth = int(values.get('bend_smooth', '0'))
+    except ValueError:
+        smooth = -1
     reason = None
     if not -12000 <= up <= 12000 or not -12000 <= down <= 12000:
         reason = 'SFZ pitch bend is outside the verified -12000 to 12000 cents range'
-    elif step != 1 or smooth != 0:
-        reason = 'SFZ stepped or smoothed pitch bend has no verified native equivalent'
+    elif step != 1:
+        reason = 'SFZ stepped pitch bend has no verified native equivalent'
+    elif not 0 <= smooth <= 65535:
+        reason = 'SFZ bend smoothing must be an integer from 0 to 65535 milliseconds'
+    elif smooth and response != 'portable_ramp':
+        reason = 'SFZ bend smoothing requires pitch_bend_response="portable_ramp"'
     elif not midi_available:
         reason = 'SFZ pitch bend requires a shared MIDI channel binding request'
     elif response == 'diagnose':
@@ -2124,7 +2134,7 @@ def _pitch_bend(
         for name in names:
             _add_unimplemented(unimplemented, declarations[name], reason)
         return None
-    return modulation.Route(
+    route = modulation.Route(
         name='pitch-bend',
         source='pitch-bend',
         target=modulation.Target(name='processing', parameter='tuning_cents'),
@@ -2137,6 +2147,7 @@ def _pitch_bend(
             modulation.Point(input=1, amount=up),
         ],
     )
+    return route, Fraction(smooth, 1000)
 
 
 def _velocity_modulation(values: dict[str, str]) -> modulation.Route | None:

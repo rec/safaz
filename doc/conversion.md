@@ -423,6 +423,15 @@ Pass the corresponding `PerformanceBindingScore` as
 pitch-bend curve. One contiguous channel range and unscaled inputs are
 required. Without the binding, named controls retain diagnostics.
 
+Use `pitch_bend_response="sfizz_symmetric"` for unsmoothed bend or
+`"portable_ramp"` for `bend_smooth` from 0 to 65535 milliseconds.
+The portable profile linearly ramps wheel position from its current value to the
+new target, independently in each part. Each region applies its signed
+`bend_up` and `bend_down` depths to the ramped position. Pinned sfizz first
+converts wheel position to cents and smooths its block-interpolated pitch
+envelope. Export preserves the portable ramp duration in `bend_smooth`.
+Stepped bend still receives a diagnostic.
+
 ## Live CC layer crossfades
 
 `xfin_loccN`/`xfin_hiccN` and `xfout_loccN`/`xfout_hiccN` can
