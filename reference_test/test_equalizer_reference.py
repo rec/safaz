@@ -4,8 +4,13 @@ import harness
 import numpy as np
 import pytest
 import soundfile
-from enge.sample_instrument import OfflineSampler, prepare, prepare_trace
-from ufor.events import Trigger
+from enge.sample_instrument import (
+    OfflineSampler,
+    SamplerSnapshot,
+    prepare,
+    prepare_trace,
+)
+from ufor.events import ControlChange, Trigger
 from ufor.interface import ScoreReference
 
 from safaz.model import SfzMidiBindingRequest
@@ -14,11 +19,14 @@ from safaz.reader import read
 
 @pytest.mark.parametrize('gain_db', [-12, 0, 9])
 @pytest.mark.parametrize('response_type', ['peak', 'lshelf', 'hshelf'])
-@pytest.mark.parametrize('velocity', [127, 64])
+@pytest.mark.parametrize(
+    ('velocity', 'use_cc'), [(127, False), (64, False), (64, True)]
+)
 def test_eq_matches_pinned_reference_at_center_and_both_sides(
     gain_db: int,
     response_type: str,
     velocity: int,
+    use_cc: bool,
     reference_paths: tuple[Path, Path, Path, Path],
 ) -> None:
     _, executable, _, output = reference_paths
@@ -26,18 +34,30 @@ def test_eq_matches_pinned_reference_at_center_and_both_sides(
     case = harness.Case(
         name='unity', notes=[harness.Note(tick=11, velocity=velocity)], end_tick=6000
     )
-    folder = output / f'eq-{response_type}-{gain_db}-{velocity}'
+    folder = output / f'eq-{response_type}-{gain_db}-{velocity}-cc-{use_cc}'
     harness.create_inputs(case, folder)
     sfz = folder / 'instrument.sfz'
     settings = f'eq1_freq=2500 eq1_bw=1.5 eq1_gain={gain_db} eq1_type={response_type}'
     effective_center, effective_gain = 2500.0, float(gain_db)
+    effective_width = 1.5
     if velocity == 64:
         settings += ' eq1_veltofreq=1800 eq1_veltogain=-6 amp_veltrack=0'
         effective_center += 1800 * velocity / 127
         effective_gain -= 6 * velocity / 127
+    if use_cc:
+        settings += (
+            ' eq1_freq_oncc1=900 eq1_gain_oncc1=15 eq1_bw_oncc1=0.75'
+            ' eq1_bw_curvecc1=2 eq1_freq_smoothcc1=8 eq1_gain_smoothcc1=8'
+            ' eq1_bw_smoothcc1=8\n<control> set_cc1=63'
+        )
+        effective_center += 900 * 63 / 127
+        effective_gain += 15 * 63 / 127
+        effective_width += 0.75 * 64 / 127
     sfz.write_text(sfz.read_text() + f'\n{settings}\n')
     center = 2 * np.pi * effective_center / rate
-    half_inverse_q = np.sinh(np.log(2) * 1.5 * center / (2 * np.sin(center)))
+    half_inverse_q = np.sinh(
+        np.log(2) * effective_width * center / (2 * np.sin(center))
+    )
     edge_ratio = np.hypot(1, half_inverse_q) + half_inverse_q
     phases = 2 * np.arctan(
         np.tan(center / 2) * np.array([1 / edge_ratio, 1, edge_ratio])
@@ -52,6 +72,7 @@ def test_eq_matches_pinned_reference_at_center_and_both_sides(
     compiled = read(
         sfz,
         eq_response='sfizz_rbj',
+        eq_cc_response='portable_ramp' if use_cc else 'diagnose',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -62,7 +83,7 @@ def test_eq_matches_pinned_reference_at_center_and_both_sides(
     document = compiled.instrument
     prepared = prepare(document, {'asset-1': decoded})
     onset = 11 * 25
-    events = [
+    events: list[Trigger | ControlChange] = [
         Trigger(
             tick=onset,
             ordinal=0,
@@ -73,6 +94,17 @@ def test_eq_matches_pinned_reference_at_center_and_both_sides(
             pitch_hz=440 * 2 ** ((60 - 69) / 12),
         )
     ]
+    if use_cc:
+        events.append(
+            ControlChange(
+                tick=16_000,
+                ordinal=1,
+                control='cc-1',
+                part='main',
+                scope='part',
+                value=0.0,
+            )
+        )
     actions = prepare_trace(document.body, events, seed=0).actions
     response_window = slice(4096, 7936)
     window_phases = np.arange(3840)[:, None] * phases
@@ -105,6 +137,26 @@ def test_eq_matches_pinned_reference_at_center_and_both_sides(
     window = slice(onset + 4096, onset + 7936)
     for backend in ('native', 'numpy'):
         rendered = OfflineSampler(prepared, backend).advance(actions, 0, rate)
+        if use_cc:
+            split = 16_107
+            sampler = OfflineSampler(prepared, backend)
+            first = sampler.advance(actions, 0, split)
+            saved = SamplerSnapshot.model_validate_json(
+                sampler.snapshot().model_dump_json()
+            )
+            sampler = OfflineSampler(prepared, backend)
+            sampler.restore(saved)
+            recovered = np.concatenate([first, sampler.advance([], split, rate)])
+            np.testing.assert_array_equal(recovered, rendered)
+            assert (
+                np.max(
+                    np.abs(
+                        amplitudes(rendered[20_000:23_840, 0])
+                        - amplitudes(rendered[window, 0])
+                    )
+                )
+                > harness.PCM_ERROR
+            )
         soundfile.write(folder / f'{backend}.wav', rendered, rate, subtype='FLOAT')
         np.testing.assert_allclose(
             amplitudes(rendered[window, 0] * harness.MASTER_GAIN),

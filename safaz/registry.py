@@ -29,7 +29,11 @@ def opcode_support(name: str) -> tuple[Support, str | None, str | None]:
     version, category = entry if entry is not None else (None, None)
     continuous_cc = (
         CONTINUOUS_CC.fullmatch(
-            canonical[:-1] + '0' if canonical.endswith('N') else canonical
+            'eq1_' + canonical[4:-1] + '0'
+            if canonical.startswith('eqN_') and canonical.endswith('X')
+            else canonical[:-1] + '0'
+            if canonical.endswith('N')
+            else canonical
         )
         is not None
     )
@@ -177,7 +181,10 @@ def support_table() -> str:
         'Static peaking and shelf EQ require `eq_response="sfizz_rbj"`. Up to '
         'three ordered bands use digital octave-bandwidth correction and run '
         'after the amplitude envelope and resonant filters. Frequency and gain '
-        'can latch from velocity. Live EQ modulation remains diagnosed. '
+        'can latch from velocity. With `eq_cc_response="portable_ramp"` and a MIDI '
+        'binding, CCs add live frequency, gain, and width within the combined EQ '
+        'bounds. Export preserves effective curves and smoothing. EQ LFOs and '
+        'envelopes remain diagnosed. '
         'Export recovers representable widths at the same rate. '
         'Basic first-filter LFOs additionally require '
         '`filter_lfo_response="sfizz_parabolic"` or `"sfizz_triangle"`. Fixed '
@@ -521,7 +528,7 @@ CONTROLLER_CONDITION = re.compile(r'(lo|hi)cc(\d+)')
 CONTROLLER_TRIGGER = re.compile(r'(on_lo|on_hi)cc(\d+)')
 CONTROLLER_CROSSFADE = re.compile(r'(xf(?:in|out)_(?:lo|hi))cc(\d+)')
 CONTINUOUS_CC = re.compile(
-    r'(pitch|tune|volume|gain|cutoff[12]?|resonance[12]?)_'
+    r'(pitch|tune|volume|gain|cutoff[12]?|resonance[12]?|eq[123]_(?:freq|gain|bw))_'
     r'(oncc|cc|curvecc|smoothcc|stepcc)(\d+)'
 )
 CONTINUOUS_CC_ALIASES = {

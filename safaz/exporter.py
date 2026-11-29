@@ -21,11 +21,13 @@ from ufor.streams import AudioType
 
 from .filter_envelope import filter_envelope_values
 from .filters import (
+    EQ_CC_FIELDS,
     EQ_MAX_GAIN_DB,
     EQ_RESPONSES,
     FILTER_RESPONSES,
     cutoff_limit,
     eq_bandwidth,
+    eq_parameters,
     eq_resonance,
     eq_velocity_in_range,
     inverse_value,
@@ -405,7 +407,9 @@ def _region(
         document, slot, path, issues, controllers, curves
     )
     opcodes.extend(filters)
-    equalizer, eq_routes = _eq_opcodes(document, slot, path, issues)
+    equalizer, eq_routes = _eq_opcodes(
+        document, slot, path, issues, controllers, curves
+    )
     opcodes.extend(equalizer)
     opcodes.extend(
         o
@@ -459,7 +463,7 @@ def _diagnose_omitted_slot(
             local,
             'One SFZ pan opcode cannot distinguish simultaneous pan and balance',
         )
-    _, eq_routes = _eq_opcodes(document, slot, path, issues)
+    _, eq_routes = _eq_opcodes(document, slot, path, issues, controllers, {})
     _, envelope_routes = _envelope_opcodes(document, slot, path, issues)
     _, filter_routes, generators = _filter_opcodes(
         document, slot, path, issues, controllers, {}
@@ -634,16 +638,22 @@ def _midi_export(
             and declaration == controls.ControlDeclaration(default=0.5)
             and any(
                 isinstance(b, processing.ControlBinding)
-                and b.name
-                in (
-                    'pitch-cc-10',
-                    'volume-cc-10',
-                    'cc-xfin-10',
-                    'cc-xfout-10',
-                    'cutoff-cc-10',
-                    'cutoff2-cc-10',
-                    'resonance-cc-10',
-                    'resonance2-cc-10',
+                and (
+                    b.name
+                    in (
+                        'pitch-cc-10',
+                        'volume-cc-10',
+                        'cc-xfin-10',
+                        'cc-xfout-10',
+                        'cutoff-cc-10',
+                        'cutoff2-cc-10',
+                        'resonance-cc-10',
+                        'resonance2-cc-10',
+                    )
+                    or any(
+                        r.source == b.name and r.target.name.startswith('eq-')
+                        for r in s.modulation.routes
+                    )
                 )
                 and b.control == name
                 for s in document.body.slots
@@ -1316,14 +1326,7 @@ def _additive_velocity_route(
     if len(routes) != 1:
         return None
     route = routes[0]
-    if (
-        route.operation != modulation.Operation.add
-        or route.unit != unit
-        or route.interpolation != modulation.Interpolation.linear
-        or [p.input for p in route.points] != [0, 1]
-        or route.points[0].amount != 0
-        or not _event_source(slot, route, 'velocity', 1)
-    ):
+    if not _linear_velocity(slot, route, unit):
         return None
     end = base + route.points[1].amount
     if not math.isfinite(end):
@@ -1339,11 +1342,26 @@ def _additive_velocity_route(
     return route if parameter in slot.modulation.parameters else None
 
 
+def _linear_velocity(
+    slot: SampleSlot, route: modulation.Route, unit: modulation.Unit
+) -> bool:
+    return (
+        route.operation == modulation.Operation.add
+        and route.unit == unit
+        and route.interpolation == modulation.Interpolation.linear
+        and [p.input for p in route.points] == [0, 1]
+        and route.points[0].amount == 0
+        and _event_source(slot, route, 'velocity', 1)
+    )
+
+
 def _eq_opcodes(
     document: SampleInstrumentScore,
     slot: SampleSlot,
     path: str,
     issues: list[UnimplementedFeature],
+    controllers: dict[str, int],
+    curves: dict[tuple[float, ...], int],
 ) -> tuple[list[Opcode], list[modulation.Route]]:
     local = slot.processing
     common = document.body.settings.processing
@@ -1403,26 +1421,53 @@ def _eq_opcodes(
             result.append(Opcode(name=f'eq{index}_type', value=response))
         if index > len(local.equalizer):
             continue
-        for name, field, unit, default in (
-            ('vel2freq', 'frequency_hz', modulation.Unit.hz, band.frequency_hz),
-            ('vel2gain', 'gain_db', modulation.Unit.db, band.gain_db),
+        band_values: dict[str, str] = {}
+        band_routes: list[modulation.Route] = []
+        band_curves = curves.copy()
+        for name, (field, unit, _, _) in EQ_CC_FIELDS.items():
+            if name != 'gain' and band.bandwidth_octaves is None:
+                continue
+            target = modulation.Target(name=f'eq-{band.name}', parameter=field)
+            values: dict[str, str] = {}
+            matching: list[modulation.Route] = []
+            field_curves = band_curves.copy()
+            base = {'freq': band.frequency_hz, 'gain': band.gain_db, 'bw': bandwidth}[
+                name
+            ]
+            for route in slot.modulation.routes:
+                if route.target != target:
+                    continue
+                if name != 'bw' and _linear_velocity(slot, route, unit):
+                    depth = route.points[1].amount
+                    if not depth or not eq_velocity_in_range(
+                        field, base, depth, bandwidth, rate
+                    ):
+                        continue
+                    opcodes = {f'eq{index}_vel2{name}': _number_text(depth)}
+                else:
+                    opcodes = _continuous_cc_export(
+                        slot, route, controllers, field_curves, f'eq{index}_{name}'
+                    )
+                    if opcodes is None:
+                        continue
+                if opcodes.keys() & values.keys():
+                    break
+                values.update(opcodes)
+                matching.append(route)
+            else:
+                if matching and additive_parameter(matching, base) in (
+                    slot.modulation.parameters
+                ):
+                    band_values.update(values)
+                    band_routes.extend(matching)
+                    band_curves = field_curves
+        if (
+            eq_parameters(band_routes, band.frequency_hz, band.gain_db, bandwidth, rate)
+            is not None
         ):
-            if field == 'frequency_hz' and band.bandwidth_octaves is None:
-                continue
-            route = _additive_velocity_route(
-                slot,
-                modulation.Target(name=f'eq-{band.name}', parameter=field),
-                default,
-                unit,
-            )
-            if route is None:
-                continue
-            depth = route.points[1].amount
-            if depth and eq_velocity_in_range(field, default, depth, bandwidth, rate):
-                result.append(
-                    Opcode(name=f'eq{index}_{name}', value=_number_text(depth))
-                )
-                routes.append(route)
+            result.extend(Opcode(name=n, value=v) for n, v in band_values.items())
+            routes.extend(band_routes)
+            curves.update(band_curves)
     return result, routes
 
 
@@ -2085,13 +2130,20 @@ def _continuous_cc_export(
     target: str,
 ) -> dict[str, str] | None:
     ratio = CONTROLLER_RATIOS.get(target)
-    low, high, _, limit = CONTROLLER_DEPTHS[target]
+    eq = EQ_CC_FIELDS.get(target.partition('_')[2])
+    if eq is None:
+        low, high, _, limit = CONTROLLER_DEPTHS[target]
+        unit = modulation.Unit.ratio if ratio else modulation.Unit.cents
+    else:
+        _, unit, limit, _ = eq
+        low, high = -limit, limit
     binding = next((b for b in slot.bindings if b.name == route.source), None)
     if (
         not isinstance(binding, processing.ControlBinding)
         or (number := controllers.get(binding.control)) is None
         or (
-            target not in ('pitch', 'volume')
+            eq is None
+            and target not in ('pitch', 'volume')
             and route.source != f'{target}-cc-{number}'
         )
         or route.interpolation
@@ -2102,7 +2154,7 @@ def _continuous_cc_export(
         )
         or route.operation
         != (modulation.Operation.multiply if ratio else modulation.Operation.add)
-        or route.unit != (modulation.Unit.ratio if ratio else modulation.Unit.cents)
+        or route.unit != unit
         or modulation.Source(name=route.source, scope='part', minimum=0, maximum=1)
         not in slot.modulation.sources
     ):

@@ -1792,12 +1792,96 @@ def test_out_of_range_filter_cc_drops_only_the_affected_destination() -> None:
     assert issue.location.opcode == 'cutoff_oncc1'
 
 
+def test_eq_cc_round_trips_combined_velocity_curves_steps_and_defaults() -> None:
+    request = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+    original = _compile(
+        '<curve> curve_index=7 v064=0.25\n'
+        '<global> eq1_freq_oncc10=1100 eq1_freq_smoothcc10=8\n'
+        '<region> sample=audio/glass.wav amp_veltrack=0 '
+        'eq1_freq_oncc10=800 eq1_freq_stepcc10=200 eq1_vel2freq=200 '
+        'eq1_gain_oncc10=24 eq1_gain_curvecc10=7 eq1_vel2gain=-4 '
+        'eq1_bw_cc10=0.5 eq1_bw_curvecc10=2',
+        midi_binding=request,
+        eq_response='sfizz_rbj',
+        eq_cc_response='portable_ramp',
+    )
+    assert original.complete and original.instrument is not None
+    slot = original.instrument.body.slots[0]
+    assert slot.processing.equalizer[0].frequency_hz == 50
+    assert original.instrument.body.settings.controls['cc-10'].default == 0.5
+    result = modulation.evaluate(
+        slot.modulation,
+        {
+            s.name: modulation.SourceValue(
+                value=0.5 if s.name == 'velocity' else 64 / 127
+            )
+            for s in slot.modulation.sources
+        },
+    )
+    assert {p.target.parameter: p.value for p in result} == pytest.approx(
+        {'frequency_hz': 550, 'gain_db': 4, 'bandwidth_octaves': 1 + 0.5 * 63 / 127}
+    )
+    exported = exporter.write(original.instrument, midi_binding=original.binding)
+    assert exported.complete, exported.unimplemented
+    assert 'eq1_freq_smoothcc10=8' in exported.contents
+    restored = _compile(
+        exported.contents,
+        midi_binding=request,
+        eq_response='sfizz_rbj',
+        eq_cc_response='portable_ramp',
+    )
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[0] == slot
+    assert restored.instrument.body.settings.controls == (
+        original.instrument.body.settings.controls
+    )
+
+
+def test_eq_cc_requires_opt_in_and_keeps_routes_within_combined_dsp_bounds() -> None:
+    text = (
+        '<region> sample=audio/glass.wav amp_veltrack=0 eq1_freq=15000 eq1_gain=12 '
+        'eq1_vel2freq=3000 eq1_freq_oncc1=3000 eq1_gain_oncc1=-6 eq2_gain_oncc2=20'
+    )
+    request = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+    disabled = _compile(text, midi_binding=request, eq_response='sfizz_rbj')
+    assert len(disabled.unimplemented) == 3
+    assert all('eq_cc_response' in u.reason for u in disabled.unimplemented)
+    result = _compile(
+        text,
+        midi_binding=request,
+        eq_response='sfizz_rbj',
+        eq_cc_response='portable_ramp',
+    )
+    assert result.instrument is not None
+    slot = result.instrument.body.slots[0]
+    assert len(slot.processing.equalizer) == 1
+    assert [r.name for r in slot.modulation.routes] == [
+        'sfz-eq-1-vel2freq',
+        'eq1_gain-cc-1',
+    ]
+    locations = [u.location for u in result.unimplemented]
+    assert all(isinstance(n, SfzLocation) for n in locations)
+    assert {n.opcode for n in locations if isinstance(n, SfzLocation)} == {
+        'eq1_freq_oncc1',
+        'eq2_gain_oncc2',
+    }
+
+
 def _compile(
     text: str,
     filter_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
     rate: int = 48_000,
     filter_lfo_response: FilterLfoResponse = 'diagnose',
     eq_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
+    eq_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     pitch_lfo_response: LfoResponse = 'diagnose',
     amplitude_lfo_response: LfoResponse = 'diagnose',
     filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
@@ -1827,4 +1911,5 @@ def _compile(
         filter_cc_response=filter_cc_response,
         midi_binding=midi_binding,
         eq_response=eq_response,
+        eq_cc_response=eq_cc_response,
     )

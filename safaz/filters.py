@@ -3,7 +3,10 @@
 from collections.abc import Callable, Iterator
 from math import asinh, inf, log, nextafter, sin, sinh, tau
 
+from ufor import modulation
 from ufor.samples.processing import EqualizerResponse, FilterResponse
+
+from .modulators import additive_parameter
 
 
 def cutoff_limit(output_rate: float) -> float:
@@ -45,6 +48,41 @@ def eq_velocity_in_range(
     )
 
 
+def eq_parameters(
+    routes: list[modulation.Route],
+    frequency: float,
+    gain: float,
+    bandwidth: float,
+    rate: float,
+) -> list[modulation.Parameter] | None:
+    """Calculate conservative simultaneous bounds and reject live DSP clipping."""
+    bases = {
+        'frequency_hz': frequency,
+        'gain_db': gain,
+        'bandwidth_octaves': bandwidth,
+    }
+    limits = {
+        'frequency_hz': (1, cutoff_limit(rate)),
+        'gain_db': (-120, EQ_MAX_GAIN_DB),
+        'bandwidth_octaves': (0.01, 12),
+    }
+    parameters = []
+    maxima = dict(bases)
+    for field, base in bases.items():
+        if matching := [r for r in routes if r.target.parameter == field]:
+            parameter = additive_parameter(matching, base)
+            low, high = limits[field]
+            if not low <= parameter.minimum <= parameter.maximum <= high:
+                return None
+            parameters.append(parameter)
+            maxima[field] = parameter.maximum
+    if any(p.target.parameter != 'gain_db' for p in parameters) and (
+        eq_resonance(maxima['frequency_hz'], maxima['bandwidth_octaves'], rate) <= 0.001
+    ):
+        return None
+    return parameters
+
+
 def nearby_values(value: float) -> Iterator[float]:
     """Try adjacent floats when inverting a rounded SFZ lookup."""
     yield value
@@ -70,6 +108,11 @@ def inverse_value(
 
 
 EQ_MAX_GAIN_DB = 60
+EQ_CC_FIELDS = {
+    'freq': ('frequency_hz', modulation.Unit.hz, 20000, 'Hz'),
+    'gain': ('gain_db', modulation.Unit.db, 96, 'dB'),
+    'bw': ('bandwidth_octaves', modulation.Unit.ratio, 4, 'octaves'),
+}
 EQ_RESPONSES = {
     'peak': EqualizerResponse.peaking,
     'lshelf': EqualizerResponse.low_shelf,

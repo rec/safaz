@@ -348,7 +348,26 @@ velocity divided by 127. The legacy spellings `eqN_veltofreq` and
 `eqN_veltogain` share the same inheritance and override rules. A band with
 velocity-driven frequency keeps its bandwidth constant in octaves.
 Velocities that would cross a pinned sfizz DSP limit retain a diagnostic
-for that route. CC modulation and native pre-amplitude EQ retain diagnostics.
+for that route.
+
+With `eq_cc_response="portable_ramp"` and a shared MIDI binding,
+`eqN_freq_onccX`, `eqN_gain_onccX`, and `eqN_bw_onccX` add Hz, dB,
+and octaves to bands 1 through 3. A controller can activate a band with
+zero base gain. The signed depth limits are 20,000 Hz, 96 dB, and
+4 octaves. The live width range is 0.01 through 12 octaves. Predefined
+and custom curves, held-value steps, controller defaults, and per-part
+smoothing use the shared continuous CC profile. A band with live center
+or width changes keeps its width in octaves so Q follows the current
+settings.
+
+The importer checks the combined range over note velocities and the
+controller curves. It retains the static band and already accepted routes
+when adding a route would cross the verified DSP bounds. Export writes the
+velocity depths, effective controller curves, and smoothing with the
+MIDI binding. Held controller values are qualified against pinned sfizz.
+The portable ramp updates coefficients per sample in enge. Pinned sfizz's
+within-block coefficient smoothing, EQ LFOs and envelopes, and native
+pre-amplitude EQ remain outside this profile.
 
 ## Amplifier envelope velocity
 

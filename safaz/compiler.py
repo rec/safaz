@@ -33,10 +33,12 @@ from ufor.time import Rate, Timebase
 
 from .filter_envelope import filter_envelope
 from .filters import (
+    EQ_CC_FIELDS,
     EQ_MAX_GAIN_DB,
     EQ_RESPONSES,
     FILTER_RESPONSES,
     cutoff_limit,
+    eq_parameters,
     eq_resonance,
     eq_velocity_in_range,
 )
@@ -115,6 +117,7 @@ def compile_instrument(
     pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     volume_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    eq_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     midi_binding: SfzMidiBindingRequest | None = None,
 ) -> SfzCompileResult:
     """Build a native document from parsed text and caller-supplied asset facts."""
@@ -166,6 +169,8 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ volume CC response: {volume_cc_response}')
     if filter_cc_response not in ('diagnose', 'portable_ramp'):
         raise ValueError(f'Unknown SFZ filter CC response: {filter_cc_response}')
+    if eq_cc_response not in ('diagnose', 'portable_ramp'):
+        raise ValueError(f'Unknown SFZ EQ CC response: {eq_cc_response}')
     paths = sample_paths(source)
     if missing := [p for p in paths if p not in assets]:
         raise ValueError(f'Missing audio metadata for SFZ samples: {missing}')
@@ -222,6 +227,7 @@ def compile_instrument(
         'cutoff2': filter_cc_response,
         'resonance': filter_cc_response,
         'resonance2': filter_cc_response,
+        **{f'eq{i}_{n}': eq_cc_response for i in range(1, 4) for n in EQ_CC_FIELDS},
     }
     sfizz_cc_numbers = {
         int(m[3])
@@ -1005,8 +1011,16 @@ def _slot(
     ):
         processing_values['filters'] = filters
         processing_values['filter_order'] = processing.FilterOrder.after_amplitude
-    equalizer, eq_parameters, eq_routes = _equalizer(
-        declarations, output_rate, eq_response, unimplemented
+    controller_routes = _continuous_cc(
+        region.opcodes,
+        midi_available,
+        live_cc_responses,
+        custom_curves,
+        {f.name for f in filters},
+        unimplemented,
+    )
+    equalizer, equalizer_parameters, eq_routes = _equalizer(
+        declarations, output_rate, eq_response, controller_routes, unimplemented
     )
     if equalizer:
         processing_values['equalizer'] = equalizer
@@ -1046,12 +1060,14 @@ def _slot(
             bindings.append(processing.EventBinding(name='velocity', kind='velocity'))
         routes.append(pitch_velocity)
     if eq_routes:
-        if not any(s.name == 'velocity' for s in sources):
+        if any(r.source == 'velocity' for r in eq_routes) and not any(
+            s.name == 'velocity' for s in sources
+        ):
             sources.append(
                 modulation.Source(name='velocity', scope='voice', minimum=0, maximum=1)
             )
             bindings.append(processing.EventBinding(name='velocity', kind='velocity'))
-        parameters.extend(eq_parameters)
+        parameters.extend(equalizer_parameters)
         routes.extend(eq_routes)
     for parameter_name, base, amount in _velocity_envelope_times(values, slot_envelope):
         if not any(source.name == 'velocity' for source in sources):
@@ -1154,14 +1170,6 @@ def _slot(
                     ],
                 ),
             )
-    controller_routes = _continuous_cc(
-        region.opcodes,
-        midi_available,
-        live_cc_responses,
-        custom_curves,
-        {f.name for f in filters},
-        unimplemented,
-    )
     filter_modulators = numbered_filters | {
         r.name: (d, r)
         for d, r, _ in controller_routes
@@ -1418,6 +1426,9 @@ def _slot(
     for declaration, route, binding in controller_routes:
         if route.target.name.startswith('filter-'):
             if route.source not in filter_sources:
+                continue
+        elif route.target.name.startswith('eq-'):
+            if route not in eq_routes:
                 continue
         else:
             if route.target.parameter == 'amplitude':
@@ -1758,6 +1769,9 @@ def _equalizer(
     declarations: dict[str, ParsedOpcode],
     rate: float,
     response: Literal['diagnose', 'sfizz_rbj'],
+    controller_routes: list[
+        tuple[ParsedOpcode, modulation.Route, processing.ControlBinding]
+    ],
     unimplemented: list[UnimplementedFeature],
 ) -> tuple[
     list[processing.EqualizerBand], list[modulation.Parameter], list[modulation.Route]
@@ -1773,6 +1787,10 @@ def _equalizer(
     fill_default = True
     for index, default in enumerate((50, 500, 5000), 1):
         band = bands.pop(index, {})
+        name = f'sfz-eq-{index}'
+        live = [
+            (d, r) for d, r, _ in controller_routes if r.target.name == f'eq-{name}'
+        ]
         values = {n: d.value for n, d in band.items()}
         frequency = _number(values.get('freq', '0'), f'eq{index}_freq')
         if frequency:
@@ -1781,7 +1799,7 @@ def _equalizer(
             frequency = default
         bandwidth = _number(values.get('bw', '1'), f'eq{index}_bw')
         gain = _number(values.get('gain', '0'), f'eq{index}_gain')
-        if not band:
+        if not band and not live:
             continue
         if not all(isfinite(n) for n in (frequency, bandwidth, gain)):
             raise ValueError(f'eq{index} parameters must be finite')
@@ -1792,14 +1810,12 @@ def _equalizer(
             reason = 'Unsupported SFZ equalizer type'
         elif not -96 <= gain <= 96 or not 0.001 <= bandwidth <= 4:
             reason = 'SFZ equalizer gain or bandwidth is outside the verified range'
-        elif not gain and not ({'vel2gain', 'vel2freq'} & values.keys()):
+        elif not gain and not live and not ({'vel2gain', 'vel2freq'} & values.keys()):
             continue
         elif not 1 <= frequency <= cutoff_limit(rate):
             reason = 'SFZ equalizer frequency is outside the verified output-rate range'
         else:
-            name = f'sfz-eq-{index}'
-            bandwidth = max(0.01, bandwidth)
-            octave_width = None
+            width = max(0.01, bandwidth)
             band_routes = []
             for opcode, field, unit, base in (
                 ('vel2freq', 'frequency_hz', modulation.Unit.hz, frequency),
@@ -1810,15 +1826,13 @@ def _equalizer(
                 depth = _number(declaration.value, declaration.opcode)
                 if not depth:
                     continue
-                if not eq_velocity_in_range(field, base, depth, bandwidth, rate):
+                if not eq_velocity_in_range(field, base, depth, width, rate):
                     _add_unimplemented(
                         unimplemented,
                         declaration,
                         'SFZ EQ velocity exceeds the verified range',
                     )
                     continue
-                if field == 'frequency_hz':
-                    octave_width = bandwidth
                 route = modulation.Route(
                     name=f'{name}-{opcode}',
                     source='velocity',
@@ -1830,25 +1844,41 @@ def _equalizer(
                         modulation.Point(input=1, amount=depth),
                     ],
                 )
-                parameters.append(additive_parameter([route], base))
                 band_routes.append(route)
+            for declaration, route in live:
+                if (
+                    route.target.parameter == 'bandwidth_octaves' and bandwidth < width
+                ) or eq_parameters(
+                    [*band_routes, route], frequency, gain, width, rate
+                ) is None:
+                    _add_unimplemented(
+                        unimplemented,
+                        declaration,
+                        'Combined SFZ EQ modulation exceeds the verified range',
+                    )
+                    continue
+                band_routes.append(route)
+            resolved = eq_parameters(band_routes, frequency, gain, width, rate)
+            assert resolved is not None
+            parameters.extend(resolved)
             routes.extend(band_routes)
             if not (gain or band_routes):
                 continue
+            dynamic_width = any(r.target.parameter != 'gain_db' for r in band_routes)
             result.append(
                 processing.EqualizerBand(
                     name=name,
                     frequency_hz=frequency,
                     gain_db=min(EQ_MAX_GAIN_DB, gain),
-                    resonance=eq_resonance(frequency, bandwidth, rate)
-                    if octave_width is None
-                    else None,
-                    bandwidth_octaves=octave_width,
+                    resonance=None
+                    if dynamic_width
+                    else eq_resonance(frequency, width, rate),
+                    bandwidth_octaves=width if dynamic_width else None,
                     response=band_response,
                 )
             )
         if reason is not None:
-            for declaration in band.values():
+            for declaration in (*band.values(), *(d for d, _ in live)):
                 _add_unimplemented(unimplemented, declaration, reason)
     for band in bands.values():
         for declaration in band.values():
@@ -2406,7 +2436,13 @@ def _continuous_cc(
     result: list[tuple[ParsedOpcode, modulation.Route, processing.ControlBinding]] = []
     for (target, number), group in sorted(groups.items()):
         ratio = CONTROLLER_RATIOS.get(target)
-        low, high, unit, limit = CONTROLLER_DEPTHS[target]
+        eq_band, _, eq_field = target.partition('_')
+        eq = EQ_CC_FIELDS.get(eq_field)
+        if eq is None:
+            low, high, unit, limit = CONTROLLER_DEPTHS[target]
+        else:
+            _, _, limit, unit = eq
+            low, high = -limit, limit
         filter_name = (
             f'sfz-filter-{2 if target.endswith("2") else 1}'
             if target.startswith(('cutoff', 'resonance'))
@@ -2422,7 +2458,7 @@ def _continuous_cc(
             curve = smooth = -1
         reason = None
         if responses[target] == 'diagnose':
-            profile = 'filter' if filter_name else target
+            profile = 'eq' if eq else 'filter' if filter_name else target
             reason = f'SFZ {target} CC requires {profile}_cc_response="portable_ramp"'
         elif not midi_available:
             reason = f'SFZ {target} CC requires a shared MIDI channel binding request'
@@ -2458,7 +2494,11 @@ def _continuous_cc(
             step=step,
         )
         name = f'{target}-cc-{number}'
-        if filter_name is None:
+        if eq is not None:
+            address = modulation.Target(
+                name=f'eq-sfz-eq-{eq_band[2:]}', parameter=eq[0]
+            )
+        elif filter_name is None:
             address = modulation.Target(
                 name='processing', parameter='amplitude' if ratio else 'tuning_cents'
             )
@@ -2477,7 +2517,11 @@ def _continuous_cc(
                     operation=modulation.Operation.multiply
                     if ratio
                     else modulation.Operation.add,
-                    unit=modulation.Unit.ratio if ratio else modulation.Unit.cents,
+                    unit=eq[1]
+                    if eq is not None
+                    else modulation.Unit.ratio
+                    if ratio
+                    else modulation.Unit.cents,
                     points=points,
                     interpolation=modulation.Interpolation.exponential
                     if ratio

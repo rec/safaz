@@ -43,6 +43,7 @@ def read(
     pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     volume_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    eq_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     midi_binding: SfzMidiBindingRequest | None = None,
 ) -> SfzCompileResult:
     """Seal local assets and import with explicit stereo/48 kHz output defaults."""
@@ -93,6 +94,7 @@ def read(
         pitch_cc_response=pitch_cc_response,
         volume_cc_response=volume_cc_response,
         filter_cc_response=filter_cc_response,
+        eq_cc_response=eq_cc_response,
         midi_binding=midi_binding,
     )
 

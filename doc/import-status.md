@@ -102,7 +102,12 @@ Static peaking and shelf EQ import with `eq_response="sfizz_rbj"`. Up to three
 bands round-trip at the same output rate. enge applies them after the
 resonant cascade. A pinned sfizz render checks boost, cut, and unity gain
 at the center and on both sides. Velocity can change each band's center
-frequency and gain at onset. Live EQ modifiers remain diagnosed.
+frequency and gain at onset. With `eq_cc_response="portable_ramp"` and a
+MIDI binding, CCs add live frequency, gain, and width and round-trip with
+velocity, curves, and smoothing. Combined ranges that exceed the verified
+EQ bounds retain a located diagnostic. Held CC values agree with pinned
+sfizz, and enge preserves active EQ ramps across snapshot restore. EQ LFOs,
+envelopes, and sfizz's within-block coefficient smoothing remain open.
 Keyboard tracking now imports `fil_keytrack`/`fil_keycenter` and their
 second-filter counterparts through the existing integer-key modulation model.
 The explicit `sfizz_rbj` choice remains required. Tracking is verified over

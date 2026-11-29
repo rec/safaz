@@ -20,8 +20,8 @@ spans uFor, enveLFO, enge and safaz. See [the design](../doc/filter-envelope-des
 3. Remaining articulation rules: release-region controller/keyswitch history,
    richer controller-trigger combinations, repeated-note masking and release-tail
    termination. Specify portable rules before importing them.
-4. Live EQ modulation. Peaking and shelf responses share a verified digital
-   bandwidth mapping and can latch frequency and gain from note velocity.
+4. EQ LFOs and envelopes. Reuse the live parameter targets and qualify
+   each source against the pinned player.
 
 Each feature needs precise defaults, bounds, inheritance, source-located
 diagnostics and focused regressions. A portable concept must be useful outside
@@ -76,7 +76,7 @@ claim support.
   live playback. Numbered linear amplitude modulation combines with dB-based
   volume modulation for nonnegative gain, including explicit zero depth.
   Bipolar amplitude modulation needs a portable signed sample-gain contract.
-  Dynamic pan, width, position, filter gain and EQ need playback targets.
+  Dynamic pan, width, position, and filter gain need playback targets.
   Beat clocks and live modifiers remain open.
   Smoothed and stepped bend have a portable wheel-position profile with
   per-part state and snapshot coverage. Stepped held levels match pinned
@@ -104,14 +104,12 @@ claim support.
   input ramp interpolates the 7-bit gains and survives snapshot restore.
   Continuous analytic square-root curves between MIDI values and sfizz's
   block interpolation and 16-frame gain smoothing remain open.
-- **Equalizer.** enge resolves live frequency, gain, and width with the
-  shared modulation evaluator. It updates coefficients per sample and
-  preserves the filter delays through snapshot restore. safaz still needs
-  the SFZ controller mappings for frequency, gain, and bandwidth, including
-  export and diagnostics when combined velocity and controller ranges reach
-  the pinned DSP clamps. Qualify held controller values against pinned sfizz.
-  Its within-block coefficient smoothing remains a separate compatibility
-  question.
+- **Equalizer.** EQ LFOs and envelopes need converter mappings for the
+  supported targets and verified source behavior. enge already resolves
+  live frequency, gain, and width per sample. Held CC values combined with
+  note velocity agree with the pinned player, and enge preserves filter
+  delays during ramp snapshot restore. The pinned player's within-block
+  coefficient smoothing remains a separate compatibility question.
 
 ## Additional work beyond the prompt
 
