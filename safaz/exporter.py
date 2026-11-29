@@ -39,6 +39,7 @@ from .modulators import (
     lfo_values,
     numbered_signal_minimum,
     numbered_source_extent,
+    stepped_bend_values,
     subwave_extent,
 )
 from .polyphony import oversized_batch
@@ -1844,15 +1845,17 @@ def _pitch_modulation_export(
         if (
             route.operation != modulation.Operation.add
             or route.unit != modulation.Unit.cents
-            or route.interpolation != modulation.Interpolation.linear
         ):
             return {}, [], set()
-        if len(route.points) == 4 and 'bend_up' not in values:
+        if 'bend_up' not in values:
             bend = _pitch_bend_export(slot, route, bend_control)
             if bend is not None:
                 values.update(bend)
                 continue
-        if len(route.points) != 2:
+        if (
+            len(route.points) != 2
+            or route.interpolation != modulation.Interpolation.linear
+        ):
             return {}, [], set()
         if route.source.startswith('numbered-lfo-'):
             if (
@@ -1919,7 +1922,6 @@ def _pitch_bend_export(
         or slot.control_trigger is not None
         or modulation.Source(name=route.source, scope='part', minimum=-1, maximum=1)
         not in slot.modulation.sources
-        or [p.input for p in route.points] != [-1, -8191 / 8192, 0, 1]
     ):
         return None
     binding = next((b for b in slot.bindings if b.name == route.source), None)
@@ -1928,10 +1930,25 @@ def _pitch_bend_export(
     milliseconds = 1000 * binding.smoothing
     if milliseconds.denominator != 1 or not 0 <= milliseconds <= 65535:
         return None
-    down, plateau, center, up = (p.amount for p in route.points)
-    if down != plateau or center or max(abs(up), abs(down)) > 12000:
-        return None
-    values = {'bend_down': _number_text(down), 'bend_up': _number_text(up)}
+    if route.interpolation == modulation.Interpolation.step:
+        stepped = stepped_bend_values(route.points)
+        if stepped is None:
+            return None
+        up, down, step = stepped
+        values = {
+            'bend_down': _number_text(down),
+            'bend_up': _number_text(up),
+            'bend_step': _number_text(step),
+        }
+    else:
+        if route.interpolation != modulation.Interpolation.linear or [
+            p.input for p in route.points
+        ] != [-1, -8191 / 8192, 0, 1]:
+            return None
+        down, plateau, center, up = (p.amount for p in route.points)
+        if down != plateau or center or max(abs(up), abs(down)) > 12000:
+            return None
+        values = {'bend_down': _number_text(down), 'bend_up': _number_text(up)}
     if milliseconds:
         values['bend_smooth'] = str(milliseconds.numerator)
     return values

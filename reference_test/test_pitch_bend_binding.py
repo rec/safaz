@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Literal
 
 import harness
+import mido
 import numpy as np
 import pytest
 import soundfile
@@ -16,9 +17,45 @@ from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
 
 
+@pytest.mark.parametrize(
+    'wheel,cents', [(-8192, -274.5), (-8191, -274.5), (4096, 549), (8191, 1098)]
+)
+def test_pinned_sfizz_truncates_held_pitch_bend_toward_zero(
+    wheel: int, cents: float, reference_paths: tuple[Path, Path, Path, Path]
+) -> None:
+    _, executable, _, output = reference_paths
+    folder = output / f'stepped-bend-{wheel}'
+    case = harness.Case(
+        name='unity', notes=[harness.Note(tick=11)], end_tick=2500, source_channels=1
+    )
+    harness.create_inputs(case, folder)
+    path = folder / 'performance.mid'
+    midi = mido.MidiFile(path)
+    midi.tracks[0].insert(1, mido.Message('pitchwheel', pitch=wheel))
+    midi.save(path)
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(sfz.read_text() + '\nbend_up=1200 bend_down=-300 bend_step=137.25\n')
+    source = np.arange(harness.RATE) / harness.RATE
+    soundfile.write(folder / 'a.wav', source, harness.RATE, subtype='PCM_16')
+    audio = harness.render_reference(executable, folder, 256)
+    start, end = 1024, 3072
+    rise = (
+        (end - start)
+        / harness.RATE
+        * 2 ** (cents / 1200)
+        * harness.MASTER_GAIN
+        * harness.authored_pan_gains(case)[0]
+    )
+    assert audio[end, 0] - audio[start, 0] == pytest.approx(rise, abs=harness.PCM_ERROR)
+
+
 @pytest.mark.parametrize('milliseconds', [0, 10], ids=['immediate', 'ramped'])
+@pytest.mark.parametrize('step', [1, 137.25], ids=['continuous', 'stepped'])
 def test_held_pitch_bends_are_part_local_and_survive_restore(
-    backend: Literal['numpy', 'native'], reference_output: Path, milliseconds: int
+    backend: Literal['numpy', 'native'],
+    reference_output: Path,
+    milliseconds: int,
+    step: float,
 ) -> None:
     case = harness.Case(
         name='bend-parts',
@@ -27,13 +64,15 @@ def test_held_pitch_bends_are_part_local_and_survive_restore(
         source_channels=1,
         modulation_profile=ModulationProfile(bend_up=1200, bend_down=-300),
     )
-    folder = reference_output / f'bend-parts-{backend}-{milliseconds}'
+    folder = reference_output / f'bend-parts-{backend}-{milliseconds}-{step}'
     harness.create_inputs(case, folder)
     sfz = folder / 'instrument.sfz'
-    sfz.write_text(sfz.read_text() + f'\nbend_smooth={milliseconds}\n')
+    sfz.write_text(sfz.read_text() + f'\nbend_smooth={milliseconds} bend_step={step}\n')
     compiled = read(
         folder / 'instrument.sfz',
-        pitch_bend_response='portable_ramp' if milliseconds else 'sfizz_symmetric',
+        pitch_bend_response='portable_ramp'
+        if milliseconds or step > 1
+        else 'sfizz_symmetric',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='first',
@@ -105,6 +144,8 @@ def test_held_pitch_bends_are_part_local_and_survive_restore(
         cents = np.where(
             wheel > 0, 1200 * wheel, 300 * np.maximum(-1, wheel * 8192 / 8191)
         )
+        if step > 1:
+            cents = np.trunc(cents / step) * step
         positions = np.concatenate(([0], np.cumsum(2 ** (cents[:-1] / 1200))))
         audio = np.interp(positions, np.arange(len(source)), source[:, 0], right=0)
         expected[1:] += (

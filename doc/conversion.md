@@ -430,7 +430,12 @@ new target, independently in each part. Each region applies its signed
 `bend_up` and `bend_down` depths to the ramped position. Pinned sfizz first
 converts wheel position to cents and smooths its block-interpolated pitch
 envelope. Export preserves the portable ramp duration in `bend_smooth`.
-Stepped bend still receives a diagnostic.
+With `bend_step` greater than one cent, the portable profile truncates the
+resolved cents toward zero to a multiple of the step. This matches the
+held levels in pinned sfizz. Portable changes occur at the wheel-position
+thresholds. sfizz spaces steps within its render block. Export recovers
+an SFZ bend range that reproduces the quantized curve, including when
+several authored ranges produce the same held values.
 
 ## Live CC layer crossfades
 

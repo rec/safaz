@@ -14,7 +14,7 @@ spans uFor, enveLFO, enge and safaz. See [the design](../doc/filter-envelope-des
 ## Remaining feature priorities
 
 1. Scope richer filter-envelope modifiers.
-2. Richer expressive controls: aftertouch, stepped bend, custom
+2. Richer expressive controls: aftertouch, custom
    controller curves, numbered SFZ 2 LFOs, and
    continuous CC modulation
    beyond the live layer crossfade profile. CC crossfade power, omitted or
@@ -81,9 +81,10 @@ claim support.
   Bipolar amplitude modulation needs a portable signed sample-gain contract.
   Dynamic pan, width, position, filter gain and EQ need playback targets.
   Beat clocks and live modifiers remain open.
-  Smoothed bend has a portable wheel-position ramp with per-part state and
-  snapshot coverage. Matching sfizz's block-interpolated cents smoothing and
-  stepped bend remains open.
+  Smoothed and stepped bend have a portable wheel-position profile with
+  per-part state and snapshot coverage. Stepped held levels match pinned
+  sfizz. Matching its block-interpolated step timing and cents smoothing
+  remains open.
   The shared CC crossfade
   runtime does not specify those rules for other modulation targets.
 - **Articulation history and retirement.** Release-region conditions need

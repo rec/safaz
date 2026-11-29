@@ -1,7 +1,7 @@
 """SFZ modulation signals expressed using portable generator composition."""
 
 from fractions import Fraction
-from math import ceil, floor, isfinite, prod
+from math import ceil, copysign, floor, inf, isfinite, nextafter, prod
 from typing import Literal
 
 from ufor import envelfo, modulation, oscillator, segments
@@ -284,6 +284,97 @@ def amplitude_parameter(routes: list[modulation.Route]) -> modulation.Parameter:
         minimum=0,
         maximum=prod(max(1, *(p.amount for p in r.points)) for r in routes),
         default=1,
+    )
+
+
+def stepped_bend_points(up: float, down: float, step: float) -> list[modulation.Point]:
+    grid = Fraction(repr(step))
+    return [
+        *_stepped_bend_side(down, grid, negative=True),
+        *_stepped_bend_side(up, grid, negative=False),
+    ]
+
+
+def stepped_bend_values(
+    points: list[modulation.Point],
+) -> tuple[float, float, float] | None:
+    step = min((abs(p.amount) for p in points if p.amount), default=2.0)
+    if not 1 < step <= 12000:
+        return None
+    grid = Fraction(repr(step))
+    negative = [p for p in points if p.input < 0]
+    positive = [p for p in points if p.input > 0]
+    if not negative or not positive or len(negative) + len(positive) != len(points):
+        return None
+    down = _stepped_bend_depth(negative, grid, negative=True)
+    up = _stepped_bend_depth(positive, grid, negative=False)
+    return (up, down, step) if up is not None and down is not None else None
+
+
+def _stepped_bend_side(
+    depth: float, grid: Fraction, *, negative: bool
+) -> list[modulation.Point]:
+    depth_magnitude = abs(Fraction(repr(depth)))
+    count = depth_magnitude // grid
+    sign = -1 if depth < 0 else 1
+    points = []
+    if negative:
+        points.append(modulation.Point(input=-1, amount=float(sign * count * grid)))
+        for index in range(count, 0, -1):
+            boundary = -Fraction(8191, 8192) * index * grid / depth_magnitude
+            # A negative step holds at the threshold itself. Advance to the
+            # next float only when the rounded boundary cannot represent >.
+            rounded = float(boundary)
+            if Fraction(rounded) <= boundary:
+                rounded = nextafter(rounded, inf)
+            points.append(
+                modulation.Point(input=rounded, amount=float(sign * (index - 1) * grid))
+            )
+    else:
+        for index in range(1, count + 1):
+            boundary = index * grid / depth_magnitude
+            rounded = float(boundary)
+            if Fraction(rounded) < boundary:
+                rounded = nextafter(rounded, inf)
+            points.append(
+                modulation.Point(input=rounded, amount=float(sign * index * grid))
+            )
+        if not points or points[-1].input < 1:
+            points.append(modulation.Point(input=1, amount=float(sign * count * grid)))
+    return points
+
+
+def _stepped_bend_depth(
+    points: list[modulation.Point], grid: Fraction, *, negative: bool
+) -> float | None:
+    if negative and len(points) > 1:
+        magnitude = grid * Fraction(8191, 8192) / -Fraction(points[-1].input)
+        sign = points[0].amount
+    elif not negative and (first := next((p for p in points if p.amount), None)):
+        magnitude = grid / Fraction(first.input)
+        sign = first.amount
+    else:
+        return (
+            0.0 if _stepped_bend_side(0.0, grid, negative=negative) == points else None
+        )
+    if magnitude > 12001:
+        return None
+    estimate = copysign(float(magnitude), sign)
+    # Inverting the first transition can move the inferred depth by a few
+    # floats. Rebuild the complete side to verify the recovered value.
+    candidates = [estimate] + [
+        nextafter(estimate, direction, steps=distance)
+        for distance in range(1, 4)
+        for direction in (-inf, inf)
+    ]
+    return next(
+        (
+            d
+            for d in candidates
+            if abs(d) <= 12000
+            and _stepped_bend_side(d, grid, negative=negative) == points
+        ),
+        None,
     )
 
 

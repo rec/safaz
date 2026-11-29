@@ -50,6 +50,7 @@ from .modulators import (
     numbered_lfos,
     numbered_source_extent,
     selected_wave,
+    stepped_bend_points,
     waveform_lfo,
 )
 from .parser import (
@@ -2115,8 +2116,10 @@ def _pitch_bend(
     reason = None
     if not -12000 <= up <= 12000 or not -12000 <= down <= 12000:
         reason = 'SFZ pitch bend is outside the verified -12000 to 12000 cents range'
-    elif step != 1:
-        reason = 'SFZ stepped pitch bend has no verified native equivalent'
+    elif not isfinite(step) or step < 1:
+        reason = 'SFZ bend step must be a finite value of at least one cent'
+    elif step > 1 and response != 'portable_ramp':
+        reason = 'SFZ stepped pitch bend requires pitch_bend_response="portable_ramp"'
     elif not 0 <= smooth <= 65535:
         reason = 'SFZ bend smoothing must be an integer from 0 to 65535 milliseconds'
     elif smooth and response != 'portable_ramp':
@@ -2140,12 +2143,17 @@ def _pitch_bend(
         target=modulation.Target(name='processing', parameter='tuning_cents'),
         operation=modulation.Operation.add,
         unit=modulation.Unit.cents,
-        points=[
+        points=stepped_bend_points(up, down, step)
+        if step > 1
+        else [
             modulation.Point(input=-1, amount=down),
             modulation.Point(input=-8191 / 8192, amount=down),
             modulation.Point(input=0, amount=0),
             modulation.Point(input=1, amount=up),
         ],
+        interpolation=modulation.Interpolation.step
+        if step > 1
+        else modulation.Interpolation.linear,
     )
     return route, Fraction(smooth, 1000)
 

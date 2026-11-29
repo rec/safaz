@@ -1,4 +1,5 @@
 from fractions import Fraction
+from math import inf, nextafter
 from typing import Literal
 
 import pytest
@@ -98,6 +99,45 @@ def test_smoothed_pitch_bend_preserves_the_authored_ramp_on_round_trip(
     )
     assert restored.complete and restored.instrument is not None
     assert restored.instrument.body.slots[0].bindings == slot.bindings
+    assert restored.instrument.body.slots[0].modulation == slot.modulation
+
+
+@pytest.mark.parametrize(
+    'up,down,step',
+    [(800, -400, 100), (-713.91, 614.05, 3.125), (37.1, -93.9, 111.1)],
+)
+def test_stepped_pitch_bend_round_trips_its_playable_levels(
+    up: float, down: float, step: float
+) -> None:
+    original = compile_modulation(
+        f'bend_up={up} bend_down={down} bend_step={step} amp_veltrack=0',
+        midi=True,
+        bend='portable_ramp',
+    )
+    assert original.complete and original.instrument is not None
+    slot = original.instrument.body.slots[0]
+    if up == 800:
+        negative_edge = -8191 / (4 * 8192)
+        for value, amount in (
+            (-1, -400),
+            (-8191 / 8192, -400),
+            (negative_edge, -100),
+            (nextafter(negative_edge, inf), 0),
+            (0, 0),
+            (nextafter(0.125, -inf), 0),
+            (0.125, 100),
+            (1, 800),
+        ):
+            measured = modulation.evaluate(
+                slot.modulation, {'pitch-bend': modulation.SourceValue(value=value)}
+            )
+            assert measured[0].value == amount
+    exported = exporter.write(original.instrument, midi_binding=original.binding)
+    assert exported.complete, exported.unimplemented
+    restored = compile_modulation(
+        exported.contents, document=True, midi=True, bend='portable_ramp'
+    )
+    assert restored.complete and restored.instrument is not None
     assert restored.instrument.body.slots[0].modulation == slot.modulation
 
 

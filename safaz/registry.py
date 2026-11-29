@@ -228,7 +228,8 @@ def support_table() -> str:
         'bend (`bend_smooth=0`, `bend_step=1`) is supported. '
         '`pitch_bend_response="portable_ramp"` accepts integer `bend_smooth` '
         'times in milliseconds using a linear ramp in wheel position. '
-        'Steps, nonordinary triggers and mixed channel ranges remain diagnosed. '
+        'This profile also truncates cents toward zero for `bend_step` above one. '
+        'Nonordinary triggers and mixed channel ranges remain diagnosed. '
         'No bend is added to instruments without explicit bend declarations.',
         'Export with the MIDI binding preserves the verified bend curve.',
         '',
