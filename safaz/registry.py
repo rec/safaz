@@ -191,7 +191,8 @@ def support_table() -> str:
         'The `sfizz_waveforms` option on each LFO response handles explicit '
         'sfizz `fillfo_wave`, `pitchlfo_wave` and `amplfo_wave` values 0–7. '
         'This includes bipolar triangle, parabolic, ramp and saw, and '
-        'unipolar pulses. Random sample-and-hold remains diagnosed.',
+        'unipolar pulses. The `portable_seeded` LFO option also accepts wave 12 '
+        'with initial silence and seeded half-cycle sample-and-hold.',
         '',
         'Pitch bend requires an explicit MIDI binding and '
         '`pitch_bend_response="sfizz_symmetric"`. `bend_up` and `bend_down` '

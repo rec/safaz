@@ -962,6 +962,37 @@ def test_sfizz_unselected_waveform_diagnoses_inherited_opcode(
     assert location.opcode == 'fillfo_wave' and location.line == 1
 
 
+@pytest.mark.parametrize('fade', [0, 0.01, 0.3])
+def test_seeded_sample_hold_round_trips_all_legacy_lfo_targets(fade: float) -> None:
+    settings = ' '.join(
+        f'{p}_freq=4.5 {p}_depth={d} {p}_fade={fade} {p}_wave=12'
+        for p, d in [('fillfo', 100), ('pitchlfo', -30), ('amplfo', 3)]
+    )
+    result = _compile(
+        '<region> sample=audio/glass.wav cutoff=1000 ' + settings,
+        filter_response='sfizz_rbj',
+        filter_lfo_response='portable_seeded',
+        pitch_lfo_response='portable_seeded',
+        amplitude_lfo_response='portable_seeded',
+    )
+    assert result.complete and result.instrument is not None
+    exported = exporter.write(result.instrument)
+    assert exported.complete, exported.unimplemented
+    assert exported.contents.count('_wave=12') == 3
+    restored = _compile(
+        exported.contents,
+        filter_response='sfizz_rbj',
+        filter_lfo_response='portable_seeded',
+        pitch_lfo_response='portable_seeded',
+        amplitude_lfo_response='portable_seeded',
+    )
+    assert restored.complete and restored.instrument is not None
+    assert (
+        restored.instrument.body.slots[0].envelfos
+        == result.instrument.body.slots[0].envelfos
+    )
+
+
 def test_filter_lfo_export_diagnoses_a_different_oscillator_shape() -> None:
     original = _compile(
         '<region> sample=audio/glass.wav cutoff=1000 fillfo_freq=2 fillfo_depth=1200',

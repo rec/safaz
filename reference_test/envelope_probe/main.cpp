@@ -49,7 +49,7 @@ int runLfo(const char* requestPath, const char* tracePath)
     sfz::LFODescription description;
     if (!(request >> rate >> block >> frames >> triggerDelay >> cutoff >> depth >> description.freq >> wave)
         || rate <= 0 || block <= 0 || frames <= 0 || triggerDelay < 0
-        || triggerDelay >= block || wave < 0 || wave > 7) {
+        || triggerDelay >= block || wave < 0 || (wave > 7 && wave != 12)) {
         std::cerr << "invalid LFO probe request\n";
         return 2;
     }

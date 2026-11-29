@@ -132,6 +132,8 @@ retains Patch identities in snapshots.
 The `sfizz_waveforms` profile also imports and exports explicit deterministic
 waveforms for legacy filter, pitch, and amplitude LFOs. It preserves unipolar
 pulses and bipolar rising and falling saws as portable oscillator shapes.
+The `portable_seeded` LFO profile adds wave 12 using a voice-local SampleHold
+and exact half-cycle events, with verified native live snapshot replay.
 The pinned SFZ v1/v2 registry classifies 453 opcodes and the standard headers,
 drives unsupported-feature diagnostics, and generates the
 [support table](../doc/sfz-support.md). SFZ 2 `#define` values expand

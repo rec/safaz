@@ -15,7 +15,7 @@ spans uFor, enveLFO, enge and safaz. See [the design](../doc/filter-envelope-des
 
 1. Scope richer filter-envelope modifiers.
 2. Richer expressive controls: aftertouch, stepped/smoothed bend, custom
-   controller curves, random sample-and-hold and numbered SFZ 2 LFOs, and
+   controller curves, numbered SFZ 2 LFOs, and
    continuous CC modulation
    beyond the live layer crossfade profile. CC crossfade power, omitted or
    degenerate endpoints, and player-specific gain smoothing need their own
@@ -61,9 +61,8 @@ claim support.
   polyphonic key pressure. Aftertouch needs an input contract that maps their
   distinct scopes. Controller curves need verified endpoints, defaults and
   precedence across inherited sections. The deterministic legacy LFO waveforms
-  have an explicit profile. Random sample-and-hold needs a mapping to uFor’s
-  seeded SampleHold with verified initial silence, half-cycle updates, delay
-  and snapshot behavior. Numbered LFOs also need target and subwave composition.
+  and seeded random sample-and-hold have explicit profiles. Numbered LFOs
+  need target and subwave composition.
   The shared CC crossfade
   runtime does not specify those rules for other modulation targets.
 - **Articulation history and retirement.** Release-region conditions need

@@ -105,15 +105,26 @@ def compile_instrument(
         'sfizz_triangle',
         'sfizz_parabolic',
         'sfizz_waveforms',
+        'portable_seeded',
     ):
         raise ValueError(f'Unknown SFZ filter LFO response: {filter_lfo_response}')
     if filter_envelope_response not in ('diagnose', 'portable_exponential'):
         raise ValueError(
             f'Unknown SFZ filter envelope response: {filter_envelope_response}'
         )
-    if pitch_lfo_response not in ('diagnose', 'sfizz_parabolic', 'sfizz_waveforms'):
+    if pitch_lfo_response not in (
+        'diagnose',
+        'sfizz_parabolic',
+        'sfizz_waveforms',
+        'portable_seeded',
+    ):
         raise ValueError(f'Unknown SFZ pitch LFO response: {pitch_lfo_response}')
-    if amplitude_lfo_response not in ('diagnose', 'sfizz_parabolic', 'sfizz_waveforms'):
+    if amplitude_lfo_response not in (
+        'diagnose',
+        'sfizz_parabolic',
+        'sfizz_waveforms',
+        'portable_seeded',
+    ):
         raise ValueError(
             f'Unknown SFZ amplitude LFO response: {amplitude_lfo_response}'
         )
@@ -1803,7 +1814,8 @@ def _filter_lfo_modulation(
     elif response == 'diagnose':
         reason = (
             'SFZ filter LFO requires filter_lfo_response="sfizz_parabolic" '
-            'or filter_lfo_response="sfizz_triangle" or "sfizz_waveforms" '
+            'or filter_lfo_response="sfizz_triangle", "sfizz_waveforms", '
+            'or "portable_seeded" '
             'to select its waveform'
         )
     if reason is not None:

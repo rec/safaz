@@ -213,7 +213,16 @@ Waves 2–5 are unipolar pulses with widths of 75%, 50%, 25%, and 12.5%.
 Waves 6 and 7 are bipolar rising and falling saws. Pulse and saw phase start
 at the beginning of the waveform after delay. Fade scales each waveform before
 depth is applied. Export writes the explicit wave opcode for nondefault shapes.
-Wave 12 (random sample-and-hold) and other values retain located diagnostics.
+For wave 12 (random sample-and-hold), select `portable_seeded` on the
+corresponding LFO response. That option also accepts the deterministic shapes.
+It holds modulation at zero for one half-cycle after the delay, then draws
+a bipolar value at each exact half-cycle. The fade starts at the end of the
+delay and scales any held value once a draw occurs. The performance seed
+controls the draw stream. Pinned sfizz uses its own random generator and
+publishes draws one or two frames after the ideal half-cycle on the verified
+4096-frame test period. The portable profile uses exact elapsed time and
+preserves the stream through snapshot restore. Other wave values retain
+located diagnostics.
 
 `fillfo_freq` imports fixed frequency from 0 to 20 Hz; `fillfo_depth` imports
 signed depth from -1200 to 1200 cents. Both default to zero, which makes the

@@ -9,9 +9,15 @@ from ufor import envelfo, segments
 from .model import ParsedOpcode, UnimplementedFeature
 from .parser import _add_unimplemented
 
-LfoResponse = Literal['diagnose', 'sfizz_parabolic', 'sfizz_waveforms']
+LfoResponse = Literal[
+    'diagnose', 'sfizz_parabolic', 'sfizz_waveforms', 'portable_seeded'
+]
 FilterLfoResponse = Literal[
-    'diagnose', 'sfizz_triangle', 'sfizz_parabolic', 'sfizz_waveforms'
+    'diagnose',
+    'sfizz_triangle',
+    'sfizz_parabolic',
+    'sfizz_waveforms',
+    'portable_seeded',
 ]
 
 
@@ -25,20 +31,22 @@ def selected_wave(
         return 0 if response == 'sfizz_triangle' else 1
     if response == 'sfizz_triangle' and item.value == '0':
         return 0
-    if response == 'sfizz_waveforms':
+    if response in ('sfizz_waveforms', 'portable_seeded'):
         try:
             wave = int(item.value)
         except ValueError:
             raise ValueError(
                 f'{item.opcode} must be an integer: {item.value}'
             ) from None
-        if 0 <= wave <= 7:
+        if 0 <= wave <= 7 or (wave == 12 and response == 'portable_seeded'):
             return wave
-    reason = (
-        'SFZ LFO waveform requires a portable deterministic oscillator'
-        if response == 'sfizz_waveforms'
-        else 'An explicit SFZ LFO waveform requires the sfizz_waveforms profile'
-    )
+        reason = (
+            'SFZ sample-and-hold requires the portable_seeded LFO profile'
+            if wave == 12
+            else 'SFZ LFO waveform is outside the supported range'
+        )
+    else:
+        reason = 'An explicit SFZ LFO waveform requires an explicit waveform profile'
     _add_unimplemented(unimplemented, item, reason)
     return None
 
@@ -84,7 +92,8 @@ def accepted_lfo(
             'pitch_lfo_response' if prefix == 'pitchlfo' else 'amplitude_lfo_response'
         )
         reason = (
-            f'SFZ LFO requires {choice}="sfizz_parabolic" or "sfizz_waveforms" '
+            f'SFZ LFO requires {choice}="sfizz_parabolic", "sfizz_waveforms" '
+            'or "portable_seeded" '
             'to accept waveform, phase and depth conventions'
         )
     if reason is not None:
@@ -103,6 +112,39 @@ def waveform_lfo(
         ceil(Fraction(values.get(f'{prefix}_delay', '0')) * output_rate)
     ) / Fraction(output_rate)
     fade = Fraction(values.get(f'{prefix}_fade', '0'))
+    if wave == 12:
+        half_cycle = 1 / (2 * rate)
+        fade_left = max(Fraction(0), fade - half_cycle)
+        start_level = float(half_cycle / fade) if fade_left else 1.0
+        # Phase zero first recurs after one half-cycle. The activation envelope
+        # hides SampleHold's initial draw and then picks up the authored fade.
+        return envelfo.Patch(
+            envelfos={
+                'oscillator': envelfo.LFO(
+                    rate=2 * rate,
+                    markers=[envelfo.Marker(name='draw', position=0)],
+                ),
+                'held': envelfo.SampleHold(),
+                'activation': envelfo.Envelope(
+                    initial=0,
+                    segments=[
+                        segments.Segment(duration=delay + half_cycle, to=0),
+                        segments.Segment(duration=0, to=start_level),
+                        segments.Segment(duration=fade_left, to=1),
+                    ],
+                ),
+                'signal': envelfo.Product(inputs=['held', 'activation']),
+            },
+            outputs={'signal': 'signal'},
+            events=[
+                envelfo.PatchEventConnection(
+                    source='oscillator.draw',
+                    target='held',
+                    action='sample',
+                    delay=delay,
+                )
+            ],
+        )
     pulse = wave in PULSE_WIDTHS
     phase = (Fraction(1, 4) if wave == 0 else Fraction(0)) - rate * delay
     oscillator = envelfo.LFO(
@@ -172,6 +214,11 @@ def lfo_values(
     ):
         return None
     rate = oscillator.rate
+    seeded = isinstance(body, envelfo.Patch) and isinstance(
+        body.envelfos.get('held'), envelfo.SampleHold
+    )
+    if seeded:
+        rate /= 2
     if not 0 < rate <= 21 or not 0 < float(rate) <= 20:
         return None
     frequency = _decimal(rate)
@@ -180,17 +227,20 @@ def lfo_values(
     values = {f'{prefix}_freq': frequency}
     if isinstance(body, envelfo.Patch) and 'activation' in body.envelfos:
         activation = body.envelfos['activation']
-        if (
-            not isinstance(activation, envelfo.Envelope)
-            or len(activation.segments) != 2
+        if not isinstance(activation, envelfo.Envelope) or len(activation.segments) != (
+            3 if seeded else 2
         ):
             return None
-        first, second = activation.segments
+        first, second = activation.segments[0], activation.segments[-1]
         if not isinstance(first, segments.Segment) or not isinstance(
             second, segments.Segment
         ):
             return None
         delay, fade = first.duration, second.duration
+        if seeded:
+            half_cycle = 1 / (2 * rate)
+            delay -= half_cycle
+            fade = fade + half_cycle if fade else Fraction(0)
         if (
             not 0 <= delay <= 100 + 1 / output_rate
             or not 0 <= fade <= 101
@@ -206,7 +256,9 @@ def lfo_values(
             return None
         values[f'{prefix}_delay'] = repr(delay_value)
         values[f'{prefix}_fade'] = fade_text
-    waves = (*TRIANGLE_WIDTHS, *PULSE_WIDTHS) if extent == 1 else (1,)
+    waves = (
+        (12,) if seeded else (*TRIANGLE_WIDTHS, *PULSE_WIDTHS) if extent == 1 else (1,)
+    )
     for wave in waves:
         if waveform_lfo(values, prefix, output_rate, wave) == body:
             if wave != 1:

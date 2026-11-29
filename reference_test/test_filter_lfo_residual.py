@@ -9,6 +9,31 @@ import soundfile
 from filter_oracle import FilterProfile, FilterSpec, cutoffs, render
 
 
+def test_pinned_sample_hold_starts_at_zero_and_changes_twice_per_cycle(
+    reference_paths: tuple[Path, Path, Path, Path],
+    pytestconfig: pytest.Config,
+) -> None:
+    if not (probe := pytestconfig.getoption('--sfizz-envelope-probe')):
+        pytest.skip('Direct LFO probe not configured')
+    _, _, _, output = reference_paths
+    folder = output / 'pinned-sample-hold'
+    folder.mkdir()
+    period = 4096
+    delay = 18
+    spec = FilterSpec(
+        response='lpf_2p', lfo_frequency=harness.RATE / period, lfo_wave=12
+    )
+    silence = np.zeros(period * 2)
+    levels = run_lfo_probe(Path(probe), folder, spec, 256, delay, silence, silence)[
+        :, 0
+    ]
+    assert np.all(np.abs(levels) <= 1)
+    assert np.all(levels[: period // 2 + 2] == 0)
+    np.testing.assert_array_equal(
+        np.flatnonzero(np.diff(levels)) + 1, [2050, 4097, 6146]
+    )
+
+
 @pytest.mark.parametrize('wave', range(8))
 def test_explicit_sfizz_lfo_waveforms_render_the_authored_phase(
     wave: int,
