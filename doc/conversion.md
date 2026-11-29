@@ -384,8 +384,9 @@ With `flex_envelope_response="portable_linear"`, supported destinations
 use up to four fixed voice envelopes with
 up to eight points indexed from zero. Omitted point times and levels are
 zero. Times are 0 through 100 seconds and levels are −1 through 1. The
-sustain point defaults to zero and must have positive duration followed by
-at least one release point. The final release level must be zero. Release
+sustain point defaults to zero and must be followed by at least one release
+point. A zero-duration sustain holds its target immediately. The final
+release level must be zero. Release
 starts from the current level whether the voice was still approaching
 sustain or already holding it. Export preserves the points, sustain index,
 and shared depths. The portable timing uses continuous segment boundaries.
@@ -398,8 +399,18 @@ and octaves respectively. Filters and EQ use their existing response
 profiles and combined modulation bounds. `egN_amplitude` multiplies gain
 by the envelope level times its percentage depth. Nonzero amplitude
 depths require nonnegative envelope levels. A zero depth explicitly mutes
-the route's voice. Nonzero shapes, controller-driven depths and stages,
-and voice amplitude-envelope replacement remain diagnosed.
+the route's voice. Nonzero shapes and controller-driven depths and stages
+remain diagnosed.
+
+The sfizz extension `egN_ampeg` replaces the voice amplitude envelope.
+The lowest enabled index wins. The flag accepts on/off and integer
+booleans. The selected envelope uses the same fixed linear stages, with
+nonnegative levels, and ends the voice when its release finishes. Legacy
+`ampeg_*` stages and their velocity modifiers do not apply to a successful
+replacement. Export can share an envelope index with its other modulation
+destinations. This profile covers ordinary note-on voices with note and
+pedal release. Flexible replacement on voices that can be choked remains
+diagnosed because pinned sfizz releases those voices on a different path.
 
 ## Amplifier envelope velocity
 

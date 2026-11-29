@@ -103,10 +103,12 @@ def _numbered_lfo_option(name: str) -> bool:
 
 def _flex_envelope_option(name: str) -> bool:
     if name.startswith('egN_'):
-        return name[4:].replace('X', '0').replace('eq0', 'eq1') in FLEX_ENVELOPE_FIELDS
-    return (match := FLEX_ENVELOPE.fullmatch(name)) is not None and match[
-        2
-    ] in FLEX_ENVELOPE_FIELDS
+        field = name[4:].replace('X', '0').replace('eq0', 'eq1')
+    elif match := FLEX_ENVELOPE.fullmatch(name):
+        field = match[2]
+    else:
+        return False
+    return field == 'ampeg' or field in FLEX_ENVELOPE_FIELDS
 
 
 def diagnostic_reason(name: str, *, header: bool = False) -> str:
@@ -199,7 +201,8 @@ def support_table() -> str:
         'can drive the same destinations with `eq_lfo_response="sfizz_waveforms"` '
         'or `"portable_seeded"`. With `flex_envelope_response="portable_linear"`, '
         'fixed envelope stages can drive EQ, both filters, pitch, volume, and '
-        'nonnegative amplitude. '
+        'nonnegative amplitude. The sfizz extension `egN_ampeg` can replace '
+        'the voice amplitude envelope for ordinary releases. '
         'Controller-driven depths and envelope modifiers remain diagnosed. '
         'Export recovers representable widths at the same rate. '
         'Basic first-filter LFOs additionally require '

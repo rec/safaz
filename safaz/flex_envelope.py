@@ -27,8 +27,13 @@ def flex_envelopes(
     declarations: list[ParsedOpcode],
     response: FlexEnvelopeResponse,
     ordinary_attack: bool,
+    choke_victim: bool,
     unimplemented: list[UnimplementedFeature],
-) -> tuple[dict[str, envelfo.Envelope], list[tuple[ParsedOpcode, modulation.Route]]]:
+) -> tuple[
+    envelfo.Envelope | None,
+    dict[str, envelfo.Envelope],
+    list[tuple[ParsedOpcode, modulation.Route]],
+]:
     groups: dict[int, dict[str, ParsedOpcode]] = {}
     for declaration in declarations:
         if match := FLEX_ENVELOPE.fullmatch(declaration.opcode):
@@ -38,9 +43,33 @@ def flex_envelopes(
             groups.setdefault(int(match[1]), {})[option] = declaration
     bodies: dict[str, envelfo.Envelope] = {}
     routes: list[tuple[ParsedOpcode, modulation.Route]] = []
+    amplitude: envelfo.Envelope | None = None
+    ampeg_selected = False
     for number, group in sorted(groups.items()):
+        ampeg = group.pop('ampeg', None)
+        flag = _flag(ampeg.value) if ampeg is not None else None
+        if ampeg is not None and flag is None:
+            _add_unimplemented(unimplemented, ampeg, 'SFZ egN_ampeg requires a boolean')
+        if ampeg is not None and not 1 <= number <= 4:
+            _add_unimplemented(
+                unimplemented, ampeg, 'SFZ envelope index must be 1 through 4'
+            )
+        replaces_amplitude = not ampeg_selected and flag is True and 1 <= number <= 4
+        ampeg_selected |= replaces_amplitude
+        if not replaces_amplitude and (
+            not group
+            or (
+                flag is not None
+                and 1 <= number <= 4
+                and group.keys() <= FLEX_ENVELOPE_FIELDS
+                and group.keys().isdisjoint(FLEX_ENVELOPE_DESTINATIONS)
+            )
+        ):
+            continue
         reason = None
-        if not group.keys() & set(FLEX_ENVELOPE_DESTINATIONS):
+        if not replaces_amplitude and not group.keys() & set(
+            FLEX_ENVELOPE_DESTINATIONS
+        ):
             reason = 'SFZ flexible envelope requires a supported destination'
         elif response == 'diagnose':
             reason = 'Choose flex_envelope_response="portable_linear" for SFZ envelopes'
@@ -53,10 +82,22 @@ def flex_envelopes(
         if reason is not None:
             for declaration in group.values():
                 _add_unimplemented(unimplemented, declaration, reason)
+            if replaces_amplitude and ampeg is not None:
+                _add_unimplemented(unimplemented, ampeg, reason)
             continue
         assert body is not None
         source = f'flex-envelope-{number}'
         minimum = -1 if body.polarity == Polarity.bipolar else 0
+        if replaces_amplitude and ampeg is not None:
+            if minimum < 0 or choke_victim:
+                _add_unimplemented(
+                    unimplemented,
+                    ampeg,
+                    'Flexible SFZ amplitude replacement requires nonnegative levels '
+                    'and ordinary voice release',
+                )
+            else:
+                amplitude = body
         for option in FLEX_ENVELOPE_DESTINATIONS:
             if (declaration := group.get(option)) is None:
                 continue
@@ -99,7 +140,7 @@ def flex_envelopes(
                     ),
                 )
             )
-    return bodies, routes
+    return amplitude, bodies, routes
 
 
 def flex_envelope_export(
@@ -187,7 +228,17 @@ def flex_envelope_export(
         ),
         None,
     )
-    if depth is None or not body.release or len(body.segments) + len(body.release) > 8:
+    if depth is None:
+        return None
+    values = flex_envelope_values(body, index)
+    if values is None:
+        return None
+    values[f'eg{index}_{destination}'] = repr(depth)
+    return values, binding.reference
+
+
+def flex_envelope_values(body: envelfo.Envelope, index: str) -> dict[str, str] | None:
+    if not body.release or len(body.segments) + len(body.release) > 8:
         return None
     prefix = f'eg{index}'
     values = {f'{prefix}_sustain': str(len(body.segments) - 1)}
@@ -202,8 +253,7 @@ def flex_envelope_export(
     canonical = {n.removeprefix(f'{prefix}_'): v for n, v in values.items()}
     if _linear_envelope(canonical) != body:
         return None
-    values[f'{prefix}_{destination}'] = repr(depth)
-    return values, binding.reference
+    return values
 
 
 def _destination(option: str) -> tuple[modulation.Target, modulation.Unit, int, int]:
@@ -248,7 +298,10 @@ def _points(option: str, minimum: int, depth: float) -> list[modulation.Point]:
 
 
 def _linear_envelope(values: dict[str, str]) -> envelfo.Envelope | None:
-    if values.keys() - FLEX_ENVELOPE_FIELDS or values.get('dynamic', '0') != '0':
+    if (
+        values.keys() - FLEX_ENVELOPE_FIELDS
+        or _flag(values.get('dynamic', '0')) is not False
+    ):
         return None
     if any(float(v) != 0 for n, v in values.items() if n.startswith('shape')):
         return None
@@ -266,8 +319,6 @@ def _linear_envelope(values: dict[str, str]) -> envelfo.Envelope | None:
         level = float(values.get(f'level{point}', '0'))
         if not (0 <= duration <= 100 and -1 <= level <= 1):
             return None
-        if point == sustain and not duration:
-            return None
         levels.append(level)
         stages.append(segments.Segment(duration=duration, to=level))
     if levels[-1]:
@@ -277,3 +328,15 @@ def _linear_envelope(values: dict[str, str]) -> envelfo.Envelope | None:
         release=stages[sustain + 1 :],
         polarity=Polarity.bipolar if min(levels) < 0 else Polarity.unipolar,
     )
+
+
+def _flag(text: str) -> bool | None:
+    match text.lower():
+        case 'on':
+            return True
+        case 'off':
+            return False
+    try:
+        return bool(int(text))
+    except ValueError:
+        return None

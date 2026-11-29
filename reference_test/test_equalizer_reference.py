@@ -302,11 +302,14 @@ def test_moving_numbered_eq_lfo_tracks_reference_and_restores(
 
 @pytest.mark.parametrize('gate', [240, 960], ids=['before-sustain', 'held'])
 @pytest.mark.parametrize(
-    'destinations', ['eq', 'filter-pitch-volume', 'zero-amplitude']
+    'destinations',
+    ['eq', 'filter-pitch-volume', 'zero-amplitude', 'ampeg', 'ampeg-instant'],
 )
 def test_linear_envelope_releases_from_current_level(
     gate: int,
-    destinations: Literal['eq', 'filter-pitch-volume', 'zero-amplitude'],
+    destinations: Literal[
+        'eq', 'filter-pitch-volume', 'zero-amplitude', 'ampeg', 'ampeg-instant'
+    ],
     reference_paths: tuple[Path, Path, Path, Path],
 ) -> None:
     _, executable, _, output = reference_paths
@@ -317,7 +320,18 @@ def test_linear_envelope_releases_from_current_level(
     harness.create_inputs(case, folder)
     performance = folder / 'performance.mid'
     midi = mido.MidiFile(performance)
-    next(m for m in midi.tracks[0] if m.type == 'note_off').time = gate
+    track = midi.tracks[0]
+    note_off = next(i for i, m in enumerate(track) if m.type == 'note_off')
+    ampeg = destinations.startswith('ampeg')
+    pedal = ampeg and gate == 960
+    note_gate = gate // 2 if pedal else gate
+    track[note_off].time = note_gate
+    if pedal:
+        track.insert(
+            note_off + 1,
+            mido.Message('control_change', control=64, value=0, time=gate - note_gate),
+        )
+        track.insert(1, mido.Message('control_change', control=64, value=127))
     midi.save(performance)
     sfz = folder / 'instrument.sfz'
     mapping = {
@@ -328,6 +342,11 @@ def test_linear_envelope_releases_from_current_level(
             'eg1_amplitude=80'
         ),
         'zero-amplitude': 'eg1_amplitude=0',
+        'ampeg': 'eg1_ampeg=on eg1_pitch=100 ampeg_attack=4',
+        'ampeg-instant': (
+            'eg1_ampeg=1 eg1_sustain=0 eg1_time0=0 eg1_time1=0.08 eg1_level1=0 '
+            'eg1_time2=0 ampeg_attack=4'
+        ),
     }[destinations]
     sfz.write_text(
         sfz.read_text() + '\nloop_mode=no_loop ampeg_release=0.4 '
@@ -356,36 +375,54 @@ def test_linear_envelope_releases_from_current_level(
     prepared = prepare(document, {document.assets[0].name: decoded})
     onset = note.tick * 25
     release = onset + gate * 25
-    actions = prepare_trace(
-        document.body,
-        [
-            Trigger(
-                tick=onset,
-                ordinal=0,
+    events: list[Trigger | Release | ControlChange] = [
+        Trigger(
+            tick=onset,
+            ordinal=1,
+            part='main',
+            trigger_id='note',
+            key=note.key,
+            pitch_hz=440 * 2 ** ((note.key - 69) / 12),
+        ),
+        Release(tick=onset + note_gate * 25, ordinal=2, part='main', trigger_id='note'),
+    ]
+    if pedal:
+        events.extend(
+            ControlChange(
+                tick=tick,
+                ordinal=ordinal,
                 part='main',
-                trigger_id='note',
-                key=note.key,
-                pitch_hz=440 * 2 ** ((note.key - 69) / 12),
-            ),
-            Release(tick=release, ordinal=1, part='main', trigger_id='note'),
-        ],
-        seed=0,
-    ).actions
+                scope='part',
+                control='sustain',
+                value=value,
+            )
+            for tick, ordinal, value in ((0, 0, 1.0), (release, 3, 0.0))
+        )
+    actions = prepare_trace(document.body, events, seed=0).actions
 
     def rms(audio: np.ndarray) -> np.ndarray:
         windows = audio[release - 4096 : release + 4096, 0].reshape(-1, 1024)
         return np.sqrt(np.mean(windows**2, axis=1))
 
-    reference = rms(harness.render_reference(executable, folder, 256))
+    reference_audio = harness.render_reference(executable, folder, 256)
+    reference = rms(reference_audio)
     if destinations == 'zero-amplitude':
         assert np.max(reference) <= harness.PCM_ERROR
     else:
         assert reference[3] > 2 * reference[-1]
+    if ampeg:
+        assert (
+            np.max(np.abs(reference_audio[release + 6000 : rate])) <= harness.PCM_ERROR
+        )
     for backend in ('numpy', 'native'):
-        rendered = OfflineSampler(prepared, backend).advance(actions, 0, rate)
+        full = OfflineSampler(prepared, backend)
+        rendered = full.advance(actions, 0, rate)
         soundfile.write(folder / f'{backend}.wav', rendered, rate, subtype='FLOAT')
         if destinations == 'zero-amplitude':
             np.testing.assert_array_equal(rendered, 0)
+        if ampeg:
+            np.testing.assert_array_equal(rendered[release + 6000 :], 0)
+            assert not full.snapshot().voices
         np.testing.assert_allclose(
             rms(rendered * harness.MASTER_GAIN), reference, rtol=0.03, atol=0.0003
         )

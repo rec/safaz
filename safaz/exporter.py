@@ -32,7 +32,7 @@ from .filters import (
     inverse_value,
     nearby_values,
 )
-from .flex_envelope import flex_envelope_export
+from .flex_envelope import flex_envelope_export, flex_envelope_values
 from .model import (
     InstrumentLocation,
     Opcode,
@@ -407,11 +407,11 @@ def _region(
     filters, filter_routes, generators = _filter_opcodes(
         document, slot, path, issues, controllers, curves
     )
-    opcodes.extend(filters)
+    opcodes.extend(o for o in filters if o not in envelopes)
     equalizer, eq_routes, eq_generators = _eq_opcodes(
         document, slot, path, issues, controllers, curves
     )
-    opcodes.extend(o for o in equalizer if o not in filters)
+    opcodes.extend(o for o in equalizer if o not in filters and o not in envelopes)
     generators.update(eq_generators)
     opcodes.extend(
         o
@@ -427,7 +427,7 @@ def _region(
             curves,
             cc_crossfade_response,
         )
-        if o not in filters and o not in equalizer
+        if o not in filters and o not in equalizer and o not in envelopes
     )
     _slot_issues(slot, path, issues, generators)
     return opcodes
@@ -1273,12 +1273,33 @@ def _envelope_opcodes(
             and release[0].minimum_time_constant == 0.006 / 9
         )
     if not representable:
+        if (
+            slot.trigger == enums.TriggerKind.start
+            and slot.control_trigger is None
+            and not slot.event_connections
+            and slot.choke_group is None
+            and value.polarity == 'unipolar'
+        ):
+            occupied = {
+                n: b for n, b in slot.envelfos.items() if n.startswith('flex-envelope-')
+            }
+            indices = ('1', '2', '3', '4')
+            shared = [i for i in indices if occupied.get(f'flex-envelope-{i}') == value]
+            for index in (*shared, *indices):
+                name = f'flex-envelope-{index}'
+                if name in occupied and occupied[name] != value:
+                    continue
+                if (flex := flex_envelope_values(value, index)) is not None:
+                    flex[f'eg{index}_ampeg'] = '1'
+                    return [Opcode(name=n, value=v) for n, v in flex.items()], []
+                break
         _issue(
             issues,
             envelope_path,
             value,
             'SFZ requires a seconds-based delay/attack/hold/decay envelope '
-            'with linear attack, curved decay and a captured exponential release',
+            'with linear attack, curved decay and a captured exponential release, '
+            'or a fixed linear flexible amplitude envelope',
         )
         return [], []
     assert isinstance(initial, float)

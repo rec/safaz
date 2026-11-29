@@ -1076,8 +1076,12 @@ def _slot(
                     ),
                 )
             )
-    flex_bodies, flex_routes = flex_envelopes(
-        region.opcodes, flex_envelope_response, ordinary_attack, unimplemented
+    flex_amplitude, flex_bodies, flex_routes = flex_envelopes(
+        region.opcodes,
+        flex_envelope_response,
+        ordinary_attack,
+        _group(values.get('off_by')) is not None,
+        unimplemented,
     )
     eq_modulators.extend(
         (d, r) for d, r in flex_routes if r.target.name.startswith('eq-')
@@ -1091,7 +1095,7 @@ def _slot(
     slot_processing = processing.Processing.model_validate(processing_values)
     if processing_values:
         kwargs['processing'] = slot_processing
-    slot_envelope = amplitude_envelope(values)
+    slot_envelope = flex_amplitude or amplitude_envelope(values)
     kwargs['envelope'] = slot_envelope
     sources: list[modulation.Source] = []
     parameters: list[modulation.Parameter] = []
@@ -1133,7 +1137,12 @@ def _slot(
         parameters.extend(equalizer_parameters)
         routes.extend(eq_routes)
     eq_sources = {r.source for r in eq_routes}
-    for parameter_name, base, amount in _velocity_envelope_times(values, slot_envelope):
+    velocity_times = (
+        _velocity_envelope_times(values, slot_envelope)
+        if flex_amplitude is None
+        else []
+    )
+    for parameter_name, base, amount in velocity_times:
         if not any(source.name == 'velocity' for source in sources):
             sources.append(
                 modulation.Source(name='velocity', scope='voice', minimum=0, maximum=1)

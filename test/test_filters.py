@@ -1985,6 +1985,26 @@ def test_flex_envelope_keeps_other_routes_when_filter_exceeds_bounds() -> None:
     assert slot.processing.filters[0].cutoff_hz == 17000
 
 
+def test_flex_ampeg_uses_lowest_enabled_envelope_and_shares_stages() -> None:
+    original = _compile(
+        '<global> eg4_ampeg=on eg4_time0=0.02 eg4_level0=1 eg4_time1=0.1 '
+        '<region> sample=audio/glass.wav eg1_ampeg=off eg2_ampeg=2 eg2_time0=0.04 '
+        'eg2_level0=0.6 eg2_time1=0.08 eg2_dynamic=off eg2_pitch=120 '
+        'ampeg_attack=2 ampeg_vel2attack=10',
+        flex_envelope_response='portable_linear',
+    )
+    assert original.complete and original.instrument is not None
+    slot = original.instrument.body.slots[0]
+    assert slot.envelope == slot.envelfos['flex-envelope-2']
+    assert not any(r.target.name == 'envelope' for r in slot.modulation.routes)
+    exported = exporter.write(original.instrument)
+    assert exported.complete, exported.unimplemented
+    assert exported.contents.count('eg2_time0=') == 1
+    restored = _compile(exported.contents, flex_envelope_response='portable_linear')
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[0] == slot
+
+
 def _compile(
     text: str,
     filter_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',

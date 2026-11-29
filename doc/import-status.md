@@ -114,7 +114,12 @@ and resumes both enge offline backends sample for sample at the same
 render split. Fixed linear envelopes round-trip across both resonant filters,
 EQ, pitch, volume, and nonnegative amplitude. They release from their current
 level. Pinned sfizz fixtures compare windowed audio before and after release
-while approaching sustain and while holding it. Shaped envelopes,
+while approaching sustain and while holding it. The `egN_ampeg` extension
+also round-trips as the voice amplitude envelope, including shared
+modulation, and the fixtures check voice retirement when it reaches zero.
+Those fixtures cover instantaneous sustain, early note release, and
+sustain-pedal release.
+Shaped envelopes,
 controller-driven depths and stages, and sfizz's within-block coefficient
 smoothing remain open.
 Keyboard tracking now imports `fil_keytrack`/`fil_keycenter` and their
