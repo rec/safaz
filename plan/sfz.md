@@ -105,12 +105,14 @@ claim support.
   matching voice and its sibling layer in another group retire together.
   With a limit of two and both voices eligible, masking retires the quieter
   voice and the disabled mode retires the older voice. A different key in the
-  same group continues through both modes. The
-  planner needs per-key occupancy, velocity-ranked victim selection,
-  sibling-layer retirement, and a release tail for the selected voices.
-  Equal-velocity ties and interaction with group limits still need
-  qualification. The latest-key velocity profile reproduces pinned sfizz's
-  physical-release layer selection for overlapping notes within one part.
+  same group continues through both modes. uFor now provides per-key
+  note-on pools with age or velocity-ranked selection and sibling-layer
+  release. safaz still needs group mapping, import and export profiles, and
+  rendered comparisons through enge. Player-specific release tails,
+  render-time voice exhaustion, equal-velocity ties, and interaction with
+  group limits still need qualification. The latest-key velocity profile
+  reproduces pinned sfizz's physical-release layer selection for overlapping
+  notes within one part.
   Logical release when only another compatible attack voice survives also
   needs qualification.
   The logical release profile stores selection per trigger at physical
