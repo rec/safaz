@@ -66,10 +66,13 @@ claim support.
   frame and starts a fast amplitude release upon reaching the penultimate
   source frame. Forward and reverse fixtures cover both explicit `end` and
   physical EOF at 24 and 48 kHz. The same probe can suppress short notes
-  started late in a render block. enge retains the half-open slice in all
-  tested cases. A portable profile needs a terminal hold separate from the
-  repeat boundary and a captured amplitude release. Qualify note-off
-  interactions, filtered tails, and finite repeats before extending the profile.
+  started late in a render block. With `no_loop`, sfizz can move a same-block
+  note-off to the hold or shorten a prior block's exponential release before
+  the hold. The one-pole reference fixture places the release gain before
+  filtering. enge retains the half-open slice in all tested cases. A portable
+  profile needs a terminal hold separate from the repeat boundary and a
+  captured amplitude release. Finite repeats and block-independent release
+  ordering need their own qualification.
 - **Finite repetitions.** At 48 kHz with no transposition, positive `count`
   agrees with pinned sfizz on the number of whole-sample plays. Forward
   continuous loops starting at frame zero agree on the number of `loop_count`
@@ -179,9 +182,10 @@ claim support.
   with overlapping notes and identical-velocity triggers.
   Timed chokes use the existing exponential release when the choke and
   note-release times match. The explicit portable fade covers other
-  positive durations with a linear gain ramp. Exact sfizz timing for
-  independent conventional choke releases needs a retirement action that
-  can override the captured amplitude release and release sample traversal.
+  positive durations with a linear gain ramp. uFor now defines a retirement
+  action that overrides the captured amplitude release and releases sample
+  traversal. Qualify enge's playback and map independent conventional choke
+  durations against pinned sfizz.
 - **CC crossfade compatibility.** The `sfizz_endpoints` profile verifies held
   gain and square-root power fades, omitted bounds, incoming steps, and
   degenerate outgoing unity against pinned sfizz. Its portable 5 ms
