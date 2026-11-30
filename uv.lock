@@ -3,7 +3,7 @@ revision = 3
 requires-python = ">=3.13"
 
 [options]
-exclude-newer = "2026-11-23T12:46:39.33941Z"
+exclude-newer = "2026-11-23T13:08:50.536115Z"
 exclude-newer-span = "P1W"
 
 [manifest]
@@ -11,7 +11,7 @@ overrides = [
     { name = "envelfo", git = "ssh://git@github.com/rec/envelfo.git?rev=72ac6e24f960366a119aa98622753f80bc2b4b3e" },
     { name = "middy", git = "ssh://git@github.com/rec/middy.git?rev=145a4808b4829782f260ed5afced53793f6a030f" },
     { name = "reccy", git = "https://github.com/rec/reccy.git?rev=a140875bafe35354530853ff473e2e22ac203719" },
-    { name = "ufor", git = "ssh://git@github.com/rec/ufor.git?rev=3b6a29b97f1c63f414a5925f343ed166bdad6936" },
+    { name = "ufor", git = "ssh://git@github.com/rec/ufor.git?rev=c21591c9941861ec166796b9c8fd9efdebd46457" },
 ]
 
 [[package]]
@@ -600,7 +600,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.13.4" },
     { name = "reccy", git = "https://github.com/rec/reccy.git?rev=a140875bafe35354530853ff473e2e22ac203719" },
     { name = "soundfile" },
-    { name = "ufor", git = "ssh://git@github.com/rec/ufor.git?rev=3b6a29b97f1c63f414a5925f343ed166bdad6936" },
+    { name = "ufor", git = "ssh://git@github.com/rec/ufor.git?rev=c21591c9941861ec166796b9c8fd9efdebd46457" },
 ]
 
 [package.metadata.requires-dev]
@@ -742,7 +742,7 @@ wheels = [
 [[package]]
 name = "ufor"
 version = "0.2.1"
-source = { git = "ssh://git@github.com/rec/ufor.git?rev=3b6a29b97f1c63f414a5925f343ed166bdad6936#3b6a29b97f1c63f414a5925f343ed166bdad6936" }
+source = { git = "ssh://git@github.com/rec/ufor.git?rev=c21591c9941861ec166796b9c8fd9efdebd46457#c21591c9941861ec166796b9c8fd9efdebd46457" }
 dependencies = [
     { name = "pydantic" },
     { name = "reccy" },
