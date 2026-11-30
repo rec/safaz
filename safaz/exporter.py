@@ -2260,6 +2260,11 @@ def _lfo_export(
     ):
         return None
     gain = numbered and route.target.parameter == 'amplitude'
+    pan = (
+        numbered
+        and route.target.name == 'processing'
+        and route.target.parameter in ('pan', 'stereo_balance')
+    )
     amplitude = gain and route.interpolation == modulation.Interpolation.linear
     volume = gain and not amplitude
     route_extent = route.points[1].input
@@ -2286,8 +2291,9 @@ def _lfo_export(
             None,
         )
     elif prefix == 'pitchlfo' or (numbered and not gain and filter_destination is None):
-        unit = modulation.Unit.cents
-        limit = 12000 if numbered else 1200
+        unit = modulation.Unit.normalized if pan else modulation.Unit.cents
+        limit = 200 if pan else 12000 if numbered else 1200
+        scale = 100 if pan else 1
         if eq_destination is not None:
             _, unit, limit, _ = EQ_FIELDS[eq_destination[3:]]
         if (
@@ -2300,8 +2306,8 @@ def _lfo_export(
         depth = next(
             (
                 d
-                for d in nearby_values(positive / route_extent)
-                if 0 < abs(d) <= limit and d * route_extent == positive
+                for d in nearby_values(scale * (positive / route_extent))
+                if 0 < abs(d) <= limit and (d / scale) * route_extent == positive
             ),
             None,
         )
@@ -2394,6 +2400,8 @@ def _lfo_export(
             if amplitude
             else 'volume'
             if volume
+            else 'pan'
+            if pan
             else 'pitch'
             if numbered
             else 'depth'
@@ -2936,11 +2944,12 @@ def _amplitude_lfo_export(
     return values, supported, generators
 
 
-def _pan_cc_export(
+def _pan_modulation_export(
+    document: SampleInstrumentScore,
     slot: SampleSlot,
     controllers: dict[str, int],
     curves: dict[tuple[float, ...], int],
-) -> tuple[dict[str, str], list[modulation.Route]]:
+) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
     routes = [
         r
         for r in slot.modulation.routes
@@ -2948,23 +2957,34 @@ def _pan_cc_export(
         and r.target.parameter in ('pan', 'stereo_balance')
     ]
     if not routes:
-        return {}, []
+        return {}, [], set()
     target = routes[0].target
     if (
         any(r.target != target for r in routes)
         or additive_parameter(routes, getattr(slot.processing, target.parameter))
         not in slot.modulation.parameters
     ):
-        return {}, []
+        return {}, [], set()
     pending_curves = curves.copy()
     values: dict[str, str] = {}
+    generators: set[str] = set()
     for route in routes:
-        cc = _continuous_cc_export(slot, route, controllers, pending_curves, 'pan')
-        if cc is None or values.keys() & cc.keys():
-            return {}, []
-        values.update(cc)
+        if route.source.startswith('numbered-lfo-'):
+            lfo = _numbered_lfo_export(slot, route, _output_rate(document))
+            if lfo is None:
+                return {}, [], set()
+            opcodes, reference = lfo
+            generators.add(reference)
+        else:
+            cc = _continuous_cc_export(slot, route, controllers, pending_curves, 'pan')
+            if cc is None:
+                return {}, [], set()
+            opcodes = cc
+        if values.keys() & opcodes.keys():
+            return {}, [], set()
+        values.update(opcodes)
     curves.update(pending_curves)
-    return values, routes
+    return values, routes, generators
 
 
 def _modulation_opcodes(
@@ -2986,8 +3006,10 @@ def _modulation_opcodes(
     volume, volume_routes, volume_generators = _amplitude_lfo_export(
         document, slot, controllers, cc_crossfade_response, curves
     )
-    pan, pan_routes = _pan_cc_export(slot, controllers, curves)
-    generators.update(pitch_generators, volume_generators)
+    pan, pan_routes, pan_generators = _pan_modulation_export(
+        document, slot, controllers, curves
+    )
+    generators.update(pitch_generators, volume_generators, pan_generators)
     result = [Opcode(name=n, value=v) for n, v in (pitch | volume | pan).items()]
     for i, curve in enumerate(slot.modulation.routes):
         if (

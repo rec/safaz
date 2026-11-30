@@ -616,6 +616,13 @@ CC curves, steps in percent, and per-part smoothing use the same portable
 rules. Held levels agree with pinned sfizz. Export preserves the effective
 curve and smoothing with the MIDI binding.
 
+`pan_lfo_response="sfizz_waveforms"` maps numbered `lfoN_pan` to the same
+mono pan or stereo balance. The LFO can share its waveform and timing with
+pitch, gain, or filter routes. The static position, live pan CCs, and pan LFOs
+share the same range check. Delay and fade apply before adding the waveform's
+contribution. `portable_seeded` also accepts the shared seeded sample-and-hold
+waveform. Export retains the numbered LFO and its destinations.
+
 `filter_cc_response="portable_ramp"` maps `cutoff_onccN`,
 `cutoff2_onccN`, `resonance_onccN`, and `resonance2_onccN` with
 `filter_response="sfizz_rbj"`. Cutoff depths range from −12000 to 12000 cents.

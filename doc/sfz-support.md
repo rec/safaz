@@ -24,6 +24,7 @@ Export with the MIDI binding preserves the verified bend curve.
 `volume_cc_response="portable_ramp"` maps `volume_onccN` to dB gain with the same curves and portable controller ramp.
 `amplitude_cc_response="portable_ramp"` maps sfizz linear amplitude CCs with nonnegative gains, including explicit zero depth.
 `pan_cc_response="portable_ramp"` maps pan CCs to mono pan or stereo balance where the combined position stays in range.
+`pan_lfo_response="sfizz_waveforms"` maps numbered pan LFOs to the same targets and checks their combined range with pan CCs.
 `filter_cc_response="portable_ramp"` maps live CCs to cutoff and Q on both supported filters, subject to the combined modulation bounds.
 `filter_pressure_response="portable_step"` maps the sfizz opcodes `cutoff_chanaft` and `cutoff2_chanaft` with event-timed steps and verified sfizz held values.
 `cutoff_polyaft` and `cutoff2_polyaft` use per-key pressure through the same profile.
@@ -305,7 +306,7 @@ Static stereo `width` and `position` use the mathematical sfizz pan law. Input p
 | Opcode | `lfoN_noiselevel` | SFZ v2 | new_model |
 | Opcode | `lfoN_noisestep` | SFZ v2 | new_model |
 | Opcode | `lfoN_noisetone` | SFZ v2 | new_model |
-| Opcode | `lfoN_pan` | SFZ v2 | new_model |
+| Opcode | `lfoN_pan` | SFZ v2 | ambiguous |
 | Opcode | `lfoN_phase` | SFZ v2 | ambiguous |
 | Opcode | `lfoN_pitch` | SFZ v2 | ambiguous |
 | Opcode | `lfoN_resonance` | SFZ v2 | ambiguous |

@@ -61,6 +61,7 @@ def numbered_lfos(
     declarations: list[ParsedOpcode],
     pitch_response: LfoResponse,
     volume_response: LfoResponse,
+    pan_response: Literal['diagnose', 'sfizz_waveforms', 'portable_seeded'],
     filter_response: FilterLfoResponse,
     eq_response: EqLfoResponse,
     output_rate: float,
@@ -110,6 +111,7 @@ def numbered_lfos(
             ('pitch', pitch_response, 'pitch_lfo_response', -12000, 12000),
             ('volume', volume_response, 'amplitude_lfo_response', -144, 48),
             ('amplitude', volume_response, 'amplitude_lfo_response', 0, 10000),
+            ('pan', pan_response, 'pan_lfo_response', -200, 200),
             ('cutoff', filter_response, 'filter_lfo_response', -12000, 12000),
             ('cutoff2', filter_response, 'filter_lfo_response', -12000, 12000),
             ('resonance', filter_response, 'filter_lfo_response', 0, 96),
@@ -203,6 +205,8 @@ def numbered_lfos(
                     if field == 'pitch'
                     else volume_response
                     if field in ('volume', 'amplitude')
+                    else pan_response
+                    if field == 'pan'
                     else eq_response
                     if field in NUMBERED_EQ_FIELDS
                     else filter_response

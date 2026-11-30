@@ -17,7 +17,9 @@ from safaz.model import SfzCompileResult, SfzMidiBindingRequest
 
 def compile_modulation(
     text: str,
-    pitch: Literal['diagnose', 'sfizz_parabolic'] = 'sfizz_parabolic',
+    pitch: Literal[
+        'diagnose', 'sfizz_parabolic', 'sfizz_waveforms'
+    ] = 'sfizz_parabolic',
     amplitude: Literal['diagnose', 'sfizz_parabolic'] = 'sfizz_parabolic',
     midi: bool = False,
     bend: Literal['diagnose', 'sfizz_symmetric', 'portable_ramp'] = 'sfizz_symmetric',
@@ -26,6 +28,7 @@ def compile_modulation(
     volume_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     amplitude_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     pan_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    pan_lfo: Literal['diagnose', 'sfizz_waveforms', 'portable_seeded'] = 'diagnose',
 ) -> SfzCompileResult:
     return compiler.compile_instrument(
         parser.parse(
@@ -54,6 +57,7 @@ def compile_modulation(
         volume_cc_response=volume_cc,
         amplitude_cc_response=amplitude_cc,
         pan_cc_response=pan_cc,
+        pan_lfo_response=pan_lfo,
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -284,6 +288,63 @@ def test_pan_cc_diagnoses_combined_saturation_and_keeps_static_pan() -> None:
         'pan_oncc2',
     ]
     assert all('clamping' in d.reason for d in imported.unimplemented)
+
+
+@pytest.mark.parametrize('depth', [30, 40])
+def test_numbered_pan_lfo_checks_the_combined_range_and_shares_pitch_generator(
+    depth: int,
+) -> None:
+    original = compile_modulation(
+        f'lfo1_freq=8 lfo1_pan={depth} lfo1_pitch=100 '
+        'pan=40 pan_oncc1=25 amp_veltrack=0',
+        pitch='sfizz_waveforms',
+        midi=True,
+        pan_cc='portable_ramp',
+        pan_lfo='sfizz_waveforms',
+    )
+    assert original.instrument is not None
+    slot = original.instrument.body.slots[0]
+    assert list(slot.envelfos) == ['numbered-lfo-1']
+    targets = [r.target.parameter for r in slot.modulation.routes]
+    if depth == 40:
+        assert targets == ['tuning_cents']
+        assert {d.location.opcode for d in original.unimplemented} == {
+            'pan_oncc1',
+            'lfo1_pan',
+        }
+    else:
+        assert original.complete
+        assert targets.count('pan') == 2 and 'tuning_cents' in targets
+        exported = exporter.write(original.instrument, midi_binding=original.binding)
+        assert exported.complete, exported.unimplemented
+        restored = compile_modulation(
+            exported.contents,
+            document=True,
+            midi=True,
+            pitch='sfizz_waveforms',
+            pan_cc='portable_ramp',
+            pan_lfo='sfizz_waveforms',
+        )
+        assert restored.complete and restored.instrument is not None
+        assert restored.instrument.body.slots[0].modulation == slot.modulation
+
+
+def test_numbered_pan_sample_hold_round_trips_with_the_seeded_profile() -> None:
+    text = 'lfo1_freq=8 lfo1_wave=12 lfo1_pan=40 amp_veltrack=0'
+    diagnosed = compile_modulation(text, pan_lfo='sfizz_waveforms')
+    assert [d.location.opcode for d in diagnosed.unimplemented] == ['lfo1_pan']
+    original = compile_modulation(text, pan_lfo='portable_seeded')
+    assert original.complete and original.instrument is not None
+    exported = exporter.write(original.instrument)
+    assert exported.complete, exported.unimplemented
+    restored = compile_modulation(
+        exported.contents, document=True, pan_lfo='portable_seeded'
+    )
+    assert restored.complete and restored.instrument is not None
+    original_slot = original.instrument.body.slots[0]
+    restored_slot = restored.instrument.body.slots[0]
+    assert restored_slot.modulation == original_slot.modulation
+    assert restored_slot.envelfos == original_slot.envelfos
 
 
 def test_amplitude_cc_diagnoses_a_curve_that_requires_signed_sample_gain() -> None:

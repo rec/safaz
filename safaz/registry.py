@@ -289,6 +289,8 @@ def support_table() -> str:
         'CCs with nonnegative gains, including explicit zero depth.',
         '`pan_cc_response="portable_ramp"` maps pan CCs to mono pan or stereo '
         'balance where the combined position stays in range.',
+        '`pan_lfo_response="sfizz_waveforms"` maps numbered pan LFOs to '
+        'the same targets and checks their combined range with pan CCs.',
         '`filter_cc_response="portable_ramp"` maps live CCs to cutoff and Q '
         'on both supported filters, subject to the combined modulation bounds.',
         '`filter_pressure_response="portable_step"` maps the sfizz opcodes '
@@ -1091,7 +1093,7 @@ TEMPLATES = {
     if any(c in k for c in 'NX*')
 }
 NUMBERED_LFO = re.compile(
-    r'lfo(\d+)_(freq\w*|phase\w*|delay\w*|fade\w*|wave\d*|pitch\w*|volume\w*|'
+    r'lfo(\d+)_(freq\w*|phase\w*|delay\w*|fade\w*|wave\d*|pitch\w*|volume\w*|pan\w*|'
     r'cutoff\w*|resonance\w*|amplitude\w*|'
     r'eq[123](?:freq|gain|bw)|'
     r'beats\w*|steps|step\d+\w*|count|offset\d*|ratio\d*|scale\d*)'
@@ -1132,6 +1134,7 @@ NUMBERED_LFO_FIELDS = {
     'pitch',
     'volume',
     'amplitude',
+    'pan',
     'steps',
     *(f'step{index}' for index in range(1, 129)),
     *(

@@ -122,6 +122,9 @@ def compile_instrument(
     filter_envelope_response: Literal['diagnose', 'portable_exponential'] = 'diagnose',
     pitch_lfo_response: LfoResponse = 'diagnose',
     amplitude_lfo_response: LfoResponse = 'diagnose',
+    pan_lfo_response: Literal[
+        'diagnose', 'sfizz_waveforms', 'portable_seeded'
+    ] = 'diagnose',
     pitch_bend_response: Literal[
         'diagnose', 'sfizz_symmetric', 'portable_ramp'
     ] = 'diagnose',
@@ -197,6 +200,8 @@ def compile_instrument(
         raise ValueError(
             f'Unknown SFZ amplitude LFO response: {amplitude_lfo_response}'
         )
+    if pan_lfo_response not in ('diagnose', 'sfizz_waveforms', 'portable_seeded'):
+        raise ValueError(f'Unknown SFZ pan LFO response: {pan_lfo_response}')
     if pitch_bend_response not in ('diagnose', 'sfizz_symmetric', 'portable_ramp'):
         raise ValueError(f'Unknown SFZ pitch bend response: {pitch_bend_response}')
     if variation_response not in ('diagnose', 'portable_seeded'):
@@ -358,6 +363,7 @@ def compile_instrument(
                 filter_envelope_response,
                 pitch_lfo_response,
                 amplitude_lfo_response,
+                pan_lfo_response,
                 binding is not None,
                 pitch_bend_response,
                 variation_response,
@@ -984,6 +990,7 @@ def _slot(
     filter_envelope_response: Literal['diagnose', 'portable_exponential'],
     pitch_lfo_response: LfoResponse,
     amplitude_lfo_response: LfoResponse,
+    pan_lfo_response: Literal['diagnose', 'sfizz_waveforms', 'portable_seeded'],
     midi_available: bool,
     pitch_bend_response: Literal['diagnose', 'sfizz_symmetric', 'portable_ramp'],
     variation_response: Literal['diagnose', 'portable_seeded'],
@@ -1375,6 +1382,7 @@ def _slot(
         region.opcodes,
         pitch_lfo_response,
         amplitude_lfo_response,
+        pan_lfo_response,
         filter_lfo_response,
         eq_lfo_response,
         output_rate,
@@ -1435,28 +1443,68 @@ def _slot(
     routes: list[modulation.Route] = []
     bindings: list[processing.Binding] = []
     generators: dict[str, envelfo.EnveLFO] = {}
+    pan_lfos: dict[int, tuple[ParsedOpcode, modulation.Route]] = {}
+    for number, extent, depths, _ in numbered:
+        if (pan := depths.get('pan')) is None:
+            continue
+        declaration, depth = pan
+        if pan_target is None:
+            _add_unimplemented(
+                unimplemented,
+                declaration,
+                'SFZ pan LFO requires left/right output and mono, or stereo '
+                'with identity width and zero output position',
+            )
+            continue
+        amount = (depth / 100) * extent
+        source = f'numbered-lfo-{number}'
+        pan_lfos[number] = (
+            declaration,
+            modulation.Route(
+                name=f'{source}-pan',
+                source=source,
+                target=modulation.Target(name='processing', parameter=pan_target),
+                operation=modulation.Operation.add,
+                unit=modulation.Unit.normalized,
+                points=[
+                    modulation.Point(input=-extent, amount=-amount),
+                    modulation.Point(input=extent, amount=amount),
+                ],
+            ),
+        )
     if pan_target is not None and (
         pan_routes := [
             r for _, r, _ in controller_routes if r.target.parameter == pan_target
         ]
+        + [r for _, r in pan_lfos.values()]
     ):
         base_pan = getattr(slot_processing, pan_target)
         minimum, maximum = additive_bounds(pan_routes, base_pan)
         if -1 <= minimum and maximum <= 1:
             parameters.append(additive_parameter(pan_routes, base_pan))
         else:
+            reason = (
+                'Combined SFZ pan modulators require clamping '
+                'outside -100 to 100 percent'
+            )
             available = []
             for declaration, route, binding in controller_routes:
                 if route.target.parameter == pan_target:
                     _add_unimplemented(
                         unimplemented,
                         declaration,
-                        'Combined SFZ pan CCs require clamping '
-                        'outside -100 to 100 percent',
+                        reason,
                     )
                 else:
                     available.append((declaration, route, binding))
             controller_routes = available
+            for declaration, _ in pan_lfos.values():
+                _add_unimplemented(
+                    unimplemented,
+                    declaration,
+                    reason,
+                )
+            pan_lfos.clear()
     if result := _velocity_modulation(values):
         sources.append(
             modulation.Source(name='velocity', scope='voice', minimum=0, maximum=1)
@@ -1773,6 +1821,7 @@ def _slot(
         if (
             source not in eq_sources
             and source not in filter_sources
+            and number not in pan_lfos
             and not depths.keys() & {'pitch', 'volume', 'amplitude'}
         ):
             continue
@@ -1793,6 +1842,8 @@ def _slot(
                 output='signal' if isinstance(oscillator, envelfo.Patch) else None,
             )
         )
+        if number in pan_lfos:
+            routes.append(pan_lfos[number][1])
         for field, (_, depth) in depths.items():
             if field not in ('pitch', 'volume', 'amplitude'):
                 continue
