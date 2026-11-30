@@ -172,6 +172,9 @@ def write(
             controllers,
             bend_control,
             pressure_control,
+            instrument.body.settings.key_pressure_control
+            if polyphonic_pressure
+            else None,
             curves,
             cc_crossfade_response,
             sequence_counter,
@@ -323,7 +326,9 @@ def write(
             'No region can export the MIDI channel pressure binding',
         )
     if polyphonic_pressure and not any(
-        line.startswith('lopolyaft=') for region in regions for line in region
+        line.startswith(('lopolyaft=', 'cutoff_polyaft=', 'cutoff2_polyaft='))
+        for region in regions
+        for line in region
     ):
         _issue(
             issues,
@@ -410,6 +415,7 @@ def _region(
     controllers: dict[str, int],
     bend_control: str | None,
     pressure_control: str | None,
+    key_pressure_control: str | None,
     curves: dict[tuple[float, ...], int],
     cc_crossfade_response: CcCrossfadeResponse,
     sequence_counter: Literal['reject', 'all_note_ons'],
@@ -477,6 +483,7 @@ def _region(
             controllers,
             bend_control,
             pressure_control,
+            key_pressure_control,
             cc_crossfade_response,
             issues,
         )
@@ -527,7 +534,14 @@ def _region(
     envelopes, envelope_routes = _envelope_opcodes(document, slot, path, issues)
     opcodes.extend(envelopes)
     filters, filter_routes, generators = _filter_opcodes(
-        document, slot, path, issues, controllers, curves, pressure_control
+        document,
+        slot,
+        path,
+        issues,
+        controllers,
+        curves,
+        pressure_control,
+        key_pressure_control,
     )
     opcodes.extend(o for o in filters if o not in envelopes)
     equalizer, eq_routes, eq_generators = _eq_opcodes(
@@ -562,6 +576,7 @@ def _diagnose_omitted_slot(
     controllers: dict[str, int],
     bend_control: str | None,
     pressure_control: str | None,
+    key_pressure_control: str | None,
     cc_crossfade_response: CcCrossfadeResponse,
     issues: list[UnimplementedFeature],
 ) -> None:
@@ -590,7 +605,14 @@ def _diagnose_omitted_slot(
     )
     _, envelope_routes = _envelope_opcodes(document, slot, path, issues)
     _, filter_routes, generators = _filter_opcodes(
-        document, slot, path, issues, controllers, {}, pressure_control
+        document,
+        slot,
+        path,
+        issues,
+        controllers,
+        {},
+        pressure_control,
+        key_pressure_control,
     )
     generators.update(eq_generators)
     _modulation_opcodes(
@@ -731,6 +753,21 @@ def _midi_export(
         )
         return {}, None, None, False, [], []
     numbers = {c.control: c.number for c in midi.controllers}
+    if settings.key_pressure_control is not None and (
+        settings.key_pressure_control in numbers
+        or settings.key_pressure_control == midi.channel_pressure
+        or (
+            midi.pitch_bend is not None
+            and settings.key_pressure_control == midi.pitch_bend.control
+        )
+    ):
+        _issue(
+            issues,
+            'midi_binding',
+            settings.key_pressure_control,
+            'SFZ key pressure must be separate from other MIDI controls',
+        )
+        return {}, None, None, False, [], []
     bend_control = None
     if (bend := midi.pitch_bend) is not None:
         if (
@@ -763,7 +800,7 @@ def _midi_export(
     result: dict[str, int] = {}
     defaults: list[str] = []
     for name, declaration in settings.controls.items():
-        if name in (bend_control, pressure_control):
+        if name in (bend_control, pressure_control, settings.key_pressure_control):
             continue
         number = numbers.get(name)
         if name == 'sustain' and declaration == controls.ControlDeclaration():
@@ -1785,6 +1822,7 @@ def _filter_opcodes(
     controllers: dict[str, int],
     curves: dict[tuple[float, ...], int],
     pressure_control: str | None = None,
+    key_pressure_control: str | None = None,
 ) -> tuple[list[Opcode], list[modulation.Route], set[str]]:
     local = slot.processing
     common = document.body.settings.processing
@@ -1856,6 +1894,7 @@ def _filter_opcodes(
                     curves,
                     resonance=resonance,
                     pressure_control=pressure_control,
+                    key_pressure_control=key_pressure_control,
                 )
                 values.update(tracking)
                 exported_routes.extend(routes)
@@ -1877,6 +1916,7 @@ def _filter_modulation_opcodes(
     *,
     resonance: bool,
     pressure_control: str | None,
+    key_pressure_control: str | None,
 ) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
     target = modulation.Target(
         name=f'filter-{filter.name}', parameter='q' if resonance else 'cutoff_hz'
@@ -1931,11 +1971,15 @@ def _filter_modulation_opcodes(
             kind = route.source
         elif (
             not resonance
-            and (depth := _filter_pressure_depth(slot, route, pressure_control))
+            and (
+                pressure := _filter_pressure_export(
+                    slot, route, pressure_control, key_pressure_control
+                )
+            )
             is not None
         ):
-            values[f'{destination}_chanaft'] = _number_text(depth)
-            kind = 'pressure'
+            kind, depth = pressure
+            values[f'{destination}_{kind}'] = _number_text(depth)
         elif resonance:
             return {}, [], set()
         elif _filter_exponential_route(route):
@@ -1973,7 +2017,8 @@ def _filter_modulation_opcodes(
         'lfo',
         *(k for k in bounds if k.startswith('numbered-lfo-')),
         *(k for k in bounds if k.startswith(f'{destination}-cc-')),
-        'pressure',
+        'chanaft',
+        'polyaft',
         *(k for k in bounds if k.startswith('flex-envelope-')),
     ):
         if kind in bounds:
@@ -1996,31 +2041,41 @@ def _filter_modulation_opcodes(
     return values, routes, generators
 
 
-def _filter_pressure_depth(
-    slot: SampleSlot, route: modulation.Route, pressure_control: str | None
-) -> float | None:
+def _filter_pressure_export(
+    slot: SampleSlot,
+    route: modulation.Route,
+    pressure_control: str | None,
+    key_pressure_control: str | None,
+) -> tuple[str, float] | None:
     if (
-        pressure_control is None
-        or processing.ControlBinding(name=route.source, control=pressure_control)
-        not in slot.bindings
-        or modulation.Source(name=route.source, scope='part', minimum=0, maximum=1)
-        not in slot.modulation.sources
-        or route.operation != modulation.Operation.multiply
+        route.operation != modulation.Operation.multiply
         or route.unit != modulation.Unit.ratio
         or route.interpolation != modulation.Interpolation.exponential
         or len(route.points) != 2
     ):
         return None
-    return next(
-        (
-            d
-            for d in _ratio_amount_candidates(route.points[-1].amount, 2, 1200)
-            if d
-            and -12000 <= d <= 12000
-            and controller_points(d, 0, ratio=(2, 1200)) == route.points
-        ),
-        None,
-    )
+    for suffix, scope, control in (
+        ('chanaft', 'part', pressure_control),
+        ('polyaft', 'trigger', key_pressure_control),
+    ):
+        if (
+            control is not None
+            and processing.ControlBinding(name=route.source, control=control)
+            in slot.bindings
+            and modulation.Source(name=route.source, scope=scope, minimum=0, maximum=1)
+            in slot.modulation.sources
+        ):
+            return next(
+                (
+                    (suffix, d)
+                    for d in _ratio_amount_candidates(route.points[-1].amount, 2, 1200)
+                    if d
+                    and -12000 <= d <= 12000
+                    and controller_points(d, 0, ratio=(2, 1200)) == route.points
+                ),
+                None,
+            )
+    return None
 
 
 def _filter_key_tracking(

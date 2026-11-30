@@ -290,6 +290,8 @@ def support_table() -> str:
         '`filter_pressure_response="portable_step"` maps the sfizz opcodes '
         '`cutoff_chanaft` and `cutoff2_chanaft` with event-timed steps '
         'and verified sfizz held values.',
+        '`cutoff_polyaft` and `cutoff2_polyaft` use per-key pressure through '
+        'the same profile.',
         '',
         '`set_ccN` imports under `<control>` as a named-control default, '
         'including sustain for CC 64. It remains classified as '
@@ -396,7 +398,9 @@ PARSABLE_OPCODES = {
     'amp_random',
     'count',
     'cutoff_chanaft',
+    'cutoff_polyaft',
     'cutoff2_chanaft',
+    'cutoff2_polyaft',
     'cutoff',
     'cutoff2',
     'delay',
@@ -501,6 +505,7 @@ PARSABLE_OPCODES = {
 }
 OPCODE_ALIASES = {
     'cutoff1_chanaft': 'cutoff_chanaft',
+    'cutoff1_polyaft': 'cutoff_polyaft',
     'amp_attack': 'ampeg_attack',
     'amp_decay': 'ampeg_decay',
     'amp_delay': 'ampeg_delay',
@@ -575,7 +580,9 @@ AMBIGUOUS_OPCODES = {
 }
 CONDITIONAL_BINDING_OPCODES = {
     'cutoff_chanaft',
+    'cutoff_polyaft',
     'cutoff2_chanaft',
+    'cutoff2_polyaft',
     'lochanaft',
     'hichanaft',
     'lopolyaft',

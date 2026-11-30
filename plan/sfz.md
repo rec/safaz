@@ -60,9 +60,10 @@ claim support.
   note and profiled release selection. Polyphonic pressure uses the latest
   value for the triggering part and key, with the same release profiles.
   The `portable_step` filter pressure profile matches held sfizz channel
-  pressure on both cutoffs and preserves state across render snapshots.
-  Matching sfizz's within-block pressure interpolation, polyphonic cutoff
-  modulation, and pressure-driven LFO frequency and depth remain open.
+  and polyphonic pressure on both cutoffs. The keyed modulation follows
+  its part and key through onset, release, and snapshot restore.
+  Matching sfizz's within-block pressure interpolation and pressure-driven
+  LFO frequency and depth remain open.
   Additional controller destinations need verified endpoints, defaults
   and inheritance.
   The deterministic legacy LFO waveforms

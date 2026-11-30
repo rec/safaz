@@ -6,7 +6,7 @@ import mido
 import numpy as np
 import pytest
 import soundfile
-from enge import midi, sample_instrument
+from enge import live, midi, sample_instrument
 from enge.performance import MidiConverter
 from ufor.assets import RelativeFileLocation
 from ufor.interface import ScoreReference
@@ -149,6 +149,7 @@ def test_pressure_selects_layers_at_the_trigger_boundary(
             )
 
 
+@pytest.mark.parametrize('polyaft', [False, True], ids=['channel', 'key'])
 @pytest.mark.parametrize(
     ('filters', 'direction'),
     [
@@ -161,9 +162,10 @@ def test_pressure_selects_layers_at_the_trigger_boundary(
     ],
     ids=['first-positive', 'second-negative'],
 )
-def test_channel_pressure_changes_live_cutoff(
+def test_pressure_changes_live_cutoff(
     filters: str,
     direction: int,
+    polyaft: bool,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -171,7 +173,7 @@ def test_channel_pressure_changes_live_cutoff(
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
         pytest.skip('Aftertouch requires the pinned sfizz pressure probe')
-    folder = output / f'pressure-cutoff-{direction}'
+    folder = output / f'pressure-cutoff-{direction}-{polyaft}'
     folder.mkdir()
     rate = harness.RATE
     sample = folder / 'tone.wav'
@@ -180,6 +182,8 @@ def test_channel_pressure_changes_live_cutoff(
         sample, np.column_stack([tone, np.zeros_like(tone)]), rate, subtype='PCM_16'
     )
     path = folder / 'instrument.sfz'
+    if polyaft:
+        filters = filters.replace('_chanaft', '_polyaft') + ' ampeg_release=0.2'
     path.write_text(
         '<control> set_cc7=127\n'
         '<region> sample=tone.wav key=60 amp_veltrack=0 pitch_keytrack=0 '
@@ -188,10 +192,19 @@ def test_channel_pressure_changes_live_cutoff(
     performance = mido.MidiFile(type=0, ticks_per_beat=960)
     track = performance.add_track()
     track.append(mido.MetaMessage('set_tempo', tempo=500_000))
+    if polyaft:
+        track.append(mido.Message('polytouch', note=60, value=32))
     track.append(mido.Message('note_on', note=60, velocity=127))
-    track.append(mido.Message('aftertouch', value=64, time=320))
-    track.append(mido.Message('aftertouch', value=127, time=320))
+    if polyaft:
+        track.append(mido.Message('polytouch', note=61, value=127, time=160))
+        track.append(mido.Message('polytouch', note=60, value=64, time=160))
+        track.append(mido.Message('polytouch', note=60, value=127, time=320))
+    else:
+        track.append(mido.Message('aftertouch', value=64, time=320))
+        track.append(mido.Message('aftertouch', value=127, time=320))
     track.append(mido.Message('note_off', note=60, time=640))
+    if polyaft:
+        track.append(mido.Message('polytouch', note=60, value=0, time=64))
     midi_path = folder / 'performance.mid'
     performance.save(midi_path)
     compiled = read(
@@ -213,11 +226,15 @@ def test_channel_pressure_changes_live_cutoff(
     events = midi.read_midi(midi_path, converters=[converter]).parts['main']
     actions = sample_instrument.prepare_trace(document.body, events, seed=0).actions
     reference = _render_pressure(probe, path, track)
-    windows = [slice(start, start + 3200) for start in (2048, 10048, 18048)]
+    windows = [slice(start, start + 1600) for start in (2048, 10048, 18048)]
     levels = [np.sqrt(np.mean(reference[w, 0] ** 2)) for w in windows]
     assert all(
         direction * (b - a) > 0.001 for a, b in zip(levels, levels[1:], strict=False)
     ), levels
+    if polyaft:
+        assert np.sqrt(np.mean(reference[4608:6208, 0] ** 2)) == pytest.approx(
+            levels[0], abs=harness.PCM_ERROR
+        )
     decoded = soundfile.read(sample, always_2d=True)[0]
     definition = sample_instrument.prepare(document, {document.assets[0].name: decoded})
     for backend in ('numpy', 'native'):
@@ -247,6 +264,38 @@ def test_channel_pressure_changes_live_cutoff(
             ),
             audio,
         )
+    if polyaft:
+        renderer = sample_instrument.OfflineSampler(definition, 'native')
+        held = renderer.advance([a for a in actions if a.tick < 33600], 0, rate)
+        assert np.max(np.abs(audio[33600:35200] - held[33600:35200])) > 0.001
+        engine = live.NativeLiveEngine(
+            {'sampler': sample_instrument.PersistentSampler(definition, voices=2)}, rate
+        )
+        rendered = np.empty_like(audio)
+        engine.advance_into(
+            {'sampler': [a for a in actions if a.tick < split]},
+            [],
+            0,
+            split,
+            rendered[:split],
+        )
+        snapshot = engine.snapshot()
+        pending = [a for a in actions if a.tick >= split]
+        engine.advance_into({'sampler': pending}, [], split, rate, rendered[split:])
+        np.testing.assert_allclose(rendered, audio, rtol=0, atol=2e-12)
+        engine.restore(snapshot)
+        replay = np.empty_like(rendered[split:])
+        for start in range(split, rate, 997):
+            end = min(start + 997, rate)
+            engine.advance_into(
+                {'sampler': [a for a in pending if start <= a.tick < end]},
+                [],
+                start,
+                end,
+                replay[start - split : end - split],
+            )
+        np.testing.assert_array_equal(replay, rendered[split:])
+        soundfile.write(folder / 'native-live.wav', rendered, rate, subtype='FLOAT')
 
 
 def _render_pressure(probe: str, path: Path, track: mido.MidiTrack) -> np.ndarray:

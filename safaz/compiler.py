@@ -384,7 +384,14 @@ def compile_instrument(
         for s in slots
         for b in s.bindings
     )
-    has_key_pressure = any(s.key_pressure is not None for s in slots)
+    has_key_pressure_modulation = any(
+        isinstance(b, processing.ControlBinding) and b.control == 'key-pressure'
+        for s in slots
+        for b in s.bindings
+    )
+    has_key_pressure = has_key_pressure_modulation or any(
+        s.key_pressure is not None for s in slots
+    )
     if (has_bend or has_pressure or has_key_pressure) and binding is not None:
         binding = binding.model_copy(
             update={
@@ -473,7 +480,15 @@ def compile_instrument(
                             {'channel-pressure': controls.ControlDeclaration()}
                             if has_pressure
                             else {}
+                        )
+                        | (
+                            {'key-pressure': controls.ControlDeclaration()}
+                            if has_key_pressure_modulation
+                            else {}
                         ),
+                        key_pressure_control='key-pressure'
+                        if has_key_pressure_modulation
+                        else None,
                         sustain=selection.Sustain(control='sustain'),
                         articulations=articulations,
                     ),
@@ -1264,9 +1279,14 @@ def _slot(
         {f.name for f in filters},
         unimplemented,
     )
-    for number in (1, 2):
+    for number, suffix, control in (
+        (1, 'chanaft', 'channel-pressure'),
+        (1, 'polyaft', 'key-pressure'),
+        (2, 'chanaft', 'channel-pressure'),
+        (2, 'polyaft', 'key-pressure'),
+    ):
         target = 'cutoff' if number == 1 else 'cutoff2'
-        opcode = f'{target}_chanaft'
+        opcode = f'{target}_{suffix}'
         if (declaration := declarations.get(opcode)) is None:
             continue
         filter_name = f'sfz-filter-{number}'
@@ -1289,7 +1309,7 @@ def _slot(
         if reason is not None:
             _add_unimplemented(unimplemented, declaration, reason)
         elif depth:
-            name = f'{target}-channel-pressure'
+            name = f'{target}-{control}'
             controller_routes.append(
                 (
                     declaration,
@@ -1304,7 +1324,7 @@ def _slot(
                         points=controller_points(depth, 0, ratio=(2, 1200)),
                         interpolation=modulation.Interpolation.exponential,
                     ),
-                    processing.ControlBinding(name=name, control='channel-pressure'),
+                    processing.ControlBinding(name=name, control=control),
                 )
             )
     ordinary_attack = (
@@ -1825,7 +1845,12 @@ def _slot(
                 gain_modulated = True
             routes.append(route)
         sources.append(
-            modulation.Source(name=route.source, scope='part', minimum=0, maximum=1)
+            modulation.Source(
+                name=route.source,
+                scope='trigger' if binding.control == 'key-pressure' else 'part',
+                minimum=0,
+                maximum=1,
+            )
         )
         bindings.append(binding)
     pitch_routes = [r for r in routes if r.target.parameter == 'tuning_cents']

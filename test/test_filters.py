@@ -2172,11 +2172,12 @@ def test_explicit_release_velocity_round_trips(trigger: str) -> None:
     assert restored.instrument.body == compiled.instrument.body
 
 
-def test_channel_pressure_cutoff_round_trips_both_filters() -> None:
+@pytest.mark.parametrize('suffix', ['chanaft', 'polyaft'])
+def test_pressure_cutoff_round_trips_both_filters(suffix: str) -> None:
     source = (
-        '<group> cutoff_chanaft=2400 cutoff2_chanaft=-1200\n'
+        f'<group> cutoff_{suffix}=2400 cutoff2_{suffix}=-1200\n'
         '<region> sample=audio/glass.wav cutoff=900 cutoff2=3600 '
-        'fil_type=lpf_2p fil2_type=lpf_2p cutoff1_chanaft=1200'
+        f'fil_type=lpf_2p fil2_type=lpf_2p cutoff1_{suffix}=1200'
     )
     binding = SfzMidiBindingRequest(
         instrument=ScoreReference(path='instrument.toml'),
@@ -2202,7 +2203,12 @@ def test_channel_pressure_cutoff_round_trips_both_filters() -> None:
     assert (
         result.complete and result.instrument is not None and result.binding is not None
     )
-    assert result.binding.body.midi[0].channel_pressure == 'channel-pressure'
+    midi = result.binding.body.midi[0]
+    if suffix == 'polyaft':
+        assert midi.polyphonic_pressure and midi.channel_pressure is None
+        assert result.instrument.body.settings.key_pressure_control == 'key-pressure'
+    else:
+        assert midi.channel_pressure == 'channel-pressure'
     assert [
         r.points[-1].amount
         for r in result.instrument.body.slots[0].modulation.routes
@@ -2219,6 +2225,28 @@ def test_channel_pressure_cutoff_round_trips_both_filters() -> None:
     )
     assert restored.complete and restored.instrument is not None
     assert restored.instrument.body == result.instrument.body
+
+
+def test_channel_and_key_pressure_cutoff_routes_compose() -> None:
+    request = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+    result = _compile(
+        '<region> sample=audio/glass.wav cutoff=900 fil_type=lpf_2p '
+        'cutoff_chanaft=1200 cutoff_polyaft=-1200',
+        filter_response='sfizz_rbj',
+        filter_pressure_response='portable_step',
+        midi_binding=request,
+    )
+    assert (
+        result.complete and result.instrument is not None and result.binding is not None
+    )
+    exported = exporter.write(result.instrument, midi_binding=result.binding)
+    assert exported.complete, exported.unimplemented
+    assert 'cutoff_chanaft=1200' in exported.contents
+    assert 'cutoff_polyaft=-1200' in exported.contents
 
 
 def test_channel_pressure_and_cc_share_the_cutoff_limit() -> None:

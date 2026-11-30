@@ -584,6 +584,10 @@ other cutoff modifiers and share their bounds. The portable profile
 applies each change at its event frame. Pinned sfizz interpolates pressure
 within the render block. Held levels agree on both enge backends, and
 the MIDI binding lets export preserve the cutoff depths.
+`cutoff_polyaft` and `cutoff2_polyaft` use the same profile with
+polyphonic pressure. Each voice reads pressure for its part and key.
+Pressure received before note-on sets the initial cutoff, and later
+changes affect held voices and release tails.
 
 ## Live CC layer crossfades
 
