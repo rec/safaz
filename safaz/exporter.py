@@ -46,11 +46,13 @@ from .modulators import (
     CONTROLLER_RATIOS,
     EQ_FIELDS,
     CcCrossfadeResponse,
+    LfoRateResponse,
     additive_parameter,
     amplitude_parameter,
     cc_fade_points,
     controller_points,
     lfo_values,
+    numbered_lfo_rate_route,
     numbered_signal_minimum,
     numbered_source_extent,
     stepped_bend_values,
@@ -76,6 +78,7 @@ def write(
     ] = 'paired_onset',
     sequence_counter: Literal['reject', 'all_note_ons'] = 'reject',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
+    lfo_rate_response: LfoRateResponse = 'diagnose',
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
     reverse_coordinates: Literal['source_frames', 'sfizz_stream'] = 'source_frames',
 ) -> SfzExportResult:
@@ -100,6 +103,8 @@ def write(
         raise ValueError(f'Unknown SFZ sequence counter rule: {sequence_counter}')
     if cc_crossfade_response not in ('diagnose', 'portable_ramp', 'sfizz_endpoints'):
         raise ValueError(f'Unknown SFZ CC crossfade response: {cc_crossfade_response}')
+    if lfo_rate_response not in ('diagnose', 'portable_step'):
+        raise ValueError(f'Unknown SFZ LFO rate response: {lfo_rate_response}')
     if variation_response not in ('diagnose', 'portable_seeded'):
         raise ValueError(f'Unknown SFZ variation response: {variation_response}')
     if reverse_coordinates not in ('source_frames', 'sfizz_stream'):
@@ -181,6 +186,7 @@ def write(
             else None,
             curves,
             cc_crossfade_response,
+            lfo_rate_response,
             sequence_counter,
             variation_response == 'portable_seeded',
             reverse_coordinates == 'sfizz_stream',
@@ -423,6 +429,7 @@ def _region(
     key_pressure_control: str | None,
     curves: dict[tuple[float, ...], int],
     cc_crossfade_response: CcCrossfadeResponse,
+    lfo_rate_response: LfoRateResponse,
     sequence_counter: Literal['reject', 'all_note_ons'],
     seeded_variation: bool,
     sfizz_reverse_coordinates: bool,
@@ -540,6 +547,11 @@ def _region(
     if seeded_variation:
         opcodes.extend(_playback_variation_opcodes(document, slot, sample_slice))
     opcodes.extend(_processing_opcodes(document, slot, path, issues, seeded_variation))
+    lfo_rates: dict[str, list[Opcode]] = {}
+    if lfo_rate_response == 'portable_step' and slot.trigger == enums.TriggerKind.start:
+        slot, lfo_rates = _numbered_lfo_rate_export(
+            slot, controllers, _output_rate(document)
+        )
     envelopes, envelope_routes = _envelope_opcodes(document, slot, path, issues)
     opcodes.extend(envelopes)
     filters, filter_routes, generators = _filter_opcodes(
@@ -574,6 +586,16 @@ def _region(
         )
         if o not in filters and o not in equalizer and o not in envelopes
     )
+    for reference, rate_opcodes in lfo_rates.items():
+        if reference in generators:
+            opcodes.extend(rate_opcodes)
+        else:
+            _issue(
+                issues,
+                f'{path}.envelfos.{reference}',
+                slot.envelfos[reference],
+                'SFZ rate CCs require an exported numbered LFO',
+            )
     _slot_issues(slot, path, issues, generators)
     return opcodes
 
@@ -837,7 +859,12 @@ def _midi_export(
                             'resonance2-cc-10',
                         )
                         or any(
-                            r.source == b.name and r.target.name.startswith('eq-')
+                            r.source == b.name
+                            and (
+                                r.target.name.startswith('eq-')
+                                or r.target.name.startswith('envelfo-numbered-lfo-')
+                                and r.target.parameter == 'rate'
+                            )
                             for r in s.modulation.routes
                         )
                     )
@@ -2443,6 +2470,75 @@ def _lfo_export(
         binding.reference,
         depth,
     )
+
+
+def _numbered_lfo_rate_export(
+    slot: SampleSlot, controllers: dict[str, int], output_rate: float
+) -> tuple[SampleSlot, dict[str, list[Opcode]]]:
+    if not output_rate.is_integer() or not 0 < output_rate < 2**32:
+        return slot, {}
+    handled: set[modulation.Target] = set()
+    exported: dict[str, list[Opcode]] = {}
+    for parameter in slot.modulation.parameters:
+        target = parameter.target
+        if target.parameter != 'rate' or not target.name.startswith(
+            'envelfo-numbered-lfo-'
+        ):
+            continue
+        reference = target.name.removeprefix('envelfo-')
+        number = reference.removeprefix('numbered-lfo-')
+        body = slot.envelfos.get(reference)
+        if (
+            not isinstance(body, envelfo.LFO)
+            or not isinstance(body.rate, Fraction)
+            or body.delay
+            or body.fade_in
+            or not any(
+                isinstance(b, processing.GeneratorBinding)
+                and b.name == b.reference == reference
+                for b in slot.bindings
+            )
+        ):
+            continue
+        routes = [r for r in slot.modulation.routes if r.target == target]
+        if not routes or parameter != additive_parameter(routes, float(body.rate)):
+            continue
+        opcodes: dict[int, Opcode] = {}
+        for route in routes:
+            binding = next(b for b in slot.bindings if b.name == route.source)
+            if not isinstance(binding, processing.ControlBinding) or binding.smoothing:
+                break
+            cc = controllers.get(binding.control)
+            if cc is None or cc in opcodes:
+                break
+            amount = route.points[-1].amount
+            if not 0 < abs(amount) <= 100 or route != numbered_lfo_rate_route(
+                reference, cc, amount
+            ):
+                break
+            if (
+                modulation.Source(name=route.source, scope='part', minimum=0, maximum=1)
+                not in slot.modulation.sources
+            ):
+                break
+            opcodes[cc] = Opcode(
+                name=f'lfo{number}_freq_oncc{cc}', value=_number_text(amount)
+            )
+        if len(opcodes) == len(routes):
+            handled.add(target)
+            exported[reference] = list(opcodes.values())
+    if not handled:
+        return slot, {}
+    # Let the established LFO exporter check the waveform and all destinations.
+    remaining = slot.modulation.model_copy(
+        update={
+            'parameters': [
+                p for p in slot.modulation.parameters if p.target not in handled
+            ],
+            'routes': [r for r in slot.modulation.routes if r.target not in handled],
+        }
+    )
+    return slot.model_copy(update={'modulation': remaining}), exported
 
 
 def _numbered_lfo_export(

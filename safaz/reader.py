@@ -22,6 +22,7 @@ from .modulators import (
     CcCrossfadeResponse,
     EqLfoResponse,
     FilterLfoResponse,
+    LfoRateResponse,
     LfoResponse,
 )
 from .parser import parse, sample_paths
@@ -50,6 +51,7 @@ def read(
     filter_envelope_response: Literal['diagnose', 'portable_exponential'] = 'diagnose',
     pitch_lfo_response: LfoResponse = 'diagnose',
     amplitude_lfo_response: LfoResponse = 'diagnose',
+    lfo_rate_response: LfoRateResponse = 'diagnose',
     pan_lfo_response: Literal[
         'diagnose', 'sfizz_waveforms', 'portable_seeded'
     ] = 'diagnose',
@@ -120,6 +122,7 @@ def read(
         filter_envelope_response=filter_envelope_response,
         pitch_lfo_response=pitch_lfo_response,
         amplitude_lfo_response=amplitude_lfo_response,
+        lfo_rate_response=lfo_rate_response,
         pan_lfo_response=pan_lfo_response,
         pitch_bend_response=pitch_bend_response,
         variation_response=variation_response,

@@ -60,6 +60,7 @@ from .modulators import (
     CcCrossfadeResponse,
     EqLfoResponse,
     FilterLfoResponse,
+    LfoRateResponse,
     LfoResponse,
     accepted_lfo,
     additive_bounds,
@@ -67,6 +68,7 @@ from .modulators import (
     amplitude_parameter,
     cc_fade_points,
     controller_points,
+    numbered_lfo_rate_modulation,
     numbered_lfos,
     numbered_source_extent,
     selected_wave,
@@ -92,6 +94,7 @@ from .registry import (
     EQUALIZER_BAND,
     INITIAL_CONTROLLER,
     NUMBERED_EQ_FIELDS,
+    NUMBERED_LFO_RATE_CC,
     OPCODE_ALIASES,
 )
 from .release import release_stage
@@ -123,6 +126,7 @@ def compile_instrument(
     filter_envelope_response: Literal['diagnose', 'portable_exponential'] = 'diagnose',
     pitch_lfo_response: LfoResponse = 'diagnose',
     amplitude_lfo_response: LfoResponse = 'diagnose',
+    lfo_rate_response: LfoRateResponse = 'diagnose',
     pan_lfo_response: Literal[
         'diagnose', 'sfizz_waveforms', 'portable_seeded'
     ] = 'diagnose',
@@ -169,6 +173,8 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ EQ response: {eq_response}')
     if eq_lfo_response not in ('diagnose', 'sfizz_waveforms', 'portable_seeded'):
         raise ValueError(f'Unknown SFZ EQ LFO response: {eq_lfo_response}')
+    if lfo_rate_response not in ('diagnose', 'portable_step'):
+        raise ValueError(f'Unknown SFZ LFO rate response: {lfo_rate_response}')
     if flex_envelope_response not in ('diagnose', 'portable_linear'):
         raise ValueError(
             f'Unknown SFZ flexible envelope response: {flex_envelope_response}'
@@ -298,6 +304,15 @@ def compile_instrument(
         and int(m[3]) <= 127
         and live_cc_responses[CONTINUOUS_CC_ALIASES.get(m[1], m[1])] == 'portable_ramp'
     }
+    if lfo_rate_response == 'portable_step':
+        sfizz_cc_numbers.update(
+            int(m[3])
+            for r in source.regions
+            for d in r.opcodes
+            if (m := NUMBERED_LFO_RATE_CC.fullmatch(d.opcode))
+            and m[2] == 'oncc'
+            and int(m[3]) <= 127
+        )
     controller_numbers.update(sfizz_cc_numbers)
     release_history_triggers: set[str] = set()
     if release_key_response == 'sfizz_live':
@@ -364,6 +379,7 @@ def compile_instrument(
                 filter_envelope_response,
                 pitch_lfo_response,
                 amplitude_lfo_response,
+                lfo_rate_response,
                 pan_lfo_response,
                 binding is not None,
                 pitch_bend_response,
@@ -991,6 +1007,7 @@ def _slot(
     filter_envelope_response: Literal['diagnose', 'portable_exponential'],
     pitch_lfo_response: LfoResponse,
     amplitude_lfo_response: LfoResponse,
+    lfo_rate_response: LfoRateResponse,
     pan_lfo_response: Literal['diagnose', 'sfizz_waveforms', 'portable_seeded'],
     midi_available: bool,
     pitch_bend_response: Literal['diagnose', 'sfizz_symmetric', 'portable_ramp'],
@@ -1997,6 +2014,18 @@ def _slot(
         parameters.append(
             amplitude_parameter([r for r in routes if r.target == volume_target])
         )
+    lfo_rates, rate_bindings = numbered_lfo_rate_modulation(
+        region.opcodes,
+        generators,
+        lfo_rate_response,
+        midi_available,
+        output_rate,
+        unimplemented,
+    )
+    parameters.extend(lfo_rates.parameters)
+    routes.extend(lfo_rates.routes)
+    sources.extend(lfo_rates.sources)
+    bindings.extend(rate_bindings)
     if generators:
         kwargs['envelfos'] = generators
     if routes:

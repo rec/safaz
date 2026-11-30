@@ -37,12 +37,14 @@ def opcode_support(name: str) -> tuple[Support, str | None, str | None]:
         )
         is not None
     )
+    lfo_rate_cc = NUMBERED_LFO_RATE_CC.fullmatch(canonical) is not None
     if (
         canonical in PARSABLE_OPCODES
         or CONTROLLER_CONDITION.fullmatch(canonical)
         or CONTROLLER_TRIGGER.fullmatch(canonical)
         or CONTROLLER_CROSSFADE.fullmatch(canonical)
         or continuous_cc
+        or lfo_rate_cc
         or _numbered_lfo_option(canonical)
         or _flex_envelope_option(canonical)
         or EQUALIZER_BAND.fullmatch(canonical)
@@ -60,6 +62,7 @@ def opcode_support(name: str) -> tuple[Support, str | None, str | None]:
             return Support.ambiguous, version, category
         if (
             canonical in CONDITIONAL_BINDING_OPCODES
+            or lfo_rate_cc
             or CONTROLLER_TRIGGER.fullmatch(canonical)
             or CONTROLLER_CROSSFADE.fullmatch(canonical)
             or continuous_cc
@@ -266,6 +269,12 @@ def support_table() -> str:
         '`lfoN_amplitude` supports direct linear gain when the resulting '
         'multiplier cannot be negative. '
         'Other numbered destinations and oscillator modifiers retain diagnostics.',
+        '',
+        '`lfo_rate_response="portable_step"` maps plain `lfoN_freq_onccK` '
+        'for a supported single-wave numbered LFO without delay or fade. '
+        'It adds normalized MIDI CC values in Hz, with nonnegative rate bounds '
+        'and event-timed steps. Export with the same profile preserves the rate '
+        'routes. Pinned sfizz interpolates controls within its render block.',
         '',
         'Pitch bend requires an explicit MIDI binding and '
         '`pitch_bend_response="sfizz_symmetric"`. `bend_up` and `bend_down` '
@@ -1095,6 +1104,7 @@ TEMPLATES = {
     for k in STANDARD_OPCODES
     if any(c in k for c in 'NX*')
 }
+NUMBERED_LFO_RATE_CC = re.compile(r'lfo(\d+)_freq_(oncc|curvecc|stepcc|smoothcc)(\d+)')
 NUMBERED_LFO = re.compile(
     r'lfo(\d+)_(freq\w*|phase\w*|delay\w*|fade\w*|wave\d*|pitch\w*|volume\w*|pan\w*|'
     r'cutoff\w*|resonance\w*|amplitude\w*|'

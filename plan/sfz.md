@@ -94,15 +94,22 @@ claim support.
   Matching sfizz's within-block pressure interpolation and pressure-driven
   LFO frequency and depth remain open. Held MIDI CC probes verify additive
   rate and volume depth for both legacy amplitude LFOs and numbered volume
-  LFOs. Moving controls still need an explicit timing profile. Numbered
-  depth controls apply per destination and need to preserve other routes
-  from the same oscillator.
+  LFOs. Numbered depth controls apply per destination and need to preserve
+  other routes from the same oscillator.
   Additional controller destinations need verified endpoints, defaults
   and inheritance.
   The deterministic legacy LFO waveforms
   and seeded random sample-and-hold have explicit profiles. Numbered LFOs
   now support fixed deterministic pitch, volume, and two-filter cutoff and
   resonance modulation, including shared sources and independent phase and timing.
+  Plain numbered `lfoN_freq_onccK` rates import and export under
+  `lfo_rate_response="portable_step"` for a single deterministic wave with
+  fixed zero delay and fade. Pinned sfizz reference audio verifies additive
+  held CC rate. A MIDI
+  fixture verifies event-timed rate changes, zero-rate phase hold and resume,
+  and snapshot restore across block partitions in both enge offline backends.
+  Legacy rate controls, destination-specific depth, CC curves and smoothing,
+  and player-specific interpolation need explicit mappings.
   Up to eight deterministic subwaves combine with per-wave frequency ratios,
   output scales and offsets before the shared delay and fade. A pinned sfizz
   fixture checks a static sum above unity against both enge backends. A second

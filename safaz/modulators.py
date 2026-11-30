@@ -6,10 +6,16 @@ from math import ceil, copysign, floor, inf, isfinite, nextafter, prod, sqrt, tr
 from typing import Literal
 
 from ufor import envelfo, modulation, oscillator, segments
+from ufor.samples.processing import ControlBinding
 
 from .model import ParsedOpcode, UnimplementedFeature
 from .parser import _add_unimplemented
-from .registry import NUMBERED_EQ_FIELDS, NUMBERED_LFO, NUMBERED_LFO_FIELDS
+from .registry import (
+    NUMBERED_EQ_FIELDS,
+    NUMBERED_LFO,
+    NUMBERED_LFO_FIELDS,
+    NUMBERED_LFO_RATE_CC,
+)
 
 LfoResponse = Literal[
     'diagnose', 'sfizz_parabolic', 'sfizz_waveforms', 'portable_seeded'
@@ -23,6 +29,7 @@ FilterLfoResponse = Literal[
 ]
 CcCrossfadeResponse = Literal['diagnose', 'portable_ramp', 'sfizz_endpoints']
 EqLfoResponse = Literal['diagnose', 'sfizz_waveforms', 'portable_seeded']
+LfoRateResponse = Literal['diagnose', 'portable_step']
 
 
 def selected_wave(
@@ -75,6 +82,8 @@ def numbered_lfos(
     groups: dict[int, dict[str, ParsedOpcode]] = {}
     step_groups: dict[int, list[tuple[str, ParsedOpcode]]] = {}
     for declaration in declarations:
+        if NUMBERED_LFO_RATE_CC.fullmatch(declaration.opcode):
+            continue
         if match := NUMBERED_LFO.fullmatch(declaration.opcode):
             number = int(match[1])
             field = {
@@ -244,6 +253,127 @@ def numbered_lfos(
             del depths['amplitude']
         result.append((number, extent, depths, body))
     return result
+
+
+def numbered_lfo_rate_route(
+    reference: str, controller: int, amount: float
+) -> modulation.Route:
+    name = f'{reference}-rate-cc-{controller}'
+    return modulation.Route(
+        name=name,
+        source=name,
+        target=modulation.Target(name=f'envelfo-{reference}', parameter='rate'),
+        operation=modulation.Operation.add,
+        unit=modulation.Unit.hz,
+        points=[
+            modulation.Point(input=0, amount=0),
+            modulation.Point(input=1, amount=amount),
+        ],
+    )
+
+
+def numbered_lfo_rate_modulation(
+    declarations: list[ParsedOpcode],
+    generators: dict[str, envelfo.EnveLFO],
+    response: LfoRateResponse,
+    midi_available: bool,
+    output_rate: float,
+    unimplemented: list[UnimplementedFeature],
+) -> tuple[modulation.Modulation, list[ControlBinding]]:
+    groups: dict[str, dict[tuple[int, str], ParsedOpcode]] = {}
+    for declaration in declarations:
+        if match := NUMBERED_LFO_RATE_CC.fullmatch(declaration.opcode):
+            number, kind, controller = match.groups()
+            key = int(controller), kind
+            groups.setdefault(f'numbered-lfo-{int(number)}', {})[key] = declaration
+    sources: list[modulation.Source] = []
+    parameters: list[modulation.Parameter] = []
+    routes: list[modulation.Route] = []
+    bindings: list[ControlBinding] = []
+    for reference, group in groups.items():
+        body = generators.get(reference)
+        reason = None
+        if response == 'diagnose':
+            reason = 'SFZ numbered LFO rate requires lfo_rate_response="portable_step"'
+        elif not midi_available:
+            reason = (
+                'SFZ numbered LFO rate requires a shared MIDI channel binding request'
+            )
+        elif not output_rate.is_integer() or not 0 < output_rate < 2**32:
+            reason = (
+                'SFZ numbered LFO rate requires a positive 32-bit integer sample rate'
+            )
+        elif not isinstance(body, envelfo.LFO) or body.delay or body.fade_in:
+            reason = (
+                'SFZ numbered LFO rate requires a supported single wave '
+                'without delay or fade'
+            )
+        if reason is not None:
+            for declaration in group.values():
+                _add_unimplemented(unimplemented, declaration, reason)
+            continue
+        assert isinstance(body, envelfo.LFO) and isinstance(body.rate, Fraction)
+        modified = {n for n, kind in group if kind != 'oncc'}
+        admitted: list[tuple[int, ParsedOpcode, modulation.Route]] = []
+        for (controller, _), declaration in group.items():
+            if controller > 127:
+                _add_unimplemented(
+                    unimplemented,
+                    declaration,
+                    'SFZ numbered LFO rate CC must be 0 to 127',
+                )
+            elif controller in modified:
+                _add_unimplemented(
+                    unimplemented,
+                    declaration,
+                    'SFZ numbered LFO rate supports plain CCs with no curve, '
+                    'smoothing or step modifier',
+                )
+            elif amount := _numbered_value(declaration, -100, 100, unimplemented):
+                admitted.append(
+                    (
+                        controller,
+                        declaration,
+                        numbered_lfo_rate_route(reference, controller, amount),
+                    )
+                )
+        if not admitted:
+            continue
+        group_routes = [r for _, _, r in admitted]
+        minimum, maximum = additive_bounds(group_routes, float(body.rate))
+        if minimum < 0:
+            for _, declaration, _ in admitted:
+                _add_unimplemented(
+                    unimplemented,
+                    declaration,
+                    'Combined SFZ numbered LFO rate can become negative',
+                )
+            continue
+        parameters.append(
+            modulation.Parameter(
+                target=group_routes[0].target,
+                unit=modulation.Unit.hz,
+                scope='voice',
+                minimum=minimum,
+                maximum=maximum,
+                default=float(body.rate),
+            )
+        )
+        routes.extend(group_routes)
+        for controller, _, route in admitted:
+            sources.append(
+                modulation.Source(name=route.source, scope='part', minimum=0, maximum=1)
+            )
+            bindings.append(
+                ControlBinding(
+                    name=route.source,
+                    control='sustain' if controller == 64 else f'cc-{controller}',
+                    smoothing=0,
+                )
+            )
+    return modulation.Modulation(
+        parameters=parameters, sources=sources, routes=routes
+    ), bindings
 
 
 def _step_levels(
