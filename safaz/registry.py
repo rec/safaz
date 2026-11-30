@@ -388,6 +388,9 @@ def support_table() -> str:
         'and `loop_mode` and accepts `count=0` without additional plays. '
         'A later `no_loop` with multiple plays requires a diagnostic.',
         '',
+        '`sample_end_response="portable_hold"` round-trips a held final frame '
+        'and fast release for eligible conventional one-shots.',
+        '',
         '| Kind | Name | Version | Classification |',
         '| --- | --- | --- | --- |',
     ]

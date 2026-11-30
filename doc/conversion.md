@@ -98,6 +98,15 @@ diagnostics.
 The convention does not include sfizz's lookup quantization, SIMD differences,
 master volume, time-varying spatial controls or client timing.
 
+With `sample_end_response="portable_hold"`, conventional note-on one-shots
+with one play, at least two source frames, and no sample-end fade carry a
+terminal hold and a 6 ms fast-release setting. The consumer holds the final
+in-slice frame from the start of the last interpolation interval and starts
+the captured release at the voice amplitude stage. Use the same profile on
+export to preserve this implicit SFZ behavior. The default profile retires
+at source exhaustion. Playback of the held-end profile requires consumer
+support for the uFor terminal event.
+
 Static stereo `width` and `position` use the same mathematical convention.
 The compiler applies input pan first, then mixes the stereo signals, then
 applies output position. Width -100 swaps the inputs, +100 keeps them

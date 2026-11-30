@@ -5,14 +5,20 @@ import harness
 import numpy as np
 import pytest
 import soundfile
-from enge import sample_instrument
+from enge import sample_instrument, sampler
 from ufor.events import Trigger
 from ufor.interface import ScoreReference
 
 from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
+from safaz.release import SampleEndResponse
 
 
+@pytest.mark.parametrize(
+    'sample_end_response',
+    ['source_exhaustion', 'portable_hold'],
+    ids=['ordinary', 'held'],
+)
 @pytest.mark.parametrize(
     ('onset', 'source_rate', 'cancelled'),
     [
@@ -30,9 +36,13 @@ def test_sample_end_release_timing_and_held_source_frame(
     authored_end: bool,
     onset: int,
     cancelled: bool,
+    sample_end_response: SampleEndResponse,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
+    held = sample_end_response == 'portable_hold'
+    if held and 'terminal_at' not in sampler.SampleState.model_fields:
+        pytest.skip('Installed enge predates held sample-end playback')
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
         pytest.skip('Exact note timing requires the pinned sfizz MIDI probe')
@@ -110,6 +120,7 @@ def test_sample_end_release_timing_and_held_source_frame(
     compiled = read(
         path,
         reverse_coordinates='sfizz_stream',
+        sample_end_response=sample_end_response,
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -130,14 +141,46 @@ def test_sample_end_release_timing_and_held_source_frame(
         ]
     )
     for backend in ('numpy', 'native'):
-        rendered = sample_instrument.OfflineSampler(definition, backend).advance(
-            actions, 0, harness.RATE
-        )
+        renderer = sample_instrument.OfflineSampler(definition, backend)
+        first = renderer.advance(actions, 0, hold)
+        before_hold = renderer.snapshot()
+        release = renderer.advance([], hold, harness.RATE)
+        rendered = np.concatenate((first, release))
         soundfile.write(
             folder / f'{backend}.wav', rendered, harness.RATE, subtype='FLOAT'
         )
         native_gain = rendered[onset] / stream[offset]
         assert np.all(native_gain > 0.9)
+        if held:
+            positions = offset + np.arange(hold - onset) / stride
+            np.testing.assert_allclose(
+                first[onset:hold],
+                np.column_stack(
+                    [np.interp(positions, np.arange(source_rate), c) for c in stream.T]
+                )
+                * native_gain,
+                rtol=0,
+                atol=harness.PCM_ERROR,
+            )
+            expected = (
+                stream[end]
+                * native_gain
+                * np.exp(-9 * np.arange(64) / (0.006 * harness.RATE))[:, None]
+            )
+            np.testing.assert_allclose(
+                release[:64], expected, rtol=0, atol=harness.PCM_ERROR
+            )
+            assert not np.any(release[:, 0])
+            assert not np.any(release[3000:])
+            renderer.restore(before_hold)
+            replay = np.concatenate(
+                (
+                    renderer.advance([], hold, hold + 39),
+                    renderer.advance([], hold + 39, harness.RATE),
+                )
+            )
+            np.testing.assert_array_equal(replay, release)
+            continue
         np.testing.assert_allclose(
             rendered[hold:retire], tail * native_gain, rtol=0, atol=harness.PCM_ERROR
         )

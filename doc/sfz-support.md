@@ -51,6 +51,8 @@ Static stereo `width` and `position` use the mathematical sfizz pan law. Input p
 
 `sample_count_response="sfizz_order"` respects the order of `count` and `loop_mode` and accepts `count=0` without additional plays. A later `no_loop` with multiple plays requires a diagnostic.
 
+`sample_end_response="portable_hold"` round-trips a held final frame and fast release for eligible conventional one-shots.
+
 | Kind | Name | Version | Classification |
 | --- | --- | --- | --- |
 | Header | `<region>` | SFZ v1 | supported |

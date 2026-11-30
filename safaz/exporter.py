@@ -65,7 +65,12 @@ from .modulators import (
     subwave_extent,
 )
 from .polyphony import MAX_NOTE_VOICES, oversized_batch
-from .release import TimedChokeResponse
+from .release import (
+    FAST_RELEASE_TIME_CONSTANT,
+    SampleEndResponse,
+    TimedChokeResponse,
+    can_hold_sample_end,
+)
 from .spatial import stereo_opcodes
 
 ChokeTarget = tuple[int, enums.ChokeMode, float | None]
@@ -89,6 +94,7 @@ def write(
     lfo_depth_response: LfoDepthResponse = 'diagnose',
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
     reverse_coordinates: Literal['source_frames', 'sfizz_stream'] = 'source_frames',
+    sample_end_response: SampleEndResponse = 'source_exhaustion',
 ) -> SfzExportResult:
     """Serialize a native instrument without reading or writing sample assets."""
     if polyphony_overflow not in ('diagnose', 'oldest_immediate'):
@@ -119,6 +125,8 @@ def write(
         raise ValueError(f'Unknown SFZ variation response: {variation_response}')
     if reverse_coordinates not in ('source_frames', 'sfizz_stream'):
         raise ValueError(f'Unknown SFZ reverse coordinates: {reverse_coordinates}')
+    if sample_end_response not in ('source_exhaustion', 'portable_hold'):
+        raise ValueError(f'Unknown SFZ sample end response: {sample_end_response}')
     issues: list[UnimplementedFeature] = []
     note_off_selection = logical_release_response == 'sfizz_note_off'
     if note_off_selection != instrument.body.logical_release_at_note_off and any(
@@ -202,6 +210,7 @@ def write(
             sequence_counter,
             variation_response == 'portable_seeded',
             reverse_coordinates == 'sfizz_stream',
+            sample_end_response == 'portable_hold',
             issues,
         )
         written = {o.name for o in opcodes or []}
@@ -446,6 +455,7 @@ def _region(
     sequence_counter: Literal['reject', 'all_note_ons'],
     seeded_variation: bool,
     sfizz_reverse_coordinates: bool,
+    hold_sample_end: bool,
     issues: list[UnimplementedFeature],
 ) -> list[Opcode] | None:
     path = f'body.slots[{index}]'
@@ -565,6 +575,29 @@ def _region(
         slot, lfo_rates = _lfo_rate_export(slot, controllers, _output_rate(document))
     envelopes, envelope_routes = _envelope_opcodes(document, slot, path, issues)
     opcodes.extend(envelopes)
+    hold = slot.playback.end_hold_release_time_constant_seconds
+    imported_hold = (
+        FAST_RELEASE_TIME_CONSTANT
+        if hold_sample_end
+        and slot.trigger == enums.TriggerKind.start
+        and slot.control_trigger is None
+        and (slot.playback.direction or document.body.settings.playback.direction)
+        != enums.Direction.mirror
+        and any(o.name == 'ampeg_release' for o in envelopes)
+        and can_hold_sample_end(
+            slot.playback.mode or document.body.settings.playback.mode,
+            slot.playback,
+            sample_slice,
+        )
+        else None
+    )
+    if hold != imported_hold:
+        _issue(
+            issues,
+            f'{path}.playback.end_hold_release_time_constant_seconds',
+            hold,
+            'Held sample end differs from the selected SFZ sample_end_response',
+        )
     filters, filter_routes, generators = _filter_opcodes(
         document,
         slot,

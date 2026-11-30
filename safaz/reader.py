@@ -27,7 +27,7 @@ from .modulators import (
     LfoResponse,
 )
 from .parser import parse, sample_paths
-from .release import TimedChokeResponse
+from .release import SampleEndResponse, TimedChokeResponse
 
 
 def read(
@@ -63,6 +63,7 @@ def read(
     ] = 'diagnose',
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
     reverse_coordinates: Literal['source_frames', 'sfizz_stream'] = 'source_frames',
+    sample_end_response: SampleEndResponse = 'source_exhaustion',
     sample_count_response: Literal[
         'portable_one_shot', 'sfizz_order'
     ] = 'portable_one_shot',
@@ -131,6 +132,7 @@ def read(
         pitch_bend_response=pitch_bend_response,
         variation_response=variation_response,
         reverse_coordinates=reverse_coordinates,
+        sample_end_response=sample_end_response,
         sample_count_response=sample_count_response,
         cc_crossfade_response=cc_crossfade_response,
         pitch_cc_response=pitch_cc_response,

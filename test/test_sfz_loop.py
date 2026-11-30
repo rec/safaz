@@ -8,6 +8,7 @@ from ufor.time import Rate, Timebase
 
 from safaz import compiler, exporter, parser
 from safaz.model import InstrumentLocation, SfzCompileResult
+from safaz.release import SampleEndResponse
 
 
 @pytest.mark.parametrize(
@@ -230,10 +231,69 @@ def test_sfizz_reverse_end_zero_reports_silent_region() -> None:
     assert result.unimplemented[0].location.opcode == 'end'
 
 
+@pytest.mark.parametrize('direction', ['forward', 'reverse'])
+def test_one_shot_held_end_round_trips_with_the_profile(direction: str) -> None:
+    reverse = 'direction=reverse ' if direction == 'reverse' else ''
+    source = (
+        f'<region> sample=loop.wav {reverse}loop_mode=one_shot '
+        'offset=20 end=99 ampeg_release=0.8'
+    )
+    options = {
+        'reverse_coordinates': 'sfizz_stream',
+        'sample_end_response': 'portable_hold',
+    }
+    compiled = _compile(source, **options)
+    assert compiled.complete and compiled.instrument is not None
+    document = compiled.instrument
+    slot = document.body.slots[0]
+    assert slot.playback.end_hold_release_time_constant_seconds == 0.006 / 9
+    ordinary = _compile(source, reverse_coordinates='sfizz_stream')
+    assert ordinary.instrument is not None
+    assert (
+        ordinary.instrument.body.slots[
+            0
+        ].playback.end_hold_release_time_constant_seconds
+        is None
+    )
+    assert not exporter.write(document, reverse_coordinates='sfizz_stream').complete
+    assert not exporter.write(ordinary.instrument, **options).complete
+    exported = exporter.write(document, **options)
+    assert exported.complete, exported.unimplemented
+    restored = _compile(exported.contents, **options)
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body == document.body
+
+
+@pytest.mark.parametrize(
+    'opcodes',
+    [
+        'loop_mode=no_loop',
+        'loop_mode=one_shot count=2',
+        'loop_mode=one_shot end=2 offset=2',
+        'loop_mode=one_shot sample_fadeout=0.1',
+        'loop_mode=one_shot trigger=release_key',
+    ],
+)
+def test_held_end_profile_leaves_other_traversal_contracts_in_place(
+    opcodes: str,
+) -> None:
+    compiled = _compile(
+        f'<region> sample=loop.wav {opcodes}', sample_end_response='portable_hold'
+    )
+    assert compiled.instrument is not None
+    assert (
+        compiled.instrument.body.slots[
+            0
+        ].playback.end_hold_release_time_constant_seconds
+        is None
+    )
+
+
 def _compile(
     text: str,
     embedded_loop: EmbeddedLoop | None = None,
     reverse_coordinates: Literal['source_frames', 'sfizz_stream'] = 'source_frames',
+    sample_end_response: SampleEndResponse = 'source_exhaustion',
 ) -> SfzCompileResult:
     return compiler.compile_instrument(
         parser.parse(text),
@@ -254,4 +314,5 @@ def _compile(
         output_timebase=Timebase(name='output', rate=Rate(numerator=48000)),
         output_channels=['mono'],
         reverse_coordinates=reverse_coordinates,
+        sample_end_response=sample_end_response,
     )

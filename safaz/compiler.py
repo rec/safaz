@@ -100,7 +100,13 @@ from .registry import (
     OPCODE_ALIASES,
     lfo_parameter_cc,
 )
-from .release import TimedChokeResponse, release_stage
+from .release import (
+    FAST_RELEASE_TIME_CONSTANT,
+    SampleEndResponse,
+    TimedChokeResponse,
+    can_hold_sample_end,
+    release_stage,
+)
 from .spatial import stereo_routes
 
 
@@ -139,6 +145,7 @@ def compile_instrument(
     ] = 'diagnose',
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
     reverse_coordinates: Literal['source_frames', 'sfizz_stream'] = 'source_frames',
+    sample_end_response: SampleEndResponse = 'source_exhaustion',
     sample_count_response: Literal[
         'portable_one_shot', 'sfizz_order'
     ] = 'portable_one_shot',
@@ -221,6 +228,8 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ variation response: {variation_response}')
     if reverse_coordinates not in ('source_frames', 'sfizz_stream'):
         raise ValueError(f'Unknown SFZ reverse coordinates: {reverse_coordinates}')
+    if sample_end_response not in ('source_exhaustion', 'portable_hold'):
+        raise ValueError(f'Unknown SFZ sample end response: {sample_end_response}')
     if sample_count_response not in ('portable_one_shot', 'sfizz_order'):
         raise ValueError(f'Unknown SFZ sample count response: {sample_count_response}')
     if cc_crossfade_response not in ('diagnose', 'portable_ramp', 'sfizz_endpoints'):
@@ -393,6 +402,7 @@ def compile_instrument(
                 pitch_bend_response,
                 variation_response,
                 reverse_coordinates == 'sfizz_stream',
+                sample_end_response == 'portable_hold',
                 sample_count_response == 'sfizz_order',
                 cc_crossfade_response,
                 live_cc_responses,
@@ -1022,6 +1032,7 @@ def _slot(
     pitch_bend_response: Literal['diagnose', 'sfizz_symmetric', 'portable_ramp'],
     variation_response: Literal['diagnose', 'portable_seeded'],
     sfizz_reverse_coordinates: bool,
+    hold_sample_end: bool,
     sfizz_count_order: bool,
     cc_crossfade_response: CcCrossfadeResponse,
     live_cc_responses: dict[str, Literal['diagnose', 'portable_ramp']],
@@ -1466,6 +1477,18 @@ def _slot(
         kwargs['processing'] = slot_processing
     slot_envelope = flex_amplitude or amplitude_envelope(values)
     kwargs['envelope'] = slot_envelope
+    if (
+        hold_sample_end
+        and flex_amplitude is None
+        and control_trigger is None
+        and values.get('trigger') in (None, 'attack')
+        and can_hold_sample_end(slot_playback.mode, slot_playback, sample_slice)
+    ):
+        kwargs['playback'] = slot_playback.model_copy(
+            update={
+                'end_hold_release_time_constant_seconds': FAST_RELEASE_TIME_CONSTANT
+            }
+        )
     sources: list[modulation.Source] = []
     parameters: list[modulation.Parameter] = []
     routes: list[modulation.Route] = []
@@ -2097,7 +2120,7 @@ def _slot(
         release_time_constant: float | None = None
         if mode == 'fast' and timed_choke_response == 'portable_captured':
             mode = 'captured'
-            release_time_constant = 0.006 / 9
+            release_time_constant = FAST_RELEASE_TIME_CONSTANT
         if mode == 'time':
             assert setter is not None
             seconds = _number(values.get('off_time', '0.006'), 'off_time')

@@ -71,10 +71,11 @@ claim support.
   the hold. The one-pole reference fixture places the release gain before
   filtering. uFor now has a terminal hold for single forward and reverse
   one-shots. The cursor preserves interpolation up to the terminal tick and
-  records that tick for snapshot restore. enge needs to consume the terminal
-  event and apply the captured amplitude release before safaz can qualify a
-  portable profile end to end. Finite repeats and block-independent release
-  ordering need their own qualification.
+  records that tick for snapshot restore. safaz imports and exports this
+  behavior with `sample_end_response="portable_hold"`. enge needs to consume
+  the terminal event and apply the captured amplitude release for end-to-end
+  qualification. Finite repeats and block-independent release ordering need
+  their own qualification.
 - **Finite repetitions.** At 48 kHz with no transposition, positive `count`
   agrees with pinned sfizz on the number of whole-sample plays. Forward
   continuous loops starting at frame zero agree on the number of `loop_count`
