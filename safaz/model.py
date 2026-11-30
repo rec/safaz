@@ -1,6 +1,5 @@
 """SFZ data types and channel mapping shared by import and export."""
 
-import math
 from typing import Annotated, Literal
 
 from pydantic import Field
@@ -9,6 +8,8 @@ from ufor.interface import ScoreReference
 from ufor.performance_binding import PerformanceBindingScore
 from ufor.samples import processing
 from ufor.samples.instrument import SampleInstrumentScore
+
+from .spatial import mono_pan_routes
 
 
 class SfzLocation(base.Model):
@@ -120,8 +121,5 @@ def _channel_routes(channels: int, outputs: list[str]) -> list[processing.Channe
     if inputs == outputs:
         return [processing.ChannelRoute(input=c, output=c, gain=1) for c in inputs]
     if inputs == ['mono'] and outputs == ['left', 'right']:
-        return [
-            processing.ChannelRoute(input='mono', output=c, gain=math.sqrt(0.5))
-            for c in outputs
-        ]
+        return mono_pan_routes(outputs)
     raise ValueError('SFZ import requires matching channels or mono-to-stereo output')

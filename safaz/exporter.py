@@ -531,18 +531,30 @@ def _region(
     if baked_pairs:
         if (
             valid_stereo_pairs(outputs)
-            and len(asset.audio.channels) in (1, 2)
             and document.body.pan_law == processing.PanLaw.sfizz
-            and (
-                controls := stereo_pair_opcodes(
-                    slot.channels, outputs, stereo=len(asset.audio.channels) == 2
-                )
-            )
-            is not None
         ):
-            pair, width, pan, position = controls
-            spatial = width, pan, position
-        if spatial is None:
+            if (
+                len(asset.audio.channels) == 1
+                and any(
+                    r.target.name == 'processing' and r.target.parameter == 'pan'
+                    for r in slot.modulation.routes
+                )
+                and (start := processing.mono_pan_pair_start(outputs, slot.channels))
+                is not None
+            ):
+                pair = start // 2
+            elif (
+                len(asset.audio.channels) in (1, 2)
+                and (
+                    controls := stereo_pair_opcodes(
+                        slot.channels, outputs, stereo=len(asset.audio.channels) == 2
+                    )
+                )
+                is not None
+            ):
+                pair, width, pan, position = controls
+                spatial = width, pan, position
+        if pair is None:
             _issue(
                 issues,
                 f'{path}.channels',
@@ -3613,23 +3625,35 @@ def _pan_modulation_export(
     if not routes:
         return {}, [], set()
     target = routes[0].target
+    outputs = next(
+        p.stream.channels for p in document.outputs if isinstance(p.stream, AudioType)
+    )
+    paired = outputs != ['left', 'right']
     if (
         any(r.target != target for r in routes)
         or additive_parameter(routes, getattr(slot.processing, target.parameter))
         not in slot.modulation.parameters
+        or (
+            paired
+            and (
+                target.parameter != 'pan'
+                or document.body.pan_law != processing.PanLaw.sfizz
+                or processing.mono_pan_pair_start(outputs, slot.channels) is None
+            )
+        )
     ):
         return {}, [], set()
     pending_curves = curves.copy()
     values: dict[str, str] = {}
     generators: set[str] = set()
     for route in routes:
-        if route.source.startswith('numbered-lfo-'):
+        if not paired and route.source.startswith('numbered-lfo-'):
             lfo = _numbered_lfo_export(slot, route, _output_rate(document))
             if lfo is None:
                 return {}, [], set()
             opcodes, reference = lfo
             generators.add(reference)
-        elif route.source.startswith('flex-envelope-'):
+        elif not paired and route.source.startswith('flex-envelope-'):
             flex = flex_envelope_export(slot, route, 'pan')
             if flex is None:
                 return {}, [], set()

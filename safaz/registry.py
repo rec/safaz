@@ -394,6 +394,8 @@ def support_table() -> str:
         '`output_response="stereo_pairs"` imports and exports dry mono and stereo '
         'regions over the caller’s ordered stereo pairs. Static pan, width and '
         'position are represented by routes to the selected pair.',
+        'With `pan_cc_response="portable_ramp"`, mono pan CCs retain their '
+        'base pan and apply modulation only to that pair.',
         '',
         '`variation_response="portable_seeded"` accepts bounded random gain, '
         'pitch, offset and delay in ordinary note-on regions. It preserves '

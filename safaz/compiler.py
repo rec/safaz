@@ -115,6 +115,7 @@ from .release import (
 )
 from .spatial import (
     OutputResponse,
+    mono_pan_routes,
     stereo_pair_routes,
     stereo_routes,
     valid_stereo_pairs,
@@ -1396,16 +1397,16 @@ def _slot(
     )
     width = _number(values.get('width', '100'), 'width') / 100
     position = _number(values.get('position', '0'), 'position') / 100
+    authored_pan = _number(values.get('pan', '0'), 'pan') / 100
     for name, value in (('width', width), ('position', position)):
         if not -1 <= value <= 1:
             raise ValueError(f'{name} must be between -100 and 100')
     if baked_pair is not None:
-        pan = _number(values.get('pan', '0'), 'pan') / 100
         kwargs['channels'] = stereo_pair_routes(
             baked_pair,
             stereo=metadata.channels == 2,
             width=width,
-            pan=pan,
+            pan=authored_pan,
             position=position,
         )
         processing_values.pop('pan', None)
@@ -1413,11 +1414,10 @@ def _slot(
     else:
         kwargs['channels'] = _channel_routes(metadata.channels, output_channels)
     if baked_pair is None and metadata.channels == 2 and (width != 1 or position):
-        pan = _number(values.get('pan', '0'), 'pan') / 100
-        if width == 1 and not pan:
+        if width == 1 and not authored_pan:
             processing_values['stereo_balance'] = position
         else:
-            kwargs['channels'] = stereo_routes(width, pan, position)
+            kwargs['channels'] = stereo_routes(width, authored_pan, position)
             processing_values.pop('stereo_balance', None)
     elif metadata.channels > 2:
         for name, active in (('width', width != 1), ('position', bool(position))):
@@ -1448,13 +1448,16 @@ def _slot(
             pan_target = 'pan'
         elif metadata.channels == 2 and width == 1 and position == 0:
             pan_target = 'stereo_balance'
+    cc_pan_target = (
+        'pan' if baked_pair is not None and metadata.channels == 1 else pan_target
+    )
     controller_routes = _continuous_cc(
         region.opcodes,
         midi_available,
         live_cc_responses,
         custom_curves,
         {f.name for f in filters},
-        pan_target,
+        cc_pan_target,
         unimplemented,
     )
     for number, suffix, control in (
@@ -1573,9 +1576,6 @@ def _slot(
     if equalizer:
         processing_values['equalizer'] = equalizer
         processing_values['filter_order'] = processing.FilterOrder.after_amplitude
-    slot_processing = processing.Processing.model_validate(processing_values)
-    if processing_values:
-        kwargs['processing'] = slot_processing
     slot_envelope = flex_amplitude or amplitude_envelope(values)
     kwargs['envelope'] = slot_envelope
     if (
@@ -1624,17 +1624,20 @@ def _slot(
                 ],
             ),
         )
-    if pan_target is not None and (
+    if cc_pan_target is not None and (
         pan_routes := [
-            r for _, r, _ in controller_routes if r.target.parameter == pan_target
+            r for _, r, _ in controller_routes if r.target.parameter == cc_pan_target
         ]
         + [r for _, r in pan_lfos.values()]
-        + [r for _, r in flex_routes if r.target.parameter == pan_target]
+        + [r for _, r in flex_routes if r.target.parameter == cc_pan_target]
     ):
-        base_pan = getattr(slot_processing, pan_target)
-        minimum, maximum = additive_bounds(pan_routes, base_pan)
+        minimum, maximum = additive_bounds(pan_routes, authored_pan)
         if -1 <= minimum and maximum <= 1:
-            parameters.append(additive_parameter(pan_routes, base_pan))
+            parameters.append(additive_parameter(pan_routes, authored_pan))
+            if baked_pair is not None:
+                kwargs['channels'] = mono_pan_routes(baked_pair)
+                if 'pan' in values:
+                    processing_values['pan'] = authored_pan
         else:
             reason = (
                 'Combined SFZ pan modulators require clamping '
@@ -1642,7 +1645,7 @@ def _slot(
             )
             available = []
             for declaration, route, binding in controller_routes:
-                if route.target.parameter == pan_target:
+                if route.target.parameter == cc_pan_target:
                     _add_unimplemented(
                         unimplemented,
                         declaration,
@@ -1660,11 +1663,14 @@ def _slot(
             pan_lfos.clear()
             remaining_flex_routes = []
             for declaration, route in flex_routes:
-                if route.target.parameter == pan_target:
+                if route.target.parameter == cc_pan_target:
                     _add_unimplemented(unimplemented, declaration, reason)
                 else:
                     remaining_flex_routes.append((declaration, route))
             flex_routes = remaining_flex_routes
+    slot_processing = processing.Processing.model_validate(processing_values)
+    if processing_values:
+        kwargs['processing'] = slot_processing
     if result := _velocity_modulation(values):
         sources.append(
             modulation.Source(name='velocity', scope='voice', minimum=0, maximum=1)
@@ -3350,8 +3356,8 @@ def _continuous_cc(
             reason = f'SFZ {target} CC requires a standard 7-bit MIDI controller'
         elif pan and pan_target is None:
             reason = (
-                'SFZ pan CC requires left/right output and mono, or stereo '
-                'with identity width and zero output position'
+                'SFZ pan CC requires mono to one stereo pair, or canonical '
+                'left/right stereo with identity width and zero output position'
             )
         elif filter_name is not None and filter_name not in filters:
             reason = f'SFZ {target} CC requires a supported static filter'

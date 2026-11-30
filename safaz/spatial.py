@@ -17,6 +17,11 @@ def valid_stereo_pairs(outputs: list[str]) -> bool:
     )
 
 
+def mono_pan_routes(outputs: list[str]) -> list[ChannelRoute]:
+    """Route mono to both channels of its selected pair before dynamic pan."""
+    return [ChannelRoute(input='mono', output=o, gain=sqrt(0.5)) for o in outputs]
+
+
 def stereo_pair_routes(
     outputs: list[str], *, stereo: bool, width: float, pan: float, position: float
 ) -> list[ChannelRoute]:

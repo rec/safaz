@@ -1,8 +1,12 @@
+from fractions import Fraction
+from math import sqrt
+
 import pytest
 from ufor.interface import ScoreReference
 from ufor.samples.enums import Direction
 from ufor.samples.metadata import AudioMetadata
-from ufor.samples.processing import ChannelRoute, PanLaw, pan_gains
+from ufor.samples.processing import ChannelRoute, ControlBinding, PanLaw, pan_gains
+from ufor.streams import AudioType
 from ufor.time import Rate, Timebase
 
 from safaz import compiler, exporter, parser
@@ -10,6 +14,11 @@ from safaz.model import SfzCompileResult, SfzLocation, SfzMidiBindingRequest
 from safaz.spatial import OutputResponse
 
 OUTPUTS = ['main-left', 'main-right', 'aux-left', 'aux-right']
+MIDI = SfzMidiBindingRequest(
+    instrument=ScoreReference(path='instrument.toml'),
+    part='main',
+    repeated_key_release='oldest',
+)
 
 
 def test_mono_stereo_pair_retains_pan_and_channel_labels() -> None:
@@ -92,11 +101,8 @@ def test_stereo_pairs_diagnose_dynamic_pan_and_effect_sends() -> None:
     compiled = _compile(
         '<region> sample=sample.wav output=1 pan_oncc1=20 '
         'lfo1_freq=8 lfo1_pan=10 effect1=50',
-        midi_binding=SfzMidiBindingRequest(
-            instrument=ScoreReference(path='instrument.toml'),
-            part='main',
-            repeated_key_release='oldest',
-        ),
+        sample_channels=2,
+        midi_binding=MIDI,
     )
     assert not compiled.complete and compiled.instrument is not None
     assert {
@@ -108,6 +114,129 @@ def test_stereo_pairs_diagnose_dynamic_pan_and_effect_sends() -> None:
         r.target.parameter not in ('pan', 'stereo_balance')
         for r in compiled.instrument.body.slots[0].modulation.routes
     )
+
+
+@pytest.mark.parametrize('output', [0, 1], ids=['main', 'auxiliary'])
+def test_mono_pan_cc_round_trips_on_the_selected_pair(output: int) -> None:
+    result = _compile(
+        '<control> set_cc1=0\n'
+        '<region> sample=sample.wav key=60 output=0 pan=-100\n'
+        f'<region> sample=sample.wav key=61 output={output} '
+        'pan=-100 pan_oncc1=200 pan_smoothcc1=8',
+        midi_binding=MIDI,
+    )
+    assert result.complete and result.instrument and result.binding, (
+        result.unimplemented
+    )
+    document = result.instrument
+    fixed, moving = document.body.slots
+    assert fixed.processing.pan == 0
+    assert fixed.channels == [
+        ChannelRoute(input='mono', output='main-left', gain=10 ** (3 / 20))
+    ]
+    assert moving.processing.pan == -1
+    assert moving.channels == [
+        ChannelRoute(input='mono', output=c, gain=sqrt(0.5))
+        for c in OUTPUTS[2 * output : 2 * output + 2]
+    ]
+    parameter = next(
+        p for p in moving.modulation.parameters if p.target.parameter == 'pan'
+    )
+    assert (parameter.default, parameter.minimum, parameter.maximum) == (-1, -1, 1)
+    route = next(r for r in moving.modulation.routes if r.target == parameter.target)
+    assert [(p.input, p.amount) for p in route.points] == [(0, 0), (1, 2)]
+    assert (
+        ControlBinding(name=route.source, control='cc-1', smoothing=Fraction(1, 125))
+        in moving.bindings
+    )
+
+    written = exporter.write(
+        document, output_response='stereo_pairs', midi_binding=result.binding
+    )
+    assert written.complete, written.unimplemented
+    assert written.contents.count('pan=-100\n') == 2
+    assert 'pan_oncc1=200\npan_smoothcc1=8\n' in written.contents
+    assert ('output=1\n' in written.contents) == bool(output)
+    recovered = _compile(written.contents, midi_binding=MIDI)
+    assert recovered.complete and recovered.instrument and recovered.binding, (
+        recovered.unimplemented
+    )
+    assert recovered.instrument.body == document.body
+    assert recovered.binding.body == result.binding.body
+
+
+def test_auxiliary_mono_pan_cc_preserves_unsupported_generator_diagnostics() -> None:
+    result = _compile(
+        '<region> sample=sample.wav output=1 pan=-100 pan_oncc1=200 '
+        'lfo1_freq=8 lfo1_pan=10 eg1_pan=20 eg1_time0=0.1 eg1_level0=1',
+        midi_binding=MIDI,
+    )
+    assert result.instrument is not None and not result.complete
+    assert {'lfo1_pan', 'eg1_pan'} <= {
+        i.location.opcode
+        for i in result.unimplemented
+        if isinstance(i.location, SfzLocation)
+    }
+    slot = result.instrument.body.slots[0]
+    assert slot.processing.pan == -1
+    assert [
+        r.source for r in slot.modulation.routes if r.target.parameter == 'pan'
+    ] == ['pan-cc-1']
+
+
+def test_rejected_auxiliary_pan_cc_keeps_the_baked_pan() -> None:
+    result = _compile(
+        '<region> sample=sample.wav output=1 pan=-35 pan_oncc1=200',
+        midi_binding=MIDI,
+    )
+    assert result.instrument is not None and not result.complete
+    assert any('clamping' in i.reason for i in result.unimplemented)
+    slot = result.instrument.body.slots[0]
+    assert slot.processing.pan == 0
+    assert [r.gain for r in slot.channels] == list(
+        pan_gains(-0.35, PanLaw.sfizz, stereo=False)
+    )
+
+
+@pytest.mark.parametrize(
+    ('opcodes', 'field'),
+    [
+        ('lfo1_freq=8 lfo1_pan=20', 'lfo1_pan'),
+        ('eg1_pan=20 eg1_time0=0.1 eg1_level0=1 eg1_time1=0.1 eg1_level1=0', 'eg1_pan'),
+    ],
+)
+def test_auxiliary_mono_export_diagnoses_non_cc_pan(opcodes: str, field: str) -> None:
+    result = _compile(
+        f'<region> sample=sample.wav {opcodes}', outputs=['left', 'right']
+    )
+    assert result.complete and result.instrument is not None, result.unimplemented
+    document = result.instrument
+    output = document.outputs[0]
+    assert isinstance(output.stream, AudioType)
+    slot = document.body.slots[0]
+    aux = slot.model_copy(
+        update={
+            'channels': [
+                r.model_copy(update={'output': c})
+                for r, c in zip(slot.channels, OUTPUTS[2:], strict=True)
+            ]
+        }
+    )
+    updated = document.model_copy(
+        update={
+            'outputs': [
+                output.model_copy(
+                    update={
+                        'stream': output.stream.model_copy(update={'channels': OUTPUTS})
+                    }
+                )
+            ],
+            'body': document.body.model_copy(update={'slots': [aux]}),
+        }
+    )
+    written = exporter.write(updated, output_response='stereo_pairs')
+    assert not written.complete and f'{field}=' not in written.contents
+    assert any('Modulation route' in i.reason for i in written.unimplemented)
 
 
 def test_stereo_pair_export_diagnoses_routes_spanning_two_pairs() -> None:
@@ -155,4 +284,5 @@ def _compile(
         midi_binding=midi_binding,
         pan_cc_response='portable_ramp',
         pan_lfo_response='sfizz_waveforms',
+        flex_envelope_response='portable_linear',
     )

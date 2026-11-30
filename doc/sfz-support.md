@@ -47,6 +47,7 @@ Live CC crossfades require a shared MIDI binding, explicit 7-bit endpoints, `xf_
 Static stereo `width` and `position` use the mathematical sfizz pan law. Input pan precedes width mixing and output position follows it. Export verifies the reconstructed channel matrix.
 
 `output_response="stereo_pairs"` imports and exports dry mono and stereo regions over the caller’s ordered stereo pairs. Static pan, width and position are represented by routes to the selected pair.
+With `pan_cc_response="portable_ramp"`, mono pan CCs retain their base pan and apply modulation only to that pair.
 
 `variation_response="portable_seeded"` accepts bounded random gain, pitch, offset and delay in ordinary note-on regions. It preserves the variation ranges using independent, deterministic native draws. Export with the same profile preserves representable distributions. Unsafe offsets, ambiguous delays and seed portability retain diagnostics.
 
