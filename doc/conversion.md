@@ -91,8 +91,11 @@ dry audio through the selected pair. The canonical `["left", "right"]` layout
 uses the existing stereo spatial processing. Other named layouts bake static
 pan, width and position into the channel matrix.
 Export reconstructs a representable single-pair matrix under the same profile.
-Dynamic pan in other layouts, effect sends, and routing to multiple pairs
-retain diagnostics. Pinned sfizz folds pairs onto available stereo outputs.
+With `pan_cc_response="portable_ramp"`, mono CC pan runs within the selected
+pair and preserves the authored base pan and smoothing on export. Stereo
+balance, pan LFOs and pan envelopes on other layouts retain diagnostics, as
+do effect sends and routes spanning pairs. Pinned sfizz folds pairs onto
+available stereo outputs.
 The portable profile reports an index outside the configured pairs at its
 source location.
 
@@ -708,8 +711,9 @@ effective curve table so re-import preserves both the held levels and the
 portable ramp. Pinned sfizz distributes steps within the render block.
 
 `pan_cc_response="portable_ramp"` maps `pan_onccN` and `pan_ccN` to mono
-pan or stereo balance with a standard left/right output. Stereo regions use
-identity width and zero output position. Depths from −200 to 200 percent add
+pan or stereo balance with a standard left/right output. Mono regions can
+also use a selected pair with `output_response="stereo_pairs"`. Stereo regions
+use identity width and zero output position. Depths from −200 to 200 percent add
 to the static pan, and the combined range must stay within −100 to 100 percent.
 CC curves, steps in percent, and per-part smoothing use the same portable
 rules. Held levels agree with pinned sfizz. Export preserves the effective
