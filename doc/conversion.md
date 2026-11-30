@@ -55,8 +55,21 @@ transposition, both enge offline backends agree with pinned sfizz on these
 counts in the reference fixtures. The tested `loop_count` cases use continuous
 loops starting at frame zero. For the tested explicit sample bounds, pinned
 sfizz's nominal whole-sample repeat period is two source frames shorter than
-the native slice length. Imported channel maps are identity or the standard
-mono-to-stereo law.
+the native slice length.
+
+The default `sample_count_response="portable_one_shot"` selects one-shot
+playback whenever `count` is positive and diagnoses `count=0`. Select
+`sample_count_response="sfizz_order"` to resolve `count` and `loop_mode` in
+authored order, including inherited opcodes. `count` selects one-shot playback
+when it follows `loop_mode`. A later `loop_continuous` or `loop_sustain` uses
+`loop_count` for wraps, with no whole-sample repetitions. A later `one_shot`
+retains the total play count. With this profile, `count=0` adds no repetitions.
+A later `no_loop` with `count` above one is diagnosed because it would require
+note-off-sensitive sample repeats. Export emits the resolved playback mode and
+repeat count in canonical order. The profile leaves the native repeat period
+described above.
+
+Imported channel maps are identity or the standard mono-to-stereo law.
 Each imported instrument selects `body.pan_law="sfizz"`. Mono `pan` and stereo
 `stereo_balance` positions retain SFZ `pan / 100`; the selected law supplies the
 audited cosine/sine gains and +3/+6 dB compensation once at rendering. Static

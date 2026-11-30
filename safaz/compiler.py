@@ -126,6 +126,9 @@ def compile_instrument(
     ] = 'diagnose',
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
     reverse_coordinates: Literal['source_frames', 'sfizz_stream'] = 'source_frames',
+    sample_count_response: Literal[
+        'portable_one_shot', 'sfizz_order'
+    ] = 'portable_one_shot',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     volume_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
@@ -197,6 +200,8 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ variation response: {variation_response}')
     if reverse_coordinates not in ('source_frames', 'sfizz_stream'):
         raise ValueError(f'Unknown SFZ reverse coordinates: {reverse_coordinates}')
+    if sample_count_response not in ('portable_one_shot', 'sfizz_order'):
+        raise ValueError(f'Unknown SFZ sample count response: {sample_count_response}')
     if cc_crossfade_response not in ('diagnose', 'portable_ramp', 'sfizz_endpoints'):
         raise ValueError(f'Unknown SFZ CC crossfade response: {cc_crossfade_response}')
     if pitch_cc_response not in ('diagnose', 'portable_ramp'):
@@ -348,6 +353,7 @@ def compile_instrument(
                 pitch_bend_response,
                 variation_response,
                 reverse_coordinates == 'sfizz_stream',
+                sample_count_response == 'sfizz_order',
                 cc_crossfade_response,
                 live_cc_responses,
                 filter_pressure_response,
@@ -973,6 +979,7 @@ def _slot(
     pitch_bend_response: Literal['diagnose', 'sfizz_symmetric', 'portable_ramp'],
     variation_response: Literal['diagnose', 'portable_seeded'],
     sfizz_reverse_coordinates: bool,
+    sfizz_count_order: bool,
     cc_crossfade_response: CcCrossfadeResponse,
     live_cc_responses: dict[str, Literal['diagnose', 'portable_ramp']],
     filter_pressure_response: Literal['diagnose', 'portable_step'],
@@ -990,6 +997,7 @@ def _slot(
     pitch_keycenter = 60
     last_key = -1
     last_pitch_keycenter = -1
+    last_playback_mode_opcode = None
     for position, item in enumerate(region.opcodes):
         opcode = OPCODE_ALIASES.get(item.opcode, item.opcode)
         if eq_name := EQUALIZER_BAND.fullmatch(opcode):
@@ -998,6 +1006,8 @@ def _slot(
         value = item.value
         values[opcode] = value
         declarations[opcode] = item
+        if sfizz_count_order and opcode in ('count', 'loop_mode'):
+            last_playback_mode_opcode = opcode
         if opcode == 'key':
             last_key = position
             if control_trigger is None:
@@ -1229,7 +1239,13 @@ def _slot(
     if name := values.get('region_label'):
         kwargs['title'] = name
     result = _playback(
-        index, values, declarations, metadata, unimplemented, sfizz_reverse_coordinates
+        index,
+        values,
+        declarations,
+        metadata,
+        unimplemented,
+        sfizz_reverse_coordinates,
+        last_playback_mode_opcode,
     )
     sample_slice = playback.Slice.model_validate(
         dict(
@@ -1969,6 +1985,7 @@ def _playback(
     metadata: AudioMetadata,
     unimplemented: list[UnimplementedFeature],
     sfizz_reverse_coordinates: bool,
+    sfizz_mode_opcode: str | None,
 ) -> dict[str, object]:
     result: dict[str, object] = {}
     reversed_stream = sfizz_reverse_coordinates and values.get('direction') == 'reverse'
@@ -1989,8 +2006,25 @@ def _playback(
 
     mode = values.get('loop_mode')
     if 'count' in values:
-        count = _integer(values['count'], 'count', minimum=0, maximum=2**32)
-        if count == 0:
+        count = _integer(
+            values['count'],
+            'count',
+            minimum=0,
+            maximum=2**32 if sfizz_mode_opcode is None else 2**32 - 1,
+        )
+        if sfizz_mode_opcode is not None:
+            if sfizz_mode_opcode == 'count':
+                mode = 'one_shot'
+            if count and mode == 'one_shot':
+                result['play_count'] = count
+            elif count > 1 and mode == 'no_loop':
+                _add_unimplemented(
+                    unimplemented,
+                    declarations['count'],
+                    'SFZ count with a later no_loop needs '
+                    'note-off-sensitive sample repeats',
+                )
+        elif count == 0:
             _add_unimplemented(
                 unimplemented,
                 declarations['count'],
@@ -2103,7 +2137,9 @@ def _playback(
                 else None
             ),
         )
-    elif 'loop_count' in values:
+    elif 'loop_count' in values and not (
+        sfizz_mode_opcode is not None and 'count' in values
+    ):
         _add_unimplemented(
             unimplemented,
             declarations['loop_count'],

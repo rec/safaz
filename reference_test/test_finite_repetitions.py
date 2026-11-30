@@ -14,13 +14,40 @@ from safaz.reader import read
 
 
 @pytest.mark.parametrize(
-    ('loop', 'count'),
-    [(False, 1), (False, 2), (False, 3), (True, 0), (True, 1), (True, 2), (True, 3)],
-    ids=['plays-1', 'plays-2', 'plays-3', 'wraps-0', 'wraps-1', 'wraps-2', 'wraps-3'],
+    ('loop', 'count', 'authored'),
+    [
+        pytest.param(False, 1, None, id='plays-1'),
+        pytest.param(False, 2, None, id='plays-2'),
+        pytest.param(False, 3, None, id='plays-3'),
+        pytest.param(True, 0, None, id='wraps-0'),
+        pytest.param(True, 1, None, id='wraps-1'),
+        pytest.param(True, 2, None, id='wraps-2'),
+        pytest.param(True, 3, None, id='wraps-3'),
+        pytest.param(
+            True,
+            2,
+            'count=3 loopmode=loop_continuous loop_count=2',
+            id='later-loopmode',
+        ),
+        pytest.param(
+            False, 2, 'loop_mode=loop_continuous loop_count=4 count=2', id='later-count'
+        ),
+        pytest.param(
+            False, 1, 'loop_mode=loop_continuous count=0', id='later-zero-count'
+        ),
+        pytest.param(False, 2, 'count=2 loop_mode=one_shot', id='later-one-shot'),
+        pytest.param(
+            True,
+            1,
+            'count=0 loop_mode=loop_continuous loop_count=1',
+            id='loop-after-zero',
+        ),
+    ],
 )
 def test_finite_repetition_marker_timing(
     count: int,
     loop: bool,
+    authored: str | None,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -28,7 +55,7 @@ def test_finite_repetition_marker_timing(
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
         pytest.skip('Exact note timing requires the pinned sfizz MIDI probe')
-    folder = output / f'finite-repetition-{count}-{loop}'
+    folder = output / f'finite-repetition-{request.node.callspec.id}'
     folder.mkdir()
     sample = folder / 'a.wav'
     offset = 0 if loop else 19
@@ -41,16 +68,14 @@ def test_finite_repetition_marker_timing(
     audio[suffix : suffix + 16, 0] = -0.25
     soundfile.write(sample, audio, harness.RATE, subtype='PCM_16')
     path = folder / 'instrument.sfz'
-    repetition = (
-        f'loop_mode=loop_continuous loop_start=0 loop_end={loop_length - 1} '
-        f'loop_count={count}'
-        if loop
-        else f'count={count}'
+    repetition = authored or (
+        f'loop_mode=loop_continuous loop_count={count}' if loop else f'count={count}'
     )
     path.write_text(
         '<control> set_cc7=127\n'
         '<region> sample=a.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
-        f'offset={offset} end={end} {repetition}\n'
+        f'offset={offset} end={end} loop_start=0 loop_end={loop_length - 1} '
+        f'{repetition}\n'
     )
     onset = 256
     event_path = folder / 'events.txt'
@@ -75,6 +100,7 @@ def test_finite_repetition_marker_timing(
 
     compiled = read(
         path,
+        sample_count_response='sfizz_order' if authored else 'portable_one_shot',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',

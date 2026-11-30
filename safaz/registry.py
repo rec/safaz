@@ -344,6 +344,10 @@ def support_table() -> str:
         'bounds from the end of the source. Pinned sfizz ignores embedded reverse '
         'loops and blends audio before nonzero loop starts.',
         '',
+        '`sample_count_response="sfizz_order"` respects the order of `count` '
+        'and `loop_mode` and accepts `count=0` without additional plays. '
+        'A later `no_loop` with multiple plays requires a diagnostic.',
+        '',
         '| Kind | Name | Version | Classification |',
         '| --- | --- | --- | --- |',
     ]

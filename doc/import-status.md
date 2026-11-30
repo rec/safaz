@@ -36,7 +36,8 @@ playback. Static stereo width and position preserve the ordered input-pan,
 width-mix and output-position gains. Export recognizes the verified matrices.
 `ampeg_start` maps to the native envelope's initial level.
 Positive SFZ `count` values map to native one-shot `play_count` without
-retriggering envelopes; player-dependent `count=0` remains diagnosed.
+retriggering envelopes. `sample_count_response="sfizz_order"` respects authored
+precedence with `loop_mode` and accepts `count=0` without additional plays.
 SFZ `loop_type` now preserves a loop's direction independently of whole-sample
 `direction`, including backward and alternating loops.
 SFZ `delay` maps to a native delayed voice start distinct from envelope delay;

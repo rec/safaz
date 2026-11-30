@@ -55,6 +55,9 @@ def read(
     ] = 'diagnose',
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
     reverse_coordinates: Literal['source_frames', 'sfizz_stream'] = 'source_frames',
+    sample_count_response: Literal[
+        'portable_one_shot', 'sfizz_order'
+    ] = 'portable_one_shot',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     volume_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
@@ -115,6 +118,7 @@ def read(
         pitch_bend_response=pitch_bend_response,
         variation_response=variation_response,
         reverse_coordinates=reverse_coordinates,
+        sample_count_response=sample_count_response,
         cc_crossfade_response=cc_crossfade_response,
         pitch_cc_response=pitch_cc_response,
         volume_cc_response=volume_cc_response,

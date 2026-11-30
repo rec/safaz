@@ -60,8 +60,10 @@ claim support.
   period remains different. For the tested explicit bounds, sfizz advances
   by `end - offset - 1` source frames per repeat while the native slice uses
   `end - offset + 1`. Specify a repeat boundary independently of final voice
-  retirement before matching that period. Qualify authored precedence between
-  `count` and `loop_mode`, finite wraps at block boundaries, nonzero loop starts,
+  retirement before matching that period. The `sfizz_order` profile follows
+  authored `count` and `loop_mode` precedence for one-shots and loops, including
+  `count=0`. A later `no_loop` with `count` above one needs note-off-sensitive
+  sample repeats. Qualify finite wraps at block boundaries, nonzero loop starts,
   fractional source advances, and release during a finite sustain loop.
 - **Filter envelopes and expressive controls.** Specify whether each modifier is
   sampled at voice start or evaluated while a voice sounds. uFor and the

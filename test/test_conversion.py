@@ -505,6 +505,57 @@ def test_sfz_count_overrides_loop_mode_without_retriggering_the_envelope() -> No
     ]
 
 
+def test_sfizz_count_order_respects_inherited_modes_and_region_overrides() -> None:
+    source = parser.parse(
+        '<global> sample=audio/glass.wav loopmode=loop_continuous '
+        'loop_start=0 loop_end=999\n'
+        '<group> count=3\n'
+        '<region> key=60\n'
+        '<region> key=61 loopmode=loop_sustain\n'
+        '<region> key=62 loop_mode=no_loop\n'
+    )
+    result = compiler.compile_instrument(
+        source,
+        name='glass',
+        title='Glass',
+        assets={
+            'audio/glass.wav': AudioMetadata(
+                channels=1,
+                frames=48_000,
+                sample_rate=48_000,
+                encoding='WAV/PCM_16',
+                byte_length=96_044,
+                sha256='0' * 64,
+                embedded_loop_known=True,
+            )
+        },
+        output_timebase=Timebase(name='output', rate=Rate(numerator=48_000)),
+        output_channels=['left', 'right'],
+        sample_count_response='sfizz_order',
+    )
+    assert result.instrument is not None
+    first, second, third = result.instrument.body.slots
+    assert first.playback == playback.SlotPlayback(
+        mode=enums.PlaybackMode.one_shot, play_count=3
+    )
+    assert second.playback.play_count is None
+    assert third.playback.play_count is None
+    assert [s.loop for s in result.instrument.body.slices] == [
+        None,
+        playback.Loop(start_frame=0, end_frame=1000, mode=enums.LoopMode.until_release),
+        None,
+    ]
+    assert [
+        (i.location.opcode, i.location.line, i.reason) for i in result.unimplemented
+    ] == [
+        (
+            'count',
+            2,
+            'SFZ count with a later no_loop needs note-off-sensitive sample repeats',
+        )
+    ]
+
+
 def test_sfz_delay_postpones_voice_start_and_reports_one_shot_ambiguity() -> None:
     metadata = AudioMetadata(
         channels=1,
