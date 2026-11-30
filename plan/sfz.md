@@ -102,9 +102,15 @@ claim support.
   enge offline backends and pinned sfizz qualify in-stream interpolation before
   the seam, fractional overshoot, and the separate final hold in both traversal
   directions. The comparison aligns the source clock after sfizz's held render
-  frame. Advance beyond one repeat span per tick and dynamic onset bounds
-  remain outside the profile. Qualify continuous and sustain loop wraps with
-  nonzero loop starts, fractional advance and release during a wrap.
+  frame. Advance beyond one whole-sample repeat span per tick and dynamic
+  onset bounds remain outside the profile. With a nonzero continuous-loop
+  start and a stride of one or two loop spans, pinned sfizz keeps rendering
+  the loop through the first block even after reaching `loop_count=1`.
+  The wrapped index does not decrease, so the within-block exit test misses
+  the otherwise counted wraps. Both enge offline backends enforce the cap
+  on each sample advance and enter the suffix on the next eligible frame.
+  Exact sfizz timing needs a host block schedule. Fractional advance and
+  release around other finite loop wraps still need qualification.
 - **Filter envelopes and expressive controls.** Specify whether each modifier is
   sampled at voice start or evaluated while a voice sounds. uFor and the
   consumer must agree on parameter targets, interpolation, release capture
@@ -200,9 +206,14 @@ claim support.
   release. safaz imports and exports uniform groups with one pooled region
   per onset under `portable_release`. Both enge backends match pinned
   sfizz's surviving layers after retirement tails for the five fixtures.
-  Player-specific tail shapes, render-time voice exhaustion, simultaneous
-  pooled layers, equal-velocity ties, and interaction with group limits and
-  chokes still need qualification. The latest-key velocity profile
+  Equal-velocity notes qualify for masking. Both enge offline backends
+  retire the oldest eligible voice when velocities tie. Pinned sfizz with
+  masking enabled can retire the newer voice after an unrelated voice ends
+  and changes its active-list order. Disabling masking retires the oldest in
+  both tested list orders. Player-specific tail shapes, retirement after a
+  pooled voice exhausts, simultaneous pooled layers, and interaction with
+  group limits and chokes still need qualification.
+  The latest-key velocity profile
   reproduces pinned sfizz's physical-release layer selection for overlapping
   notes within one part.
   Logical release when only another compatible attack voice survives also

@@ -132,6 +132,65 @@ def test_finite_repetition_marker_timing(
         )
 
 
+@pytest.mark.parametrize(('transpose', 'portable_wrap_frames'), [(36, 2), (48, 1)])
+def test_finite_loop_limit_when_stride_reaches_a_whole_loop(
+    transpose: int,
+    portable_wrap_frames: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Exact note timing requires the pinned sfizz MIDI probe')
+    _, _, _, output = reference_paths
+    folder = output / f'finite-fast-loop-{transpose}'
+    folder.mkdir()
+    rate, onset = harness.RATE, 256
+    start, end = 64, 72
+    source = np.zeros((rate, 2))
+    source[start:end] = 0.125
+    source[end : end + 256] = -0.25
+    sample = folder / 'source.wav'
+    soundfile.write(sample, source, rate, subtype='PCM_16')
+    path = folder / 'instrument.sfz'
+    path.write_text(
+        '<region> sample=source.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
+        f'transpose={transpose} offset={start} loop_start={start} loop_end={end - 1} '
+        'loop_mode=loop_continuous loop_count=1 loop_crossfade=0\n'
+    )
+    events = folder / 'events.txt'
+    events.write_text(f'{onset} n 60 127\n')
+    raw = folder / 'reference.f32'
+    subprocess.run([probe, str(path), str(events), str(raw)], check=True, timeout=120)
+    pinned = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+    soundfile.write(folder / 'reference.wav', pinned, rate, subtype='FLOAT')
+    # The wrapped index stays constant even as the wrap counter advances.
+    # The pinned player checks the counter again at the next block boundary.
+    pinned_start = pinned[onset]
+    assert np.all(pinned_start > 10 * harness.PCM_ERROR)
+    np.testing.assert_allclose(
+        pinned[onset : onset + 256] / pinned_start, 1, atol=0.001, rtol=0
+    )
+    assert np.all(pinned[onset + 257] < -0.02)
+
+    compiled = read(path)
+    assert compiled.complete and compiled.instrument is not None, compiled.unimplemented
+    document = compiled.instrument
+    prepared = sample_instrument.prepare(document, {document.assets[0].name: source})
+    actions = sample_instrument.prepare_trace(
+        document.body,
+        [Trigger(tick=onset, ordinal=0, part='main', trigger_id='note', key=60)],
+        seed=0,
+    ).actions
+    for backend in ('numpy', 'native'):
+        rendered = sample_instrument.OfflineSampler(prepared, backend).advance(
+            actions, 0, rate
+        )
+        soundfile.write(folder / f'{backend}.wav', rendered, rate, subtype='FLOAT')
+        assert np.all(rendered[onset : onset + portable_wrap_frames] > 0.001)
+        assert np.all(rendered[onset + portable_wrap_frames] < -0.2)
+
+
 def _check_markers(
     rendered: np.ndarray,
     onset: int,
