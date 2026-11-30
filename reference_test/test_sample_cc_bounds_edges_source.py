@@ -1,0 +1,112 @@
+import subprocess
+from pathlib import Path
+
+import harness
+import numpy as np
+import pytest
+import soundfile
+
+
+@pytest.mark.parametrize(
+    'bounds',
+    [
+        pytest.param('offset=128 offset_oncc21=640 end=511', id='offset-passes-end'),
+        pytest.param('offset=512 end=1023 end_oncc21=-512', id='end-passes-offset'),
+    ],
+)
+def test_empty_controller_sample_window_still_chokes(
+    bounds: str,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Controller-dependent bounds require the pinned sfizz probe')
+    folder = reference_paths[3] / f'empty-window-{request.node.callspec.id}'
+    folder.mkdir()
+    rate = harness.RATE
+    victim = np.tile([0.25, 0], (rate, 1))
+    choker = np.tile([0, 0.125], (rate, 1))
+    choker[512:768, 1] = 0.25
+    choker[768:, 1] = -0.125
+    soundfile.write(folder / 'victim.wav', victim, rate, subtype='PCM_16')
+    soundfile.write(folder / 'choker.wav', choker, rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<global> pitch_keytrack=0 amp_veltrack=0\n'
+        '<region> sample=victim.wav key=60 off_by=7 off_mode=fast '
+        'loop_mode=loop_continuous loop_start=0 loop_end=1023\n'
+        '<region> sample=choker.wav key=61 group=7 loop_mode=no_loop '
+        f'{bounds}\n'
+    )
+    audio = _render(probe, sfz, '256 n 60 127\n512 c 21 127\n1024 n 61 127\n', 'empty')
+    gain = (10 ** (6 / 20) / 2) * harness.MASTER_GAIN
+    np.testing.assert_allclose(
+        audio[768:1024, 0], 0.25 * gain, rtol=0, atol=harness.PCM_ERROR
+    )
+    # The held victim enters the fast release on the second note's MIDI tick.
+    decay = np.exp(-9 * np.arange(1, 129) / (0.006 * rate))
+    np.testing.assert_allclose(
+        audio[1024:1152, 0], 0.25 * gain * decay, rtol=0, atol=harness.PCM_ERROR
+    )
+    # The choker's forced terminal release starts before its envelope rises.
+    assert np.max(np.abs(audio[:, 1])) < 1e-12
+    assert np.max(np.abs(audio[4608:4864])) < harness.PCM_ERROR
+
+
+@pytest.mark.parametrize(
+    'end_depth',
+    [
+        pytest.param(-1536, id='end-before-loop-start'),
+        pytest.param(-1024, id='end-inside-loop'),
+    ],
+)
+def test_controller_sample_end_keeps_the_authored_continuous_loop(
+    end_depth: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Controller-dependent bounds require the pinned sfizz probe')
+    folder = reference_paths[3] / f'onset-loop-{request.node.callspec.id}'
+    folder.mkdir()
+    rate = harness.RATE
+    source = np.tile([-0.25, -0.25], (rate, 1))
+    source[:768] = (0.125, 0)
+    source[768:1024] = (0, 0.125)
+    source[1024:1280] = (0.25, 0.125)
+    soundfile.write(folder / 'sample.wav', source, rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
+        'loop_mode=loop_continuous loop_start=768 loop_end=1279 '
+        f'end=2047 end_oncc21={end_depth}\n'
+    )
+    original = _render(probe, sfz, '256 n 60 127\n', 'full')
+    shortened = _render(probe, sfz, '0 c 21 127\n256 n 60 127\n', 'shortened')
+    np.testing.assert_array_equal(shortened, original)
+    gain = (10 ** (6 / 20) / 2) * harness.MASTER_GAIN
+    # Review the second traversal. Stay clear of the 1 ms crossfade at wrap.
+    for window, marker in (
+        (slice(1616, 1680), (0, 0.125)),
+        (slice(1872, 1936), (0.25, 0.125)),
+    ):
+        np.testing.assert_allclose(
+            np.mean(shortened[window], axis=0),
+            np.asarray(marker) * gain,
+            rtol=0,
+            atol=harness.PCM_ERROR,
+        )
+
+
+def _render(probe: str, sfz: Path, event_text: str, name: str) -> np.ndarray:
+    events = sfz.with_name(f'{name}.txt')
+    events.write_text(event_text)
+    raw = sfz.with_name(f'{name}.f32')
+    subprocess.run([probe, str(sfz), str(events), str(raw)], check=True, timeout=120)
+    audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+    soundfile.write(raw.with_suffix('.wav'), audio, harness.RATE, subtype='FLOAT')
+    return audio

@@ -57,6 +57,13 @@ explicit rules for notes on a grid boundary, stopped transport, seeks, note-off
 before onset and composition with ordinary sample delay. Test the onset through
 tempo changes and snapshot replay before importing the opcodes.
 
+Pinned sfizz still dispatches a choke when controller-adjusted offset and end
+produce an empty onset window. In both tested cases the incoming region was
+silent and the victim began its fast release on the MIDI frame. A continuous
+loop retained its authored bounds when the controller moved the effective end
+before or into the loop. Matching these behaviors needs explicit rules for
+silent choke admission and traversal past the effective end.
+
 ### Remaining playback and conversion contracts
 
 - **Pre-entry loop fades.** Import and export map sfizz's default and explicit
