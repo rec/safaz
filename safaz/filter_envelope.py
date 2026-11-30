@@ -111,10 +111,7 @@ def filter_envelope_values(
         if scale == 0 and attack.duration != 0:
             continue
         duration = attack.duration / scale if scale else Fraction(0)
-        if (
-            not 0 <= duration <= 100
-            or (attack_text := _exact_decimal(duration)) is None
-        ):
+        if not 0 <= duration <= 100 or (attack_text := exact_decimal(duration)) is None:
             continue
         for percent in nearby_values(sustain * 100):
             if not 0 <= percent <= 100:
@@ -145,7 +142,7 @@ def _frame_time(seconds: Fraction, rate: Fraction) -> str | None:
     return None
 
 
-def _exact_decimal(value: Fraction) -> str | None:
+def exact_decimal(value: Fraction) -> str | None:
     with localcontext() as context:
         context.prec = len(str(abs(value.numerator))) + value.denominator.bit_length()
         text = str(Decimal(value.numerator) / Decimal(value.denominator))

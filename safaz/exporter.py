@@ -20,7 +20,7 @@ from ufor.samples.instrument import (
 )
 from ufor.streams import AudioType
 
-from .filter_envelope import filter_envelope_values
+from .filter_envelope import exact_decimal, filter_envelope_values
 from .filters import (
     EQ_MAX_GAIN_DB,
     EQ_RESPONSES,
@@ -1567,6 +1567,7 @@ def _playback_opcodes(
         else:
             result.append(Opcode(name='count', value=str(value.play_count)))
     if value.start_delay_seconds:
+        seconds = Fraction(str(value.start_delay_seconds))
         if (
             mode == enums.PlaybackMode.one_shot
             and slot.trigger == enums.TriggerKind.start
@@ -1584,8 +1585,18 @@ def _playback_opcodes(
                 value.start_delay_seconds,
                 'SFZ delay exceeds 100 seconds',
             )
+        elif (
+            max(seconds.numerator, seconds.denominator) >= 2**63
+            or (delay := exact_decimal(seconds)) is None
+        ):
+            _issue(
+                issues,
+                f'{path}.playback.start_delay_seconds',
+                value.start_delay_seconds,
+                'SFZ delay requires an exact finite decimal within the native range',
+            )
         else:
-            result.append(Opcode(name='delay', value=str(value.start_delay_seconds)))
+            result.append(Opcode(name='delay', value=delay))
     if value.end_fade_seconds:
         result.append(
             Opcode(name='sample_fadeout', value=_number_text(value.end_fade_seconds))
@@ -3649,6 +3660,8 @@ def _json(value: object) -> str:
 
 
 def _json_default(value: object) -> object:
+    if isinstance(value, Fraction):
+        return str(value)
     if isinstance(value, base.Model):
         return value.model_dump(mode='json')
     raise TypeError(f'Cannot serialize {type(value).__name__} as JSON')

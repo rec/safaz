@@ -1,6 +1,7 @@
 """Compile parsed SFZ regions into a native sample instrument."""
 
 import re
+from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from math import isfinite, prod
 from pathlib import PurePosixPath
@@ -2354,10 +2355,20 @@ def _playback(
             'SFZ loop_type requires an active loop',
         )
     if 'delay' in values:
-        delay = _number(values['delay'], 'delay')
-        if not 0 <= delay <= 100:
+        try:
+            duration = Decimal(values['delay'])
+        except InvalidOperation:
+            raise ValueError(f'delay must be numeric: {values["delay"]}') from None
+        if not duration.is_finite() or not 0 <= duration <= 100:
             raise ValueError('delay must be between 0 and 100 seconds')
-        if (
+        delay = None if duration and duration.adjusted() < -19 else Fraction(duration)
+        if delay is None or max(delay.numerator, delay.denominator) >= 2**63:
+            _add_unimplemented(
+                unimplemented,
+                declarations['delay'],
+                'SFZ start delay exceeds the native exact rational range',
+            )
+        elif (
             delay
             and not release_trigger
             and result.get('mode') == enums.PlaybackMode.one_shot
