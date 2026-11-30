@@ -48,6 +48,8 @@ Live CC crossfades require a shared MIDI binding, explicit 7-bit endpoints, `xf_
 
 Static stereo `width` and `position` use the mathematical sfizz pan law. Input pan precedes width mixing and output position follows it. Export verifies the reconstructed channel matrix.
 
+Plain `pitch_oncc129` and `volume_oncc129` use the shared MIDI channel pressure binding with the existing pitch and volume portable ramp profiles. Pinned sfizz shares a requesting voice’s key pressure across the render block for generic CC130; safaz diagnoses those routes.
+
 `output_response="stereo_pairs"` imports and exports dry mono and stereo regions over the caller’s ordered stereo pairs. Static pan, width and position are represented by routes to the selected pair.
 With `pan_cc_response="portable_ramp"`, mono pan CCs retain their base pan and apply modulation only to that pair.
 

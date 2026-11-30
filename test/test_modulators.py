@@ -7,12 +7,12 @@ from envelfo import patch
 from envelfo.runtime import envelfo_at, initial_envelfo
 from ufor import envelfo, modulation
 from ufor.interface import ScoreReference
-from ufor.samples import processing
+from ufor.samples import controls, processing
 from ufor.samples.metadata import AudioMetadata
 from ufor.time import Rate, Timebase
 
 from safaz import compiler, exporter, parser
-from safaz.model import SfzCompileResult, SfzMidiBindingRequest
+from safaz.model import SfzCompileResult, SfzLocation, SfzMidiBindingRequest
 
 
 def compile_modulation(
@@ -196,6 +196,86 @@ def test_volume_cc_scales_gain_in_db_and_round_trips_with_pitch(curve: int) -> N
     assert restored.complete and restored.instrument is not None
     assert restored.instrument.body.slots[0].bindings == slot.bindings
     assert restored.instrument.body.slots[0].modulation == slot.modulation
+
+
+def test_direct_channel_pressure_round_trips_pitch_and_volume_with_ordinary_cc() -> (
+    None
+):
+    original = compile_modulation(
+        'tune_cc129=-300 gain_oncc129=6 pitch_oncc1=25 amp_veltrack=0',
+        midi=True,
+        pitch_cc='portable_ramp',
+        volume_cc='portable_ramp',
+    )
+    assert original.complete and original.instrument is not None, original.unimplemented
+    assert original.binding is not None
+    (channel,) = original.binding.body.midi
+    assert channel.channel_pressure == 'channel-pressure'
+    assert sorted(c.number for c in channel.controllers) == [1, 64]
+    assert original.instrument.body.settings.controls['channel-pressure'] == (
+        controls.ControlDeclaration()
+    )
+    (slot,) = original.instrument.body.slots
+    assert {
+        b.name
+        for b in slot.bindings
+        if isinstance(b, processing.ControlBinding)
+        and b.control == channel.channel_pressure
+    } == {'pitch-cc-129', 'volume-cc-129'}
+    values = modulation.evaluate(
+        slot.modulation,
+        {
+            'pitch-cc-1': modulation.SourceValue(value=1),
+            'pitch-cc-129': modulation.SourceValue(value=0.5),
+            'volume-cc-129': modulation.SourceValue(value=0.5),
+        },
+    )
+    assert {v.target.parameter: v.value for v in values} == pytest.approx(
+        {'amplitude': 10 ** (3 / 20), 'tuning_cents': -125}
+    )
+    exported = exporter.write(original.instrument, midi_binding=original.binding)
+    assert exported.complete, exported.unimplemented
+    assert 'pitch_oncc129=-300' in exported.contents
+    assert 'volume_oncc129=6' in exported.contents
+    assert 'set_cc129=' not in exported.contents
+    restored = compile_modulation(
+        exported.contents,
+        document=True,
+        midi=True,
+        pitch_cc='portable_ramp',
+        volume_cc='portable_ramp',
+    )
+    assert restored.complete and restored.instrument is not None, restored.unimplemented
+    assert restored.binding == original.binding
+    assert restored.instrument.body.slots[0].bindings == slot.bindings
+    assert restored.instrument.body.slots[0].modulation == slot.modulation
+
+
+@pytest.mark.parametrize(
+    ('opcode', 'midi', 'reason'),
+    [
+        ('pitch_oncc129', False, 'shared MIDI channel binding'),
+        ('volume_oncc129', False, 'shared MIDI channel binding'),
+        ('pitch_oncc130', True, 'first requesting voice'),
+        ('volume_oncc130', True, 'first requesting voice'),
+        ('volume_curvecc129', True, 'plain pitch or volume depth'),
+    ],
+)
+def test_direct_pressure_diagnostics_keep_the_authored_opcode_location(
+    opcode: str, midi: bool, reason: str
+) -> None:
+    result = compile_modulation(
+        f'{opcode}=6 amp_veltrack=0',
+        midi=midi,
+        pitch_cc='portable_ramp',
+        volume_cc='portable_ramp',
+    )
+    assert result.instrument is not None
+    (issue,) = result.unimplemented
+    assert isinstance(issue.location, SfzLocation)
+    assert issue.location.opcode == opcode
+    assert reason in issue.reason
+    assert result.instrument.body.slots[0].modulation.routes == []
 
 
 @pytest.mark.parametrize('volume_depth,expected_db', [(12, 2.5), (-12, -384 / 127)])

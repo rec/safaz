@@ -94,6 +94,7 @@ from .parser import (
 from .polyphony import MAX_NOTE_VOICES, oversized_batch
 from .registry import (
     AMP_VELOCITY_CURVE,
+    CHANNEL_PRESSURE_CC,
     CONTINUOUS_CC,
     CONTINUOUS_CC_ALIASES,
     CONTROLLER_CONDITION,
@@ -103,6 +104,7 @@ from .registry import (
     INITIAL_CONTROLLER,
     NUMBERED_EQ_FIELDS,
     OPCODE_ALIASES,
+    POLYPHONIC_PRESSURE_CC,
     lfo_parameter_control,
 )
 from .release import (
@@ -3330,6 +3332,8 @@ def _continuous_cc(
             ] = declaration
     result: list[tuple[ParsedOpcode, modulation.Route, processing.ControlBinding]] = []
     for (target, number), group in sorted(groups.items()):
+        direct_pressure = target in ('pitch', 'volume')
+        channel_pressure = direct_pressure and number == CHANNEL_PRESSURE_CC
         ratio = CONTROLLER_RATIOS.get(target)
         amplitude = target == 'amplitude'
         pan = target == 'pan'
@@ -3354,13 +3358,25 @@ def _continuous_cc(
         except ValueError:
             curve = smooth = -1
         reason = None
-        if responses[target] == 'diagnose':
+        if direct_pressure and number == POLYPHONIC_PRESSURE_CC:
+            reason = (
+                'Pinned sfizz CC130 shares pressure from the first requesting voice '
+                'across the render block'
+            )
+        elif responses[target] == 'diagnose':
             profile = 'eq' if eq else 'filter' if filter_name else target
             reason = f'SFZ {target} CC requires {profile}_cc_response="portable_ramp"'
+        elif not midi_available and channel_pressure:
+            reason = (
+                'SFZ channel pressure CC129 requires a shared MIDI channel binding '
+                'request'
+            )
         elif not midi_available:
             reason = f'SFZ {target} CC requires a shared MIDI channel binding request'
-        elif not 0 <= number <= 127:
+        elif not channel_pressure and not 0 <= number <= 127:
             reason = f'SFZ {target} CC requires a standard 7-bit MIDI controller'
+        elif channel_pressure and group.keys() - {'oncc'}:
+            reason = 'SFZ channel pressure CC129 requires a plain pitch or volume depth'
         elif pan and pan_target is None:
             reason = (
                 'SFZ pan CC requires mono to one stereo pair, or canonical '
@@ -3445,7 +3461,11 @@ def _continuous_cc(
                 ),
                 processing.ControlBinding(
                     name=name,
-                    control='sustain' if number == 64 else f'cc-{number}',
+                    control='channel-pressure'
+                    if channel_pressure
+                    else 'sustain'
+                    if number == 64
+                    else f'cc-{number}',
                     smoothing=Fraction(smooth, 1000),
                 ),
             )

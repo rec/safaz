@@ -126,6 +126,13 @@ tempo changes and snapshot replay before importing the opcodes.
   The `portable_step` filter pressure profile matches held sfizz channel
   and polyphonic pressure on both cutoffs. The keyed modulation follows
   its part and key through onset, release, and snapshot restore.
+  Plain `pitch_oncc129` and `volume_oncc129` use the shared channel
+  pressure binding and their existing portable ramp profiles. Held
+  pressure matches pinned sfizz on pitch and gain. Pinned sfizz ignores
+  the direct `pitch_chanaft`, `volume_chanaft`, `pitch_polyaft`, and
+  `volume_polyaft` spellings. Its generic CC130 route shares the first
+  requesting voice's key pressure across the render block, including
+  voices playing other keys. CC130 remains diagnosed.
   Held sfizz probes verify additive rate and volume depth from MIDI CCs for
   legacy amplitude LFOs and numbered volume LFOs. Matching sfizz's
   within-block pressure interpolation remains open. Numbered depth

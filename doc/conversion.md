@@ -839,6 +839,16 @@ defaults, and release profiles. Pressure starts at zero for each key and
 can arrive before note-on. The binding enables polyphonic pressure
 explicitly. Export writes both bounds with that binding enabled.
 
+Plain `pitch_oncc129` and `volume_oncc129` drive live pitch and gain from
+the same MIDI 1 channel pressure binding. They use the existing
+`pitch_cc_response="portable_ramp"` and `volume_cc_response="portable_ramp"`
+profiles. At pressure zero the depth contributes zero cents or unity gain.
+At 127 it contributes the full authored depth in cents or decibels. Export
+writes the extended CC129 spellings. Curve, step, and smoothing modifiers
+on CC129 remain diagnosed. Pinned sfizz caches CC130 from the first voice
+requesting it in each render block. This shares pressure across keys, so
+safaz diagnoses CC130 pitch and volume routes.
+
 ## Release conditions
 
 `release_key_response="sfizz_live"` enables `loccN`/`hiccN`,

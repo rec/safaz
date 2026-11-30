@@ -9,6 +9,8 @@ from enum import StrEnum, auto
 from typing import Literal
 
 LfoControlInput = int | Literal['chanaft', 'polyaft']
+CHANNEL_PRESSURE_CC = 129
+POLYPHONIC_PRESSURE_CC = 130
 
 
 class Support(StrEnum):
@@ -397,6 +399,12 @@ def support_table() -> str:
         'Static stereo `width` and `position` use the mathematical sfizz pan '
         'law. Input pan precedes width mixing and output position follows it. '
         'Export verifies the reconstructed channel matrix.',
+        '',
+        'Plain `pitch_oncc129` and `volume_oncc129` use the shared MIDI '
+        'channel pressure binding with the existing pitch and volume '
+        'portable ramp profiles. Pinned sfizz shares a requesting voice’s '
+        'key pressure across the render block for generic CC130; safaz '
+        'diagnoses those routes.',
         '',
         '`output_response="stereo_pairs"` imports and exports dry mono and stereo '
         'regions over the caller’s ordered stereo pairs. Static pan, width and '

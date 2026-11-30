@@ -73,7 +73,7 @@ from .modulators import (
     subwave_extent,
 )
 from .polyphony import MAX_NOTE_VOICES, oversized_batch
-from .registry import LfoControlInput, lfo_parameter_control
+from .registry import CHANNEL_PRESSURE_CC, LfoControlInput, lfo_parameter_control
 from .release import (
     FAST_RELEASE_TIME_CONSTANT,
     SampleCountResponse,
@@ -393,7 +393,15 @@ def write(
         pressure_control is not None
         and 'chanaft' not in lfo_pressure
         and not any(
-            line.startswith(('lochanaft=', 'cutoff_chanaft=', 'cutoff2_chanaft='))
+            line.startswith(
+                (
+                    'lochanaft=',
+                    'cutoff_chanaft=',
+                    'cutoff2_chanaft=',
+                    f'pitch_oncc{CHANNEL_PRESSURE_CC}=',
+                    f'volume_oncc{CHANNEL_PRESSURE_CC}=',
+                )
+            )
             for region in regions
             for line in region
         )
@@ -738,6 +746,7 @@ def _region(
             bend_control,
             curves,
             cc_crossfade_response,
+            pressure_control=pressure_control,
             lfo_depth_enabled=lfo_depth_enabled,
             active_lfo_rates=lfo_rates.keys(),
             lfo_inputs=lfo_inputs,
@@ -817,6 +826,7 @@ def _diagnose_omitted_slot(
         bend_control,
         {},
         cc_crossfade_response,
+        pressure_control=pressure_control,
     )
     _slot_issues(slot, path, issues, generators)
 
@@ -3120,6 +3130,7 @@ def _pitch_modulation_export(
     bend_control: str | None,
     curves: dict[tuple[float, ...], int],
     *,
+    pressure_control: str | None,
     allow_zero_rate: bool,
     lfo_depth_enabled: bool,
     lfo_inputs: Mapping[str, LfoControlInput],
@@ -3150,7 +3161,12 @@ def _pitch_modulation_export(
                 values.update(bend)
                 continue
         if cc := _continuous_cc_export(
-            slot, route, controllers, pending_curves, 'pitch'
+            slot,
+            route,
+            controllers,
+            pending_curves,
+            'pitch',
+            pressure_control=pressure_control,
         ):
             if values.keys() & cc.keys():
                 return {}, [], set()
@@ -3304,6 +3320,8 @@ def _continuous_cc_export(
     controllers: dict[str, int],
     curves: dict[tuple[float, ...], int],
     target: str,
+    *,
+    pressure_control: str | None = None,
 ) -> dict[str, str] | None:
     ratio = CONTROLLER_RATIOS.get(target)
     amplitude = target == 'amplitude'
@@ -3322,9 +3340,18 @@ def _continuous_cc_export(
         _, unit, limit, _ = eq
         low, high = -limit, limit
     binding = next((b for b in slot.bindings if b.name == route.source), None)
+    if not isinstance(binding, processing.ControlBinding):
+        return None
+    channel_pressure = binding.control == pressure_control
+    number = (
+        CHANNEL_PRESSURE_CC if channel_pressure else controllers.get(binding.control)
+    )
     if (
-        not isinstance(binding, processing.ControlBinding)
-        or (number := controllers.get(binding.control)) is None
+        number is None
+        or (
+            channel_pressure
+            and (target not in ('pitch', 'volume') or binding.smoothing)
+        )
         or (
             eq is None
             and target not in ('pitch', 'volume')
@@ -3351,6 +3378,8 @@ def _continuous_cc_export(
     if milliseconds.denominator != 1 or not 0 <= milliseconds <= 65535:
         return None
     candidates = range(4) if len(route.points) == 2 else range(4, 7)
+    if channel_pressure:
+        candidates = range(1)
     for curve in candidates:
         amount = route.points[0 if curve in (2, 3, 6) else -1].amount
         if ratio:
@@ -3378,8 +3407,10 @@ def _continuous_cc_export(
         if depth is not None:
             break
     else:
-        if len(route.points) != 128 or any(
-            p.input != i / 127 for i, p in enumerate(route.points)
+        if (
+            channel_pressure
+            or len(route.points) != 128
+            or any(p.input != i / 127 for i, p in enumerate(route.points))
         ):
             return None
         if ratio:
@@ -3568,6 +3599,7 @@ def _amplitude_lfo_export(
     curves: dict[tuple[float, ...], int],
     lfo_depth_enabled: bool,
     *,
+    pressure_control: str | None,
     allow_zero_rate: bool,
     lfo_inputs: Mapping[str, LfoControlInput],
 ) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
@@ -3596,7 +3628,12 @@ def _amplitude_lfo_export(
             supported.append(route)
             continue
         if cc := _continuous_cc_export(
-            slot, route, controllers, pending_curves, 'volume'
+            slot,
+            route,
+            controllers,
+            pending_curves,
+            'volume',
+            pressure_control=pressure_control,
         ) or _continuous_cc_export(
             slot, route, controllers, pending_curves, 'amplitude'
         ):
@@ -3743,6 +3780,7 @@ def _modulation_opcodes(
     curves: dict[tuple[float, ...], int],
     cc_crossfade_response: CcCrossfadeResponse,
     *,
+    pressure_control: str | None,
     lfo_depth_enabled: bool = False,
     active_lfo_rates: Collection[str] = (),
     lfo_inputs: Mapping[str, LfoControlInput] | None = None,
@@ -3754,6 +3792,7 @@ def _modulation_opcodes(
         controllers,
         bend_control,
         curves,
+        pressure_control=pressure_control,
         allow_zero_rate=f'sfz-{LEGACY_LFO_SOURCES["pitchlfo"]}' in active_lfo_rates,
         lfo_depth_enabled=lfo_depth_enabled,
         lfo_inputs=controllers if lfo_inputs is None else lfo_inputs,
@@ -3765,6 +3804,7 @@ def _modulation_opcodes(
         cc_crossfade_response,
         curves,
         lfo_depth_enabled,
+        pressure_control=pressure_control,
         allow_zero_rate=AMPLFO_REFERENCE in active_lfo_rates,
         lfo_inputs=controllers if lfo_inputs is None else lfo_inputs,
     )
