@@ -61,6 +61,7 @@ from .modulators import (
     FilterLfoResponse,
     LfoResponse,
     accepted_lfo,
+    additive_bounds,
     additive_parameter,
     amplitude_parameter,
     cc_fade_points,
@@ -133,6 +134,7 @@ def compile_instrument(
     pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     volume_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     amplitude_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    pan_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     filter_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
     eq_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
@@ -211,6 +213,8 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ volume CC response: {volume_cc_response}')
     if amplitude_cc_response not in ('diagnose', 'portable_ramp'):
         raise ValueError(f'Unknown SFZ amplitude CC response: {amplitude_cc_response}')
+    if pan_cc_response not in ('diagnose', 'portable_ramp'):
+        raise ValueError(f'Unknown SFZ pan CC response: {pan_cc_response}')
     if filter_cc_response not in ('diagnose', 'portable_ramp'):
         raise ValueError(f'Unknown SFZ filter CC response: {filter_cc_response}')
     if filter_pressure_response not in ('diagnose', 'portable_step'):
@@ -272,6 +276,7 @@ def compile_instrument(
         'pitch': pitch_cc_response,
         'volume': volume_cc_response,
         'amplitude': amplitude_cc_response,
+        'pan': pan_cc_response,
         'cutoff': filter_cc_response,
         'cutoff2': filter_cc_response,
         'resonance': filter_cc_response,
@@ -1300,12 +1305,19 @@ def _slot(
     ):
         processing_values['filters'] = filters
         processing_values['filter_order'] = processing.FilterOrder.after_amplitude
+    pan_target = None
+    if output_channels == ['left', 'right']:
+        if metadata.channels == 1:
+            pan_target = 'pan'
+        elif metadata.channels == 2 and width == 1 and position == 0:
+            pan_target = 'stereo_balance'
     controller_routes = _continuous_cc(
         region.opcodes,
         midi_available,
         live_cc_responses,
         custom_curves,
         {f.name for f in filters},
+        pan_target,
         unimplemented,
     )
     for number, suffix, control in (
@@ -1423,6 +1435,28 @@ def _slot(
     routes: list[modulation.Route] = []
     bindings: list[processing.Binding] = []
     generators: dict[str, envelfo.EnveLFO] = {}
+    if pan_target is not None and (
+        pan_routes := [
+            r for _, r, _ in controller_routes if r.target.parameter == pan_target
+        ]
+    ):
+        base_pan = getattr(slot_processing, pan_target)
+        minimum, maximum = additive_bounds(pan_routes, base_pan)
+        if -1 <= minimum and maximum <= 1:
+            parameters.append(additive_parameter(pan_routes, base_pan))
+        else:
+            available = []
+            for declaration, route, binding in controller_routes:
+                if route.target.parameter == pan_target:
+                    _add_unimplemented(
+                        unimplemented,
+                        declaration,
+                        'Combined SFZ pan CCs require clamping '
+                        'outside -100 to 100 percent',
+                    )
+                else:
+                    available.append((declaration, route, binding))
+            controller_routes = available
     if result := _velocity_modulation(values):
         sources.append(
             modulation.Source(name='velocity', scope='voice', minimum=0, maximum=1)
@@ -2977,6 +3011,7 @@ def _continuous_cc(
     responses: dict[str, Literal['diagnose', 'portable_ramp']],
     custom_curves: dict[int, list[float] | None],
     filters: set[str],
+    pan_target: str | None,
     unimplemented: list[UnimplementedFeature],
 ) -> list[tuple[ParsedOpcode, modulation.Route, processing.ControlBinding]]:
     groups: dict[tuple[str, int], dict[str, ParsedOpcode]] = {}
@@ -2991,6 +3026,7 @@ def _continuous_cc(
     for (target, number), group in sorted(groups.items()):
         ratio = CONTROLLER_RATIOS.get(target)
         amplitude = target == 'amplitude'
+        pan = target == 'pan'
         eq_band, _, eq_field = target.partition('_')
         eq = EQ_FIELDS.get(eq_field)
         if eq is None:
@@ -3019,6 +3055,11 @@ def _continuous_cc(
             reason = f'SFZ {target} CC requires a shared MIDI channel binding request'
         elif not 0 <= number <= 127:
             reason = f'SFZ {target} CC requires a standard 7-bit MIDI controller'
+        elif pan and pan_target is None:
+            reason = (
+                'SFZ pan CC requires left/right output and mono, or stereo '
+                'with identity width and zero output position'
+            )
         elif filter_name is not None and filter_name not in filters:
             reason = f'SFZ {target} CC requires a supported static filter'
         elif not low <= depth <= high:
@@ -3048,7 +3089,7 @@ def _continuous_cc(
             custom_curves.get(curve),
             ratio=ratio,
             step=step,
-            percent=amplitude,
+            percent=amplitude or pan,
         )
         if amplitude and any(p.amount < 0 for p in points):
             _add_unimplemented(
@@ -3062,6 +3103,8 @@ def _continuous_cc(
             address = modulation.Target(
                 name=f'eq-sfz-eq-{eq_band[2:]}', parameter=eq[0]
             )
+        elif pan and pan_target is not None:
+            address = modulation.Target(name='processing', parameter=pan_target)
         elif filter_name is None:
             address = modulation.Target(
                 name='processing',
@@ -3084,6 +3127,8 @@ def _continuous_cc(
                     else modulation.Operation.add,
                     unit=eq[1]
                     if eq is not None
+                    else modulation.Unit.normalized
+                    if pan
                     else modulation.Unit.ratio
                     if ratio or amplitude
                     else modulation.Unit.cents,

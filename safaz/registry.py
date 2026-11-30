@@ -287,6 +287,8 @@ def support_table() -> str:
         'with the same curves and portable controller ramp.',
         '`amplitude_cc_response="portable_ramp"` maps sfizz linear amplitude '
         'CCs with nonnegative gains, including explicit zero depth.',
+        '`pan_cc_response="portable_ramp"` maps pan CCs to mono pan or stereo '
+        'balance where the combined position stays in range.',
         '`filter_cc_response="portable_ramp"` maps live CCs to cutoff and Q '
         'on both supported filters, subject to the combined modulation bounds.',
         '`filter_pressure_response="portable_step"` maps the sfizz opcodes '
@@ -610,7 +612,7 @@ CONTROLLER_CONDITION = re.compile(r'(lo|hi)cc(\d+)')
 CONTROLLER_TRIGGER = re.compile(r'(on_lo|on_hi)cc(\d+)')
 CONTROLLER_CROSSFADE = re.compile(r'(xf(?:in|out)_(?:lo|hi))cc(\d+)')
 CONTINUOUS_CC = re.compile(
-    r'(pitch|tune|volume|gain|amplitude|cutoff[12]?|resonance[12]?|eq[123]_(?:freq|gain|bw))_'
+    r'(pitch|tune|pan|volume|gain|amplitude|cutoff[12]?|resonance[12]?|eq[123]_(?:freq|gain|bw))_'
     r'(oncc|cc|curvecc|smoothcc|stepcc)(\d+)'
 )
 CONTINUOUS_CC_ALIASES = {

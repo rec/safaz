@@ -272,16 +272,24 @@ def _step_levels(
     return levels if valid else None
 
 
+def additive_bounds(routes: list[modulation.Route], base: float) -> tuple[float, float]:
+    return (
+        base + sum(min(0, *(p.amount for p in r.points)) for r in routes),
+        base + sum(max(0, *(p.amount for p in r.points)) for r in routes),
+    )
+
+
 def additive_parameter(
     routes: list[modulation.Route],
     base: float,
 ) -> modulation.Parameter:
+    minimum, maximum = additive_bounds(routes, base)
     return modulation.Parameter(
         target=routes[0].target,
         unit=routes[0].unit,
         scope='voice',
-        minimum=base + sum(min(0, *(p.amount for p in r.points)) for r in routes),
-        maximum=base + sum(max(0, *(p.amount for p in r.points)) for r in routes),
+        minimum=minimum,
+        maximum=maximum,
         default=base,
     )
 
@@ -1141,6 +1149,7 @@ EQ_FIELDS = {
 
 CONTROLLER_DEPTHS = {
     'pitch': (-12000, 12000, 'cents', 120000),
+    'pan': (-200, 200, 'percent', 200),
     'volume': (-144, 48, 'dB', 6000),
     'amplitude': (0, 10000, 'percent', 10000),
     'cutoff': (-12000, 12000, 'cents', 1_000_000),

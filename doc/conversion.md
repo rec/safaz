@@ -608,6 +608,14 @@ interpolates those resolved levels in cents or dB. Export writes the
 effective curve table so re-import preserves both the held levels and the
 portable ramp. Pinned sfizz distributes steps within the render block.
 
+`pan_cc_response="portable_ramp"` maps `pan_onccN` and `pan_ccN` to mono
+pan or stereo balance with a standard left/right output. Stereo regions use
+identity width and zero output position. Depths from −200 to 200 percent add
+to the static pan, and the combined range must stay within −100 to 100 percent.
+CC curves, steps in percent, and per-part smoothing use the same portable
+rules. Held levels agree with pinned sfizz. Export preserves the effective
+curve and smoothing with the MIDI binding.
+
 `filter_cc_response="portable_ramp"` maps `cutoff_onccN`,
 `cutoff2_onccN`, `resonance_onccN`, and `resonance2_onccN` with
 `filter_response="sfizz_rbj"`. Cutoff depths range from −12000 to 12000 cents.

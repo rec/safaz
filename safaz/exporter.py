@@ -2606,10 +2606,17 @@ def _continuous_cc_export(
 ) -> dict[str, str] | None:
     ratio = CONTROLLER_RATIOS.get(target)
     amplitude = target == 'amplitude'
+    percent = amplitude or target == 'pan'
     eq = EQ_FIELDS.get(target.partition('_')[2])
     if eq is None:
         low, high, _, limit = CONTROLLER_DEPTHS[target]
-        unit = modulation.Unit.ratio if ratio or amplitude else modulation.Unit.cents
+        unit = (
+            modulation.Unit.normalized
+            if target == 'pan'
+            else modulation.Unit.ratio
+            if ratio or amplitude
+            else modulation.Unit.cents
+        )
     else:
         _, unit, limit, _ = eq
         low, high = -limit, limit
@@ -2647,7 +2654,7 @@ def _continuous_cc_export(
         amount = route.points[0 if curve in (2, 3, 6) else -1].amount
         if ratio:
             depths = _ratio_amount_candidates(amount, *ratio)
-        elif amplitude:
+        elif percent:
             estimate = amount * 100
             depths = [
                 estimate,
@@ -2662,7 +2669,7 @@ def _continuous_cc_export(
                 for d in depths
                 if (d or amplitude)
                 and low <= d <= high
-                and controller_points(d, curve, ratio=ratio, percent=amplitude)
+                and controller_points(d, curve, ratio=ratio, percent=percent)
                 == route.points
             ),
             None,
@@ -2690,9 +2697,10 @@ def _continuous_cc_export(
                     return None
                 amounts.append(value)
             levels = tuple(amounts)
-        elif amplitude:
+        elif percent:
             levels = tuple(p.amount for p in route.points)
-            if any(not 0 <= v <= limit / 100 for v in levels):
+            minimum = 0.0 if amplitude else -limit / 100
+            if any(not minimum <= v <= limit / 100 for v in levels):
                 return None
         else:
             levels = tuple(p.amount for p in route.points)
@@ -2702,7 +2710,7 @@ def _continuous_cc_export(
         if curve > 255:
             return None
         curves[levels] = curve
-        depth = 100.0 if amplitude else 1.0
+        depth = 100.0 if percent else 1.0
     values = {f'{target}_oncc{number}': _number_text(depth)}
     if curve:
         values[f'{target}_curvecc{number}'] = str(curve)
@@ -2928,6 +2936,37 @@ def _amplitude_lfo_export(
     return values, supported, generators
 
 
+def _pan_cc_export(
+    slot: SampleSlot,
+    controllers: dict[str, int],
+    curves: dict[tuple[float, ...], int],
+) -> tuple[dict[str, str], list[modulation.Route]]:
+    routes = [
+        r
+        for r in slot.modulation.routes
+        if r.target.name == 'processing'
+        and r.target.parameter in ('pan', 'stereo_balance')
+    ]
+    if not routes:
+        return {}, []
+    target = routes[0].target
+    if (
+        any(r.target != target for r in routes)
+        or additive_parameter(routes, getattr(slot.processing, target.parameter))
+        not in slot.modulation.parameters
+    ):
+        return {}, []
+    pending_curves = curves.copy()
+    values: dict[str, str] = {}
+    for route in routes:
+        cc = _continuous_cc_export(slot, route, controllers, pending_curves, 'pan')
+        if cc is None or values.keys() & cc.keys():
+            return {}, []
+        values.update(cc)
+    curves.update(pending_curves)
+    return values, routes
+
+
 def _modulation_opcodes(
     document: SampleInstrumentScore,
     slot: SampleSlot,
@@ -2947,10 +2986,16 @@ def _modulation_opcodes(
     volume, volume_routes, volume_generators = _amplitude_lfo_export(
         document, slot, controllers, cc_crossfade_response, curves
     )
+    pan, pan_routes = _pan_cc_export(slot, controllers, curves)
     generators.update(pitch_generators, volume_generators)
-    result = [Opcode(name=n, value=v) for n, v in (pitch | volume).items()]
+    result = [Opcode(name=n, value=v) for n, v in (pitch | volume | pan).items()]
     for i, curve in enumerate(slot.modulation.routes):
-        if curve in exported_routes or curve in pitch_routes or curve in volume_routes:
+        if (
+            curve in exported_routes
+            or curve in pitch_routes
+            or curve in volume_routes
+            or curve in pan_routes
+        ):
             continue
         if _amplitude_velocity_route(slot, curve):
             supported.append(curve)

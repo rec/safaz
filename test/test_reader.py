@@ -189,6 +189,27 @@ def test_read_sfz_preserves_phase_inversion_with_pan(tmp_path: Path) -> None:
     assert slot.processing.pan == 0.25
 
 
+@pytest.mark.parametrize('spatial', ['width=35', 'position=25'])
+def test_stereo_pan_cc_requires_a_single_spatial_stage(
+    tmp_path: Path, spatial: str
+) -> None:
+    path = tmp_path / 'stereo.sfz'
+    _write_wav(tmp_path / 'stereo.wav', channels=2)
+    path.write_text(f'<region> sample=stereo.wav {spatial} pan_oncc1=25 amp_veltrack=0')
+    result = read(
+        path,
+        pan_cc_response='portable_ramp',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert result.instrument is not None
+    assert result.instrument.body.slots[0].modulation.routes == []
+    assert [d.location.opcode for d in result.unimplemented] == ['pan_oncc1']
+
+
 def test_read_sfz_preserves_end_fade_swap_and_envelope_start(tmp_path: Path) -> None:
     path = tmp_path / 'stereo.sfz'
     _write_wav(tmp_path / 'stereo.wav', channels=2)

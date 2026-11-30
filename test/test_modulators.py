@@ -25,6 +25,7 @@ def compile_modulation(
     pitch_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     volume_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     amplitude_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    pan_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
 ) -> SfzCompileResult:
     return compiler.compile_instrument(
         parser.parse(
@@ -52,6 +53,7 @@ def compile_modulation(
         pitch_cc_response=pitch_cc,
         volume_cc_response=volume_cc,
         amplitude_cc_response=amplitude_cc,
+        pan_cc_response=pan_cc,
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -265,6 +267,23 @@ def test_amplitude_cc_multiplies_volume_gain_and_round_trips(
     )
     assert restored.complete and restored.instrument is not None
     assert restored.instrument.body.slots[0].modulation == slot.modulation
+
+
+def test_pan_cc_diagnoses_combined_saturation_and_keeps_static_pan() -> None:
+    imported = compile_modulation(
+        'pan=50 pan_oncc1=30 pan_oncc2=25 amp_veltrack=0',
+        midi=True,
+        pan_cc='portable_ramp',
+    )
+    assert imported.instrument is not None
+    slot = imported.instrument.body.slots[0]
+    assert slot.processing.pan == 0.5
+    assert slot.modulation.routes == []
+    assert [d.location.opcode for d in imported.unimplemented] == [
+        'pan_oncc1',
+        'pan_oncc2',
+    ]
+    assert all('clamping' in d.reason for d in imported.unimplemented)
 
 
 def test_amplitude_cc_diagnoses_a_curve_that_requires_signed_sample_gain() -> None:

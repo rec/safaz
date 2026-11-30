@@ -97,7 +97,10 @@ claim support.
   live playback. Numbered linear amplitude modulation combines with dB-based
   volume modulation for nonnegative gain, including explicit zero depth.
   Bipolar amplitude modulation needs a portable signed sample-gain contract.
-  Dynamic pan, width, position, and filter gain need playback targets.
+  Live pan CCs use per-frame mono pan or stereo balance in enge, with pinned
+  sfizz held-value qualification. Saturation after summing pan modulators,
+  dynamic width and output position, other spatial modulators, and filter
+  gain remain open.
   Beat clocks and live modifiers remain open.
   Smoothed and stepped bend have a portable wheel-position profile with
   per-part state and snapshot coverage. Stepped held levels match pinned
