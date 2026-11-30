@@ -6,6 +6,9 @@ Opcode names and versions follow sfzformat.com at source revision
 
 import re
 from enum import StrEnum, auto
+from typing import Literal
+
+LfoControlInput = int | Literal['chanaft', 'polyaft']
 
 
 class Support(StrEnum):
@@ -37,14 +40,14 @@ def opcode_support(name: str) -> tuple[Support, str | None, str | None]:
         )
         is not None
     )
-    lfo_cc = lfo_parameter_cc(canonical) is not None
+    lfo_control = lfo_parameter_control(canonical) is not None
     if (
         canonical in PARSABLE_OPCODES
         or CONTROLLER_CONDITION.fullmatch(canonical)
         or CONTROLLER_TRIGGER.fullmatch(canonical)
         or CONTROLLER_CROSSFADE.fullmatch(canonical)
         or continuous_cc
-        or lfo_cc
+        or lfo_control
         or _numbered_lfo_option(canonical)
         or _flex_envelope_option(canonical)
         or EQUALIZER_BAND.fullmatch(canonical)
@@ -62,7 +65,7 @@ def opcode_support(name: str) -> tuple[Support, str | None, str | None]:
             return Support.ambiguous, version, category
         if (
             canonical in CONDITIONAL_BINDING_OPCODES
-            or lfo_cc
+            or lfo_control
             or CONTROLLER_TRIGGER.fullmatch(canonical)
             or CONTROLLER_CROSSFADE.fullmatch(canonical)
             or continuous_cc
@@ -95,8 +98,18 @@ def header_support(name: str) -> Support:
     return HEADERS.get(name, Support.vendor_extension)
 
 
-def lfo_parameter_cc(name: str) -> tuple[str, str, str, int] | None:
-    """Identify a supported LFO controller spelling, including legacy aliases."""
+def lfo_parameter_control(name: str) -> tuple[str, str, str, LfoControlInput] | None:
+    """Identify supported LFO controls, including legacy aliases and pressure."""
+    if match := LEGACY_LFO_PRESSURE.fullmatch(name):
+        prefix, field, pressure = match.groups()
+        if field == 'freq' or prefix == 'amplfo':
+            return (
+                prefix,
+                field,
+                'amount',
+                'chanaft' if pressure == 'chanaft' else 'polyaft',
+            )
+        return None
     if match := LFO_PARAMETER_CC.fullmatch(name):
         prefix, field, kind, controller = match.groups()
     elif match := LEGACY_LFO_PARAMETER_ALIAS.fullmatch(name):
@@ -105,7 +118,7 @@ def lfo_parameter_cc(name: str) -> tuple[str, str, str, int] | None:
     else:
         return None
     if field == 'freq' or prefix == 'amplfo':
-        return prefix, field, kind, int(controller)
+        return prefix, field, 'amount' if kind == 'oncc' else kind, int(controller)
     return None
 
 
@@ -289,13 +302,15 @@ def support_table() -> str:
         '`lfo_rate_response="portable_step"` maps plain frequency CCs for '
         'supported numbered and legacy single-wave LFOs without delay or fade. '
         'Legacy LFOs accept `freqccK` aliases and can start from a zero or omitted '
-        'base frequency when a plain CC can advance the oscillator. '
-        'It adds normalized MIDI CC values in Hz, with nonnegative rate bounds '
+        'base frequency when a supported control can advance the oscillator. '
+        'Legacy `freqchanaft` and `freqpolyaft` add part and key pressure in Hz '
+        'alongside plain CCs, with nonnegative rate bounds '
         'and event-timed steps. Export with the same profile preserves the rate '
         'routes. Pinned sfizz interpolates controls within its render block.',
         '',
         '`lfo_depth_response="portable_step"` maps plain `amplfo_depth_onccK` '
-        'and legacy `amplfo_depthccK` for a single zero-centered wave, without '
+        'and legacy `amplfo_depthccK`, `amplfo_depthchanaft`, and '
+        '`amplfo_depthpolyaft` for a single zero-centered wave, without '
         'delay or fade. It applies additive event-timed dB changes within '
         'one side of zero, including a zero base depth, and exports the '
         'same dB amounts.',
@@ -1135,6 +1150,9 @@ LFO_PARAMETER_CC = re.compile(
     r'(lfo\d+|amplfo|pitchlfo|fillfo)_(freq|depth)_(oncc|curvecc|stepcc|smoothcc)(\d+)'
 )
 LEGACY_LFO_PARAMETER_ALIAS = re.compile(r'(amplfo|pitchlfo|fillfo)_(freq|depth)cc(\d+)')
+LEGACY_LFO_PRESSURE = re.compile(
+    r'(amplfo|pitchlfo|fillfo)_(freq|depth)(chanaft|polyaft)'
+)
 NUMBERED_LFO = re.compile(
     r'lfo(\d+)_(freq\w*|phase\w*|delay\w*|fade\w*|wave\d*|pitch\w*|volume\w*|pan\w*|'
     r'cutoff\w*|resonance\w*|amplitude\w*|'

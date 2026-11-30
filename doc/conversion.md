@@ -316,27 +316,32 @@ With a shared MIDI binding, `lfo_rate_response="portable_step"` imports plain
 `fillfo_freq_onccK` as live rates in Hz. It accepts one supported
 deterministic wave without delay or fade. Each CC adds its normalized value
 times an amount from −100 to +100 Hz to the base rate. Every reachable rate
-must be nonnegative. Legacy LFOs may omit the base rate or set it to zero
-when a plain CC can advance the oscillator. With no such control, a
-zero-base legacy LFO keeps its existing static behavior. A zero effective
+must be nonnegative. Legacy LFOs also accept `freqchanaft` and `freqpolyaft`
+on the `amplfo`, `pitchlfo`, and `fillfo` prefixes. Channel pressure follows
+the MIDI part, and polyphonic pressure follows the triggering part and key.
+Both start at zero and can combine with plain CCs. Legacy LFOs may omit the
+base rate or set it to zero when a supported control can advance the oscillator.
+With no such control, a zero-base legacy LFO keeps its existing static
+behavior. A zero effective
 rate holds the reached phase, and event-timed changes advance from that
 phase at the new rate.
 Pinned sfizz uses the same held-value equation and interpolates incoming
 control values within its render block. The legacy `freqccK` spelling is
 accepted on import. Export with the same profile writes `freq_onccK`.
-Pressure, CC curves, smoothing, quantization, and complex or timed waveforms
+CC curves, smoothing, quantization, and complex or timed waveforms
 retain diagnostics.
 
-`lfo_depth_response="portable_step"` imports `amplfo_depth_onccK` and its
-legacy alias `amplfo_depthccK` with a shared MIDI binding. Each CC adds its
-normalized value times an amount from −144 to +48 dB to the authored depth.
+`lfo_depth_response="portable_step"` imports `amplfo_depth_onccK`, its legacy
+alias `amplfo_depthccK`, and `amplfo_depthchanaft` and `amplfo_depthpolyaft`
+with a shared MIDI binding. Each control adds its normalized value times
+an amount from −144 to +48 dB to the authored depth.
 Omitted depth starts at zero. The entire reachable interval must lie on one
 side of zero, including zero, and fit a finite gain ratio basis. This profile
-uses the selected zero-centered wave without delay or fade. A CC changes
+uses the selected zero-centered wave without delay or fade. A control changes
 the amount of volume modulation at its event frame and preserves the
-oscillator phase. Rate and depth CCs can share the oscillator. Export with the
-same profile preserves the dB amounts. Depths that cross zero, destination-
-specific numbered depth, pressure, CC curves, smoothing, and quantization
+oscillator phase. Rate and depth controls can share the oscillator. Export
+with the same profile preserves the dB amounts. Depths that cross zero, destination-
+specific numbered depth, CC curves, smoothing, and quantization
 retain diagnostics.
 
 `lfoN_amplitude` uses the same amplitude response profiles and takes a depth

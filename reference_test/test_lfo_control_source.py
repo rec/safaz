@@ -7,7 +7,7 @@ import pytest
 import soundfile
 from enge.performance import MidiConverter
 from enge.sample_instrument import OfflineSampler, prepare
-from middy.messages import ControlChange, NoteOn
+from middy.messages import ChannelPressure, ControlChange, NoteOn, PolyPressure
 from ufor.interface import ScoreReference
 from ufor.samples import trace
 
@@ -50,8 +50,26 @@ def test_sfizz_held_cc_adds_to_lfo_frequency_and_volume_depth(
         rate * (int(not zero_origin) + rate_cc / 127),
         2 + 4 * depth_cc / 127,
     )
-    if not zero_origin:
-        return
+    if zero_origin:
+        _assert_portable_held_gain(
+            sfz,
+            source,
+            onset,
+            reference,
+            [
+                ControlChange(channel=1, controller=20, value=rate_cc),
+                ControlChange(channel=1, controller=21, value=depth_cc),
+            ],
+        )
+
+
+def _assert_portable_held_gain(
+    sfz: Path,
+    source: np.ndarray,
+    onset: int,
+    reference: np.ndarray,
+    controls: list[ChannelPressure | ControlChange | PolyPressure],
+) -> None:
     result = read(
         sfz,
         amplitude_lfo_response='sfizz_waveforms',
@@ -71,11 +89,10 @@ def test_sfizz_held_cc_adds_to_lfo_frequency_and_volume_depth(
         source='keys', binding=result.binding, instrument=document
     )
     events = [
-        *converter.feed(
-            ControlChange(channel=1, controller=20, value=rate_cc), tick=0, ordinal=0
-        ),
-        *converter.feed(
-            ControlChange(channel=1, controller=21, value=depth_cc), tick=0, ordinal=1
+        *(
+            e
+            for i, m in enumerate(controls)
+            for e in converter.feed(m, tick=0, ordinal=i)
         ),
         *converter.feed(
             NoteOn(channel=1, note=60, velocity=127), tick=onset, ordinal=0
@@ -86,7 +103,7 @@ def test_sfizz_held_cc_adds_to_lfo_frequency_and_volume_depth(
     for backend in ('numpy', 'native'):
         rendered = OfflineSampler(prepared, backend).advance(actions, 0, harness.RATE)
         soundfile.write(
-            folder / f'{backend}.wav', rendered, harness.RATE, subtype='FLOAT'
+            sfz.parent / f'{backend}.wav', rendered, harness.RATE, subtype='FLOAT'
         )
         np.testing.assert_allclose(
             rendered[onset : onset + len(reference), 0] / rendered[onset, 0],
@@ -115,7 +132,7 @@ def test_sfizz_held_pressure_adds_to_legacy_lfo_frequency_and_volume_depth(
         if suffix == 'chanaft'
         else f'0 k 60 {pressure}\n0 k 61 {127 - pressure}\n'
     )
-    _assert_held_gain(
+    sfz, source, onset, reference = _assert_held_gain(
         probe,
         folder,
         f'amplfo_wave=0 amplfo_freq={rate} amplfo_freq{suffix}={rate} '
@@ -123,6 +140,18 @@ def test_sfizz_held_pressure_adds_to_legacy_lfo_frequency_and_volume_depth(
         event,
         rate * (1 + pressure / 127),
         2 + 4 * pressure / 127,
+    )
+    _assert_portable_held_gain(
+        sfz,
+        source,
+        onset,
+        reference,
+        [ChannelPressure(channel=1, pressure=pressure)]
+        if suffix == 'chanaft'
+        else [
+            PolyPressure(channel=1, note=60, pressure=pressure),
+            PolyPressure(channel=1, note=61, pressure=127 - pressure),
+        ],
     )
 
 

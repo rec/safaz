@@ -100,7 +100,7 @@ from .registry import (
     INITIAL_CONTROLLER,
     NUMBERED_EQ_FIELDS,
     OPCODE_ALIASES,
-    lfo_parameter_cc,
+    lfo_parameter_control,
 )
 from .release import (
     FAST_RELEASE_TIME_CONSTANT,
@@ -325,8 +325,9 @@ def compile_instrument(
         m[3]
         for r in source.regions
         for d in r.opcodes
-        if (m := lfo_parameter_cc(d.opcode))
-        and m[2] == 'oncc'
+        if (m := lfo_parameter_control(d.opcode))
+        and m[2] == 'amount'
+        and isinstance(m[3], int)
         and m[3] <= 127
         and (lfo_rate_response if m[1] == 'freq' else lfo_depth_response)
         == 'portable_step'
@@ -1812,7 +1813,7 @@ def _slot(
     has_depth_cc = any(
         m[:2] == ('amplfo', 'depth')
         for d in region.opcodes
-        if (m := lfo_parameter_cc(d.opcode))
+        if (m := lfo_parameter_control(d.opcode))
     )
     for prefix, source, response, limit in (
         ('pitchlfo', 'pitch-lfo', pitch_lfo_response, 1200),

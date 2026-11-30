@@ -149,6 +149,7 @@ def test_amplfo_depth_cc_round_trips_with_live_rate(
     [
         ('amplfo_depth_oncc20=-4', 'side of zero'),
         ('amplfo_depth_oncc20=-1.25 amplfo_depth_oncc21=-1.25', 'side of zero'),
+        ('amplfo_depthchanaft=-1.25 amplfo_depth_oncc21=-1.25', 'side of zero'),
         ('amplfo_wave=3 amplfo_depth_oncc20=4', 'zero-centered'),
         ('amplfo_delay=1 amplfo_depth_oncc20=4', 'without delay or fade'),
         ('amplfo_depth_oncc20=4 amplfo_depth_stepcc20=1', 'no curve'),
@@ -281,6 +282,101 @@ def test_zero_base_lfo_rate_export_diagnoses_native_clamping() -> None:
     )
     assert not exported.complete
     assert 'amplfo_freq_oncc20=' not in exported.contents
+
+
+@pytest.mark.parametrize(
+    ('suffix', 'scope', 'control'),
+    [('chanaft', 'part', 'channel-pressure'), ('polyaft', 'trigger', 'key-pressure')],
+)
+def test_amplfo_pressure_and_cc_controls_round_trip(
+    suffix: str, scope: str, control: str
+) -> None:
+    result = _compile(
+        '<region> sample=a.wav amplfo_wave=0 amplfo_depth=-2 '
+        f'amplfo_freq{suffix}=4 amplfo_depth{suffix}=-4 '
+        'amplfo_freq_oncc20=8 amplfo_depth_oncc20=-2',
+        profile='portable_step',
+        depth_profile='portable_step',
+    )
+    assert result.complete and result.instrument and result.binding, (
+        result.unimplemented
+    )
+    midi = result.binding.body.midi[0]
+    assert midi.channel_pressure == (
+        'channel-pressure' if suffix == 'chanaft' else None
+    )
+    assert midi.polyphonic_pressure == (suffix == 'polyaft')
+    assert result.instrument.body.settings.key_pressure_control == (
+        'key-pressure' if suffix == 'polyaft' else None
+    )
+    slot = result.instrument.body.slots[0]
+    for parameter, maximum in [('rate', 12), ('depth', 1)]:
+        item = next(
+            p for p in slot.modulation.parameters if p.target.parameter == parameter
+        )
+        assert item.maximum == maximum
+        binding = next(
+            b
+            for b in slot.bindings
+            if isinstance(b, processing.ControlBinding)
+            and b.control == control
+            and parameter in b.name
+        )
+        assert not binding.smoothing
+        assert (
+            modulation.Source(name=binding.name, scope=scope, minimum=0, maximum=1)
+            in slot.modulation.sources
+        )
+    output = exporter.write(
+        result.instrument,
+        midi_binding=result.binding,
+        lfo_rate_response='portable_step',
+        lfo_depth_response='portable_step',
+    )
+    assert output.complete, output.unimplemented
+    assert f'amplfo_freq{suffix}=4' in output.contents
+    assert f'amplfo_depth{suffix}=-4' in output.contents
+    restored = _compile(
+        output.contents, profile='portable_step', depth_profile='portable_step'
+    )
+    assert restored.complete and restored.instrument and restored.binding
+    assert restored.instrument.body == result.instrument.body
+    assert restored.binding.body == result.binding.body
+
+
+@pytest.mark.parametrize('pressure', ['chanaft', 'polyaft'])
+@pytest.mark.parametrize(
+    ('prefix', 'setup'),
+    [('pitchlfo', ''), ('fillfo', 'cutoff=2500 fil_type=lpf_2p')],
+)
+def test_pitch_and_filter_lfo_pressure_rates_round_trip(
+    pressure: str, prefix: str, setup: str
+) -> None:
+    result = _compile(
+        f'<region> sample=a.wav {prefix}_freq=12 {prefix}_wave=0 {prefix}_depth=3 '
+        f'{prefix}_freq{pressure}=-4 {setup}',
+        profile='portable_step',
+    )
+    assert result.complete and result.instrument and result.binding, (
+        result.unimplemented
+    )
+    parameter = next(
+        p
+        for p in result.instrument.body.slots[0].modulation.parameters
+        if p.target.parameter == 'rate'
+    )
+    assert (parameter.minimum, parameter.maximum, parameter.default) == (8, 12, 12)
+    output = exporter.write(
+        result.instrument,
+        midi_binding=result.binding,
+        lfo_rate_response='portable_step',
+    )
+    assert output.complete, output.unimplemented
+    assert f'{prefix}_freq{pressure}=-4' in output.contents
+    restored = _compile(output.contents, profile='portable_step')
+    assert restored.complete and restored.instrument and restored.binding
+    assert restored.instrument.body == result.instrument.body
+    assert restored.binding.body == result.binding.body
 
 
 @pytest.mark.parametrize(

@@ -98,10 +98,8 @@ claim support.
   and polyphonic pressure on both cutoffs. The keyed modulation follows
   its part and key through onset, release, and snapshot restore.
   Held sfizz probes verify additive rate and volume depth from MIDI CCs for
-  legacy amplitude LFOs and numbered volume LFOs. Held channel and per-key
-  pressure probes also verify additive legacy amplitude LFO rate and depth,
-  including key isolation. Import and export for pressure-driven LFOs and
-  matching sfizz's within-block interpolation remain open. Numbered depth
+  legacy amplitude LFOs and numbered volume LFOs. Matching sfizz's
+  within-block pressure interpolation remains open. Numbered depth
   controls apply per destination and need to preserve other oscillator routes.
   Additional controller destinations need verified endpoints, defaults
   and inheritance.
@@ -116,14 +114,17 @@ claim support.
   Numbered and legacy volume MIDI fixtures verify event-timed rate changes,
   zero-rate phase hold and resume, and snapshot restore across block
   partitions in both enge offline backends. Legacy oscillators accept
-  zero or omitted base rates when a plain CC can advance phase. CC curves,
+  zero or omitted base rates when a supported control can advance phase.
+  Legacy channel and key pressure add to frequency alongside plain CCs.
+  Both offline enge backends match pinned sfizz on held legacy amplifier
+  rate and depth, including isolation from pressure on another key. CC curves,
   smoothing, and player-specific interpolation need explicit mappings.
-  Plain `amplfo` depth
-  CCs have an event-step profile with a zero-centered wave, including zero
-  base depth and negative-only intervals. Both offline backends verify
+  Plain `amplfo` depth CCs and pressure have an event-step profile for a
+  zero-centered wave, including zero base depth and negative-only intervals.
+  Both offline backends verify
   independent rate and depth controls through a phase hold and snapshot
-  restore. Depths crossing zero, pressure, and per-destination numbered
-  depth still need portable mappings.
+  restore. Depths crossing zero, legacy pitch and filter depth controls, and
+  per-destination numbered depth still need portable mappings.
   Up to eight deterministic subwaves combine with per-wave frequency ratios,
   output scales and offsets before the shared delay and fade. A pinned sfizz
   fixture checks a static sum above unity against both enge backends. A second

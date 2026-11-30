@@ -25,7 +25,8 @@ from .registry import (
     NUMBERED_EQ_FIELDS,
     NUMBERED_LFO,
     NUMBERED_LFO_FIELDS,
-    lfo_parameter_cc,
+    LfoControlInput,
+    lfo_parameter_control,
 )
 
 LfoResponse = Literal[
@@ -42,7 +43,7 @@ CcCrossfadeResponse = Literal['diagnose', 'portable_ramp', 'sfizz_endpoints']
 EqLfoResponse = Literal['diagnose', 'sfizz_waveforms', 'portable_seeded']
 LfoRateResponse = Literal['diagnose', 'portable_step']
 LfoDepthResponse = Literal['diagnose', 'portable_step']
-LfoRateControls = dict[str, list[tuple[int, ParsedOpcode, float]]]
+LfoRateControls = dict[str, list[tuple[LfoControlInput, ParsedOpcode, float]]]
 LEGACY_LFO_SOURCES = {
     'amplfo': 'amplitude-lfo',
     'pitchlfo': 'pitch-lfo',
@@ -104,7 +105,7 @@ def numbered_lfos(
     step_groups: dict[int, list[tuple[str, ParsedOpcode]]] = {}
     for declaration in declarations:
         if match := NUMBERED_LFO.fullmatch(declaration.opcode):
-            if lfo_parameter_cc(declaration.opcode) is not None:
+            if lfo_parameter_control(declaration.opcode) is not None:
                 continue
             number = int(match[1])
             field = {
@@ -276,10 +277,14 @@ def numbered_lfos(
     return result
 
 
-def lfo_cc_route(
-    reference: str, field: Literal['rate', 'depth'], controller: int, amount: float
+def lfo_control_route(
+    reference: str,
+    field: Literal['rate', 'depth'],
+    controller: LfoControlInput,
+    amount: float,
 ) -> modulation.Route:
-    name = f'{reference}-{field}-cc-{controller}'
+    suffix = f'cc-{controller}' if isinstance(controller, int) else controller
+    name = f'{reference}-{field}-{suffix}'
     return modulation.Route(
         name=name,
         source=name,
@@ -300,9 +305,9 @@ def lfo_rate_controls(
     output_rate: float,
     unimplemented: list[UnimplementedFeature],
 ) -> LfoRateControls:
-    groups: dict[str, dict[tuple[int, str], ParsedOpcode]] = {}
+    groups: dict[str, dict[tuple[LfoControlInput, str], ParsedOpcode]] = {}
     for declaration in declarations:
-        if (match := lfo_parameter_cc(declaration.opcode)) and match[1] == 'freq':
+        if (match := lfo_parameter_control(declaration.opcode)) and match[1] == 'freq':
             prefix, _, kind, controller = match
             source = LEGACY_LFO_SOURCES.get(prefix)
             reference = f'sfz-{source}' if source else f'numbered-lfo-{int(prefix[3:])}'
@@ -320,7 +325,7 @@ def lfo_rate_controls(
             for declaration in group.values():
                 _add_unimplemented(unimplemented, declaration, reason)
             continue
-        if plain := _plain_lfo_ccs(group, 'LFO rate', -100, 100, unimplemented):
+        if plain := _plain_lfo_controls(group, 'LFO rate', -100, 100, unimplemented):
             admitted[reference] = plain
     return admitted
 
@@ -328,7 +333,7 @@ def lfo_rate_controls(
 def legacy_lfo_can_start_from_zero(
     prefix: str, wave: int | None, controls: LfoRateControls, values: dict[str, str]
 ) -> bool:
-    """Admit zero base rate only with a plain CC that can advance a direct wave."""
+    """Admit zero base rate when a supported control can advance a direct wave."""
     if not (wave in TRIANGLE_WIDTHS or wave in PULSE_WIDTHS):
         return False
     rates = controls.get(f'sfz-{LEGACY_LFO_SOURCES[prefix]}')
@@ -372,7 +377,9 @@ def lfo_rate_modulation(
                 _add_unimplemented(unimplemented, declaration, reason)
             continue
         assert isinstance(body.rate, Fraction)
-        group_routes = [lfo_cc_route(reference, 'rate', n, a) for n, _, a in admitted]
+        group_routes = [
+            lfo_control_route(reference, 'rate', n, a) for n, _, a in admitted
+        ]
         minimum, maximum = additive_bounds(group_routes, float(body.rate))
         if minimum < 0:
             for _, declaration, _ in admitted:
@@ -394,7 +401,7 @@ def lfo_rate_modulation(
         )
         routes.extend(group_routes)
         for (controller, _, _), route in zip(admitted, group_routes, strict=True):
-            source, binding = _lfo_cc_source(route, controller)
+            source, binding = _lfo_control_source(route, controller)
             sources.append(source)
             bindings.append(binding)
     return modulation.Modulation(
@@ -441,7 +448,7 @@ def amplfo_depth_modulation(
     group = {
         (m[3], m[2]): d
         for d in declarations
-        if (m := lfo_parameter_cc(d.opcode)) and m[:2] == ('amplfo', 'depth')
+        if (m := lfo_parameter_control(d.opcode)) and m[:2] == ('amplfo', 'depth')
     }
     if not group:
         return None
@@ -465,7 +472,9 @@ def amplfo_depth_modulation(
         for declaration in group.values():
             _add_unimplemented(unimplemented, declaration, reason)
         return None
-    admitted = _plain_lfo_ccs(group, 'amplifier LFO depth', -144, 48, unimplemented)
+    admitted = _plain_lfo_controls(
+        group, 'amplifier LFO depth', -144, 48, unimplemented
+    )
     if not admitted:
         return None
     scale = amplfo_depth_scale(base, [a for _, _, a in admitted])
@@ -489,13 +498,13 @@ def amplfo_depth_modulation(
             )
         return None
     routes = [
-        lfo_cc_route(AMPLFO_REFERENCE, 'depth', c, n)
+        lfo_control_route(AMPLFO_REFERENCE, 'depth', c, n)
         for n, (c, _, _) in zip(normalized, admitted, strict=True)
     ]
     sources: list[modulation.Source] = []
     bindings: list[ControlBinding] = []
     for (controller, _, _), route in zip(admitted, routes, strict=True):
-        source, binding = _lfo_cc_source(route, controller)
+        source, binding = _lfo_control_source(route, controller)
         sources.append(source)
         bindings.append(binding)
     return (
@@ -509,17 +518,17 @@ def amplfo_depth_modulation(
     )
 
 
-def _plain_lfo_ccs(
-    group: dict[tuple[int, str], ParsedOpcode],
+def _plain_lfo_controls(
+    group: dict[tuple[LfoControlInput, str], ParsedOpcode],
     feature: str,
     minimum: int,
     maximum: int,
     unimplemented: list[UnimplementedFeature],
-) -> list[tuple[int, ParsedOpcode, float]]:
-    modified = {n for n, kind in group if kind != 'oncc'}
-    admitted: list[tuple[int, ParsedOpcode, float]] = []
+) -> list[tuple[LfoControlInput, ParsedOpcode, float]]:
+    modified = {n for n, kind in group if kind != 'amount'}
+    admitted: list[tuple[LfoControlInput, ParsedOpcode, float]] = []
     for (controller, _), declaration in group.items():
-        if controller > 127:
+        if isinstance(controller, int) and controller > 127:
             _add_unimplemented(
                 unimplemented, declaration, f'SFZ {feature} CC must be 0 to 127'
             )
@@ -535,14 +544,23 @@ def _plain_lfo_ccs(
     return admitted
 
 
-def _lfo_cc_source(
-    route: modulation.Route, controller: int
+def _lfo_control_source(
+    route: modulation.Route, controller: LfoControlInput
 ) -> tuple[modulation.Source, ControlBinding]:
+    if isinstance(controller, int):
+        control = 'sustain' if controller == 64 else f'cc-{controller}'
+    else:
+        control = 'channel-pressure' if controller == 'chanaft' else 'key-pressure'
     return (
-        modulation.Source(name=route.source, scope='part', minimum=0, maximum=1),
+        modulation.Source(
+            name=route.source,
+            scope='trigger' if controller == 'polyaft' else 'part',
+            minimum=0,
+            maximum=1,
+        ),
         ControlBinding(
             name=route.source,
-            control='sustain' if controller == 64 else f'cc-{controller}',
+            control=control,
             smoothing=0,
         ),
     )
