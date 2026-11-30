@@ -355,25 +355,24 @@ def test_amplitude_cc_multiplies_volume_gain_and_round_trips(
     assert restored.instrument.body.slots[0].modulation == slot.modulation
 
 
-def test_pan_cc_diagnoses_combined_saturation_and_keeps_static_pan() -> None:
+def test_pan_cc_retains_the_range_before_saturation() -> None:
     imported = compile_modulation(
         'pan=50 pan_oncc1=30 pan_oncc2=25 amp_veltrack=0',
         midi=True,
         pan_cc='portable_ramp',
     )
-    assert imported.instrument is not None
+    assert imported.complete and imported.instrument is not None
     slot = imported.instrument.body.slots[0]
     assert slot.processing.pan == 0.5
-    assert slot.modulation.routes == []
-    assert [d.location.opcode for d in imported.unimplemented] == [
-        'pan_oncc1',
-        'pan_oncc2',
+    assert [r.source for r in slot.modulation.routes] == [
+        'pan-cc-1',
+        'pan-cc-2',
     ]
-    assert all('clamping' in d.reason for d in imported.unimplemented)
+    assert slot.modulation.parameters[0].maximum == pytest.approx(1.05)
 
 
 @pytest.mark.parametrize('depth', [30, 40])
-def test_numbered_pan_lfo_checks_the_combined_range_and_shares_pitch_generator(
+def test_numbered_pan_lfo_shares_pitch_generator_through_saturation(
     depth: int,
 ) -> None:
     original = compile_modulation(
@@ -384,34 +383,26 @@ def test_numbered_pan_lfo_checks_the_combined_range_and_shares_pitch_generator(
         pan_cc='portable_ramp',
         pan_lfo='sfizz_waveforms',
     )
-    assert original.instrument is not None
+    assert original.complete and original.instrument is not None
     slot = original.instrument.body.slots[0]
     assert list(slot.envelfos) == ['numbered-lfo-1']
     targets = [r.target.parameter for r in slot.modulation.routes]
-    if depth == 40:
-        assert targets == ['tuning_cents']
-        assert {d.location.opcode for d in original.unimplemented} == {
-            'pan_oncc1',
-            'lfo1_pan',
-        }
-    else:
-        assert original.complete
-        assert targets.count('pan') == 2 and 'tuning_cents' in targets
-        exported = exporter.write(original.instrument, midi_binding=original.binding)
-        assert exported.complete, exported.unimplemented
-        restored = compile_modulation(
-            exported.contents,
-            document=True,
-            midi=True,
-            pitch='sfizz_waveforms',
-            pan_cc='portable_ramp',
-            pan_lfo='sfizz_waveforms',
-        )
-        assert restored.complete and restored.instrument is not None
-        assert restored.instrument.body.slots[0].modulation == slot.modulation
+    assert targets.count('pan') == 2 and 'tuning_cents' in targets
+    exported = exporter.write(original.instrument, midi_binding=original.binding)
+    assert exported.complete, exported.unimplemented
+    restored = compile_modulation(
+        exported.contents,
+        document=True,
+        midi=True,
+        pitch='sfizz_waveforms',
+        pan_cc='portable_ramp',
+        pan_lfo='sfizz_waveforms',
+    )
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[0].modulation == slot.modulation
 
 
-def test_flexible_pan_envelope_shares_the_range_check_and_preserves_pitch() -> None:
+def test_flexible_pan_envelope_contributes_to_saturation_and_preserves_pitch() -> None:
     result = compile_modulation(
         'pan=40 pan_oncc1=25 lfo1_freq=8 lfo1_pan=20 '
         'eg1_pan=20 eg1_pitch=100 eg1_time0=0.1 eg1_level0=1 '
@@ -421,15 +412,11 @@ def test_flexible_pan_envelope_shares_the_range_check_and_preserves_pitch() -> N
         pan_lfo='sfizz_waveforms',
         flex_envelope='portable_linear',
     )
-    assert result.instrument is not None
+    assert result.complete and result.instrument is not None
     slot = result.instrument.body.slots[0]
-    assert list(slot.envelfos) == ['flex-envelope-1']
-    assert [r.target.parameter for r in slot.modulation.routes] == ['tuning_cents']
-    assert {d.location.opcode for d in result.unimplemented} == {
-        'pan_oncc1',
-        'lfo1_pan',
-        'eg1_pan',
-    }
+    assert set(slot.envelfos) == {'flex-envelope-1', 'numbered-lfo-1'}
+    targets = [r.target.parameter for r in slot.modulation.routes]
+    assert targets.count('pan') == 3 and 'tuning_cents' in targets
 
 
 def test_numbered_pan_sample_hold_round_trips_with_the_seeded_profile() -> None:

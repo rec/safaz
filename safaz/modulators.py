@@ -405,6 +405,7 @@ def _fixed_beat_rate(
             'cutoff2',
             'resonance',
             'resonance2',
+            *NUMBERED_EQ_FIELDS,
         ):
             continue
         if name in ('delay', 'fade'):
@@ -419,7 +420,7 @@ def _fixed_beat_rate(
             _add_unimplemented(
                 unimplemented,
                 declaration,
-                'SFZ beat LFO supports fixed pitch, volume, pan and filter depths '
+                'SFZ beat LFO supports fixed pitch, volume, pan, filter and EQ depths '
                 'on one untimed wave',
             )
         return None

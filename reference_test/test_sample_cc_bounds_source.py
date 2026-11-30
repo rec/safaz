@@ -6,6 +6,20 @@ import harness
 import numpy as np
 import pytest
 import soundfile
+from enge.live import NativeLiveEngine
+from enge.performance import MidiConverter
+from enge.sample_instrument import (
+    OfflineSampler,
+    PersistentSampler,
+    SamplerSnapshot,
+    prepare,
+)
+from middy.messages import ControlChange, NoteOn
+from ufor.interface import ScoreReference
+from ufor.samples.trace import prepare as prepare_trace
+
+from safaz.model import SfzMidiBindingRequest
+from safaz.reader import read
 
 
 @pytest.mark.parametrize(
@@ -92,6 +106,123 @@ def test_sample_offset_and_end_ccs_are_captured_per_note_in_source_frames(
             target / target[0],
             rtol=0,
             atol=1e-6,
+        )
+
+    _verify_portable_playback(
+        dynamic,
+        actual,
+        captures,
+        (onset, change, retrigger),
+        first_cc,
+        next_cc,
+        reverse=direction == 'reverse',
+    )
+
+
+def _verify_portable_playback(
+    sfz: Path,
+    pinned: np.ndarray,
+    captures: list[tuple[int, int]],
+    event_ticks: tuple[int, int, int],
+    first_cc: int,
+    next_cc: int,
+    *,
+    reverse: bool,
+) -> None:
+    compiled = read(
+        sfz,
+        sample_window_response='portable_onset',
+        reverse_coordinates='sfizz_stream',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert compiled.complete and compiled.instrument and compiled.binding, (
+        compiled.unimplemented
+    )
+    document = compiled.instrument
+    converter = MidiConverter(
+        source='bounds', binding=compiled.binding, instrument=document
+    )
+    onset, change, retrigger = event_ticks
+    events = [
+        e
+        for tick, ordinal, message in (
+            (0, 0, ControlChange(channel=1, controller=21, value=first_cc)),
+            (0, 1, ControlChange(channel=1, controller=22, value=first_cc)),
+            (onset, 0, NoteOn(channel=1, note=60, velocity=127)),
+            (change, 0, ControlChange(channel=1, controller=21, value=next_cc)),
+            (change, 1, ControlChange(channel=1, controller=22, value=next_cc)),
+            (retrigger, 0, NoteOn(channel=1, note=60, velocity=127)),
+        )
+        for e in converter.feed(message, tick=tick, ordinal=ordinal)
+    ]
+    actions = prepare_trace(document.body, events, seed=0).actions
+    source, rate = soundfile.read(sfz.parent / 'source.wav', always_2d=True)
+    prepared = prepare(document, {document.assets[0].name: source})
+    split = change + 137
+    head = [a for a in actions if a.tick < split]
+    tail = [a for a in actions if a.tick >= split]
+
+    for backend in ('numpy', 'native'):
+        full = OfflineSampler(prepared, backend).advance(actions, 0, rate)
+        renderer = OfflineSampler(prepared, backend)
+        first = renderer.advance(head, 0, split)
+        saved = SamplerSnapshot.model_validate_json(
+            renderer.snapshot().model_dump_json()
+        )
+        renderer = OfflineSampler(prepared, backend)
+        renderer.restore(saved)
+        restored = np.concatenate((first, renderer.advance(tail, split, rate)))
+        np.testing.assert_array_equal(restored, full)
+        _assert_portable_window(
+            full, source, pinned, captures, (onset, retrigger), reverse
+        )
+        soundfile.write(sfz.parent / f'{backend}.wav', full, rate, subtype='FLOAT')
+
+    live = NativeLiveEngine({'sampler': PersistentSampler(prepared, voices=2)}, rate)
+    rendered = np.empty_like(full)
+    live.advance_into({'sampler': head}, [], 0, split, rendered[:split])
+    snapshot = live.snapshot()
+    live.advance_into({'sampler': tail}, [], split, rate, rendered[split:])
+    np.testing.assert_allclose(rendered, full, rtol=0, atol=1e-12)
+    live.restore(snapshot)
+    replay = np.empty_like(rendered[split:])
+    live.advance_into({'sampler': tail}, [], split, rate, replay)
+    np.testing.assert_array_equal(replay, rendered[split:])
+    soundfile.write(sfz.parent / 'native-live.wav', rendered, rate, subtype='FLOAT')
+
+
+def _assert_portable_window(
+    audio: np.ndarray,
+    source: np.ndarray,
+    pinned: np.ndarray,
+    captures: list[tuple[int, int]],
+    note_ticks: tuple[int, int],
+    reverse: bool,
+) -> None:
+    heard = np.zeros(len(audio), dtype=bool)
+    for tick, (start, end) in zip(note_ticks, captures, strict=True):
+        length = end - start + 1
+        frames = np.arange(start, end + 1)
+        if reverse:
+            frames = len(source) - 1 - frames
+        rendered = audio[tick : tick + length, 0]
+        expected = source[frames, 0]
+        np.testing.assert_allclose(
+            rendered / rendered[0], expected / expected[0], rtol=0, atol=1e-12
+        )
+        heard[tick : tick + length] = True
+    np.testing.assert_array_equal(audio[~heard], 0)
+    # Compare phase at each shared onset. The pinned dynamic/static render above
+    # also covers the intervening CC edit with sfizz's source stepping.
+    for tick in note_ticks:
+        authored = pinned[tick : tick + 128, 0]
+        portable = audio[tick : tick + 128, 0]
+        np.testing.assert_allclose(
+            portable / portable[0], authored / authored[0], rtol=0, atol=1e-6
         )
 
 

@@ -100,6 +100,32 @@ def test_read_sfz_inheritance_and_common_opcodes(tmp_path: Path) -> None:
     assert instrument.body.slices[1].end_frame == 100
 
 
+def test_read_sfz_captures_controller_window_with_local_sample(tmp_path: Path) -> None:
+    path = tmp_path / 'window.sfz'
+    _write_wav(tmp_path / 'a.wav')
+    path.write_text(
+        '<region> sample=a.wav key=60 loop_mode=no_loop '
+        'offset=20 end=400 offset_cc1=-50'
+    )
+    result = read(
+        path,
+        sample_window_response='portable_onset',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert result.complete and result.instrument is not None, result.unimplemented
+    (slot,) = result.instrument.body.slots
+    assert isinstance(slot, instrument.SampleSlot)
+    window = slot.source_window
+    assert window is not None
+    assert window.offset_frames == 20
+    assert window.offset_depths == {'cc-1': -50}
+    assert result.instrument.body.slices[0].start_frame == 0
+
+
 def test_read_sfz_velocity_curve_and_tracking(tmp_path: Path) -> None:
     path = tmp_path / 'velocity.sfz'
     _write_wav(tmp_path / 'normal.wav')

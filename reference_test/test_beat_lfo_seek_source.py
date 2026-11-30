@@ -280,18 +280,48 @@ def _check_held_filters(
 ) -> None:
     # Hold both targets at the maximum so pinned coefficient smoothing settles.
     phase = '0.25' if wave == 0 else '0'
+    _check_pinned_held(
+        probe,
+        folder,
+        region + filters + f'lfo1_beats=2 lfo1_wave={wave} lfo1_phase={phase}\n',
+        region + f'cutoff={1200 * np.sqrt(2)} cutoff2=2000 resonance=3 resonance2=6\n',
+    )
+
+
+@pytest.mark.parametrize('wave', [0, 3], ids=['triangle', 'pulse'])
+def test_sfizz_held_beat_lfo_modulates_eq_frequency_gain_and_bandwidth(
+    wave: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    if not (probe := request.config.getoption('--sfizz-pressure-probe')):
+        pytest.skip('Beat LFO EQ qualification requires the pinned sfizz MIDI probe')
+    folder = reference_paths[3] / f'beat-lfo-eq-{wave}'
+    folder.mkdir()
+    rate = harness.RATE
+    source = 0.05 * np.sin(2 * np.pi * 2300 * np.arange(rate) / rate)
+    soundfile.write(folder / 'tone.wav', source, rate, subtype='PCM_16')
+    region = '<region> sample=tone.wav key=60 pitch_keytrack=0 amp_veltrack=0 pan=-100 '
+    phase = '0.25' if wave == 0 else '0'
+    _check_pinned_held(
+        probe,
+        folder,
+        region + 'eq1_freq=2500 eq1_gain=3 eq1_bw=1.5 '
+        f'lfo1_beats=2 lfo1_wave={wave} lfo1_phase={phase} '
+        'lfo1_eq1freq=900 lfo1_eq1gain=12 lfo1_eq1bw=0.75\n',
+        region + 'eq1_freq=3400 eq1_gain=15 eq1_bw=2.25\n',
+    )
+
+
+def _check_pinned_held(probe: str, folder: Path, dynamic: str, static: str) -> None:
     held = folder / 'held.sfz'
-    held.write_text(
-        region + filters + f'lfo1_beats=2 lfo1_wave={wave} lfo1_phase={phase}\n'
-    )
-    static = folder / 'static.sfz'
-    static.write_text(
-        region + f'cutoff={1200 * np.sqrt(2)} cutoff2=2000 resonance=3 resonance2=6\n'
-    )
+    held.write_text(dynamic)
+    baseline = folder / 'static.sfz'
+    baseline.write_text(static)
     events = folder / 'held.txt'
     events.write_text(f'0 S 0 0\n{ONSET} n 60 127\n')
     rendered = []
-    for path in (held, static):
+    for path in (held, baseline):
         raw = path.with_suffix('.f32')
         subprocess.run(
             [probe, str(path), str(events), str(raw)], check=True, timeout=120

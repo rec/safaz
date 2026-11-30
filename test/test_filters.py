@@ -28,6 +28,7 @@ from safaz.model import (
 from safaz.modulators import (
     EqLfoResponse,
     FilterLfoResponse,
+    LfoBeatResponse,
     LfoDepthResponse,
     LfoResponse,
 )
@@ -2023,6 +2024,45 @@ def test_eq_numbered_lfo_shares_waveform_and_round_trips_with_velocity() -> None
     assert unsupported.instrument.body.slots[0] == slot
 
 
+@pytest.mark.parametrize('wave', [0, 3], ids=['triangle', 'pulse'])
+def test_fixed_beat_lfo_round_trips_shared_eq_frequency_gain_and_bandwidth(
+    wave: int,
+) -> None:
+    text = (
+        '<region> sample=audio/glass.wav eq1_freq=2500 eq1_bw=1.5 '
+        f'lfo1_beats=2 lfo1_freq=3 lfo1_wave={wave} '
+        'lfo1_eq1freq=900 lfo1_eq1gain=12 lfo1_eq1bw=0.75 lfo1_pitch=50'
+    )
+    responses = {
+        'eq_response': 'sfizz_rbj',
+        'eq_lfo_response': 'sfizz_waveforms',
+        'pitch_lfo_response': 'sfizz_waveforms',
+        'lfo_beat_response': 'portable_transport',
+    }
+    imported = _compile(text, **responses)
+    assert imported.complete and imported.instrument is not None, imported.unimplemented
+    slot = imported.instrument.body.slots[0]
+    assert list(slot.envelfos) == ['numbered-lfo-1']
+    assert {
+        r.target.parameter
+        for r in slot.modulation.routes
+        if r.source == 'numbered-lfo-1'
+    } == {
+        'frequency_hz',
+        'gain_db',
+        'bandwidth_octaves',
+        'tuning_cents',
+    }
+    written = exporter.write(
+        imported.instrument, lfo_beat_response='portable_transport'
+    )
+    assert written.complete, written.unimplemented
+    assert written.contents.count('lfo1_beats=2\n') == 1
+    restored = _compile(written.contents, **responses)
+    assert restored.complete and restored.instrument is not None, restored.unimplemented
+    assert restored.instrument.body.slots[0] == slot
+
+
 @pytest.mark.parametrize('amplitude', [0, 62.5])
 def test_linear_envelope_round_trips_shared_held_and_release_stages(
     amplitude: float,
@@ -2502,6 +2542,7 @@ def _compile(
     filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     filter_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
     lfo_depth_response: LfoDepthResponse = 'diagnose',
+    lfo_beat_response: LfoBeatResponse = 'diagnose',
     midi_binding: SfzMidiBindingRequest | None = None,
     timed_choke_response: TimedChokeResponse = 'diagnose',
     release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
@@ -2534,6 +2575,7 @@ def _compile(
         filter_cc_response=filter_cc_response,
         filter_pressure_response=filter_pressure_response,
         lfo_depth_response=lfo_depth_response,
+        lfo_beat_response=lfo_beat_response,
         midi_binding=midi_binding,
         timed_choke_response=timed_choke_response,
         release_key_response=release_key_response,

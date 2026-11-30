@@ -84,7 +84,9 @@ def test_generated_sources_round_trip_note_release_and_silent_choke(
     ('option', 'opcode'),
     [
         ('offset=5', 'offset'),
+        ('offset_oncc1=5', 'offset_oncc1'),
         ('end=20', 'end'),
+        ('end_cc1=-5', 'end_cc1'),
         ('count=2', 'count'),
         ('loop_mode=loop_sustain', 'loop_mode'),
         ('loop_start=1', 'loop_start'),
@@ -98,7 +100,11 @@ def test_generated_source_rejects_incompatible_region_opcodes(
 ) -> None:
     sfz = tmp_path / 'unsupported.sfz'
     sfz.write_text(f'<region> sample=*sine key=69 {option}\n')
-    result = read(sfz, generated_source_response='sfizz_fixed_phase')
+    result = read(
+        sfz,
+        generated_source_response='sfizz_fixed_phase',
+        sample_window_response='portable_onset',
+    )
     assert result.instrument is None
     (issue,) = result.unimplemented
     assert isinstance(issue.location, SfzLocation)

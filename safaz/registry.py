@@ -43,6 +43,8 @@ def opcode_support(name: str) -> tuple[Support, str | None, str | None]:
         is not None
     )
     lfo_control = lfo_parameter_control(canonical) is not None
+    if SAMPLE_WINDOW_CC.fullmatch(canonical.replace('N', '0')):
+        return Support.controller_binding, version, category
     if (
         canonical in PARSABLE_OPCODES
         or CONTROLLER_CONDITION.fullmatch(canonical)
@@ -335,9 +337,9 @@ def support_table() -> str:
         'including an omitted base and changes crossing zero.',
         '',
         '`lfo_beat_response="portable_transport"` maps fixed positive '
-        '`lfoN_beats` periods for numbered pitch, volume, pan, filter cutoff '
-        'and resonance on an '
-        'untimed triangle or pulse wave with the corresponding waveform profiles. '
+        '`lfoN_beats` periods for numbered pitch, volume, pan, filter cutoff, '
+        'resonance, and EQ frequency, gain and bandwidth on an untimed triangle '
+        'or pulse wave with the corresponding waveform profiles. '
         'A host tempo map supplies playing phase. `lfoN_freq` supplies the '
         'per-voice Hz fallback while stopped and defaults to zero.',
         '',
@@ -453,6 +455,12 @@ def support_table() -> str:
         '',
         '`sample_end_response="portable_hold"` round-trips a held final frame '
         'and fast release for eligible conventional one-shots and finite repeats.',
+        '',
+        '`sample_window_response="portable_onset"` imports and exports '
+        'controller-dependent offset and end on unlooped note-on regions '
+        'with a shared MIDI binding. Bounds must stay nonempty across the '
+        'declared control ranges. Backward traversal uses `sfizz_stream`. '
+        'Empty windows with choke behavior and crossed loop bounds remain diagnosed.',
         '',
         '| Kind | Name | Version | Classification |',
         '| --- | --- | --- | --- |',
@@ -721,6 +729,7 @@ CONTINUOUS_CC = re.compile(
     r'(pitch|tune|pan|volume|gain|amplitude|cutoff[12]?|resonance[12]?|eq[123]_(?:freq|gain|bw))_'
     r'(oncc|cc|curvecc|smoothcc|stepcc)(\d+)'
 )
+SAMPLE_WINDOW_CC = re.compile(r'(offset|end)_(?:oncc|cc)(\d+)')
 CONTINUOUS_CC_ALIASES = {
     'tune': 'pitch',
     'gain': 'volume',

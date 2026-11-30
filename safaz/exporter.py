@@ -20,6 +20,7 @@ from ufor.samples.instrument import (
     effective_settings,
 )
 from ufor.samples.source import SineSource
+from ufor.samples.window import SourceWindowControls
 from ufor.streams import AudioType
 
 from .effect_buses import export_effects
@@ -83,6 +84,7 @@ from .release import (
     FAST_RELEASE_TIME_CONSTANT,
     SampleCountResponse,
     SampleEndResponse,
+    SampleWindowResponse,
     TimedChokeResponse,
     can_hold_sample_end,
     sfizz_repeat_span,
@@ -121,6 +123,7 @@ def write(
     sample_end_response: SampleEndResponse = 'source_exhaustion',
     sample_count_response: SampleCountResponse = 'portable_one_shot',
     generated_source_response: GeneratedSourceResponse = 'diagnose',
+    sample_window_response: SampleWindowResponse = 'diagnose',
 ) -> SfzExportResult:
     """Serialize a native instrument without reading or writing sample assets."""
     if output_response not in ('diagnose', 'stereo_pairs', 'sfizz_static_buses'):
@@ -166,6 +169,10 @@ def write(
     if generated_source_response not in ('diagnose', 'sfizz_fixed_phase'):
         raise ValueError(
             f'Unknown SFZ generated source response: {generated_source_response}'
+        )
+    if sample_window_response not in ('diagnose', 'portable_onset'):
+        raise ValueError(
+            f'Unknown SFZ sample window response: {sample_window_response}'
         )
     issues: list[UnimplementedFeature] = []
     effects, sends = export_effects(
@@ -260,6 +267,7 @@ def write(
             sample_end_response == 'portable_hold',
             sample_count_response,
             generated_source_response,
+            sample_window_response,
             output_response != 'diagnose',
             issues,
         )
@@ -540,6 +548,7 @@ def _region(
     hold_sample_end: bool,
     sample_count_response: SampleCountResponse,
     generated_source_response: GeneratedSourceResponse,
+    sample_window_response: SampleWindowResponse,
     route_stereo_pairs: bool,
     issues: list[UnimplementedFeature],
 ) -> list[Opcode] | None:
@@ -673,6 +682,7 @@ def _region(
             key_pressure_control,
             cc_crossfade_response,
             sfizz_reverse_coordinates,
+            sample_window_response,
             issues,
             sine=sine,
         )
@@ -728,6 +738,8 @@ def _region(
             issues,
             sfizz_reverse_coordinates,
             sample_count_response,
+            sample_window_response,
+            controllers,
         )
     )
     seeded_variation &= slot.trigger == enums.TriggerKind.start
@@ -841,12 +853,22 @@ def _diagnose_omitted_slot(
     key_pressure_control: str | None,
     cc_crossfade_response: CcCrossfadeResponse,
     sfizz_reverse_coordinates: bool,
+    sample_window_response: SampleWindowResponse,
     issues: list[UnimplementedFeature],
     *,
     sine: bool,
 ) -> None:
     _trigger_opcodes(slot, path, issues)
-    _playback_opcodes(document, slot, path, issues, sfizz_reverse_coordinates)
+    _playback_opcodes(
+        document,
+        slot,
+        path,
+        issues,
+        sfizz_reverse_coordinates,
+        'portable_one_shot',
+        sample_window_response,
+        controllers,
+    )
     instrument = document.body.settings.processing
     local = slot.processing
     if (
@@ -1600,7 +1622,9 @@ def _playback_opcodes(
     path: str,
     issues: list[UnimplementedFeature],
     sfizz_reverse_coordinates: bool,
-    sample_count_response: SampleCountResponse = 'portable_one_shot',
+    sample_count_response: SampleCountResponse,
+    sample_window_response: SampleWindowResponse,
+    controllers: dict[str, int],
 ) -> list[Opcode]:
     if isinstance(slot, GeneratedSampleSlot):
         return _start_delay_opcodes(slot, path, issues)
@@ -1628,10 +1652,12 @@ def _playback_opcodes(
         sfizz_reverse_coordinates and direction == enums.Direction.backward
     )
     start, end = sample_slice.start_frame, sample_slice.end_frame
+    frames = (
+        next(a.audio.frames for a in document.assets if a.name == sample_slice.asset)
+        if reversed_stream or slot.source_window is not None
+        else None
+    )
     if reversed_stream:
-        frames = next(
-            a.audio.frames for a in document.assets if a.name == sample_slice.asset
-        )
         assert frames is not None
         start, end = frames - end, frames - start
         if end == 1:
@@ -1643,10 +1669,42 @@ def _playback_opcodes(
             )
         if end == frames:
             end = None
+    window_opcodes: list[Opcode] = []
+    if (window := slot.source_window) is not None:
+        if not reversed_stream and end == 1:
+            _issue(
+                issues,
+                f'{path}.source_window',
+                window,
+                'Pinned sfizz reserves end=0 for silent regions',
+            )
+        if window.empty_policy == 'choke_only' and (
+            not (window.offset_depths or window.end_depths)
+            or (frames is not None and window.offset_frames >= frames)
+        ):
+            _issue(
+                issues,
+                f'{path}.source_window',
+                window,
+                'Empty SFZ source windows require CC depths and an in-file offset',
+            )
+        window_opcodes = _source_window_opcodes(
+            window,
+            start,
+            direction,
+            sfizz_reverse_coordinates,
+            controllers,
+            path,
+            issues,
+            sample_window_response,
+        )
+        if direction == enums.Direction.forward or reversed_stream:
+            start += window.offset_frames
     if start:
         result.append(Opcode(name='offset', value=str(start)))
     if end is not None:
         result.append(Opcode(name='end', value=str(_inclusive_end(end))))
+    result.extend(window_opcodes)
     if sample_slice.loop is not None:
         loop = sample_slice.loop
         loop_start, loop_end = loop.start_frame, loop.end_frame
@@ -1826,6 +1884,41 @@ def _start_delay_opcodes(
         else:
             result.append(Opcode(name='delay', value=delay))
     return result
+
+
+def _source_window_opcodes(
+    window: SourceWindowControls,
+    stream_start: int,
+    direction: enums.Direction,
+    sfizz_reverse_coordinates: bool,
+    controllers: dict[str, int],
+    path: str,
+    issues: list[UnimplementedFeature],
+    response: SampleWindowResponse,
+) -> list[Opcode]:
+    names = window.offset_depths.keys() | window.end_depths.keys()
+    reason = None
+    if response == 'diagnose':
+        reason = 'CC sample bounds require sample_window_response="portable_onset"'
+    elif direction == enums.Direction.backward and not sfizz_reverse_coordinates:
+        reason = 'Reverse CC sample bounds require reverse_coordinates="sfizz_stream"'
+    elif stream_start:
+        reason = (
+            'SFZ source window clamps the offset at the start of the playback stream'
+        )
+    elif any(not 0 <= controllers.get(n, -1) <= 127 for n in names):
+        reason = 'CC sample bounds require a shared MIDI channel binding'
+    if reason is not None:
+        _issue(issues, f'{path}.source_window', window, reason)
+        return []
+    return [
+        Opcode(name=f'{bound}_oncc{controllers[n]}', value=str(depths[n]))
+        for bound, depths in (
+            ('offset', window.offset_depths),
+            ('end', window.end_depths),
+        )
+        for n in sorted(depths, key=controllers.__getitem__)
+    ]
 
 
 def _playback_variation_opcodes(
@@ -2892,6 +2985,9 @@ def _lfo_beat_export(slot: Slot) -> tuple[Slot, dict[str, Opcode]]:
                 )
                 or r.target.name.startswith('filter-')
                 and r.target.parameter in ('cutoff_hz', 'q')
+                or r.target.name.startswith('eq-')
+                and r.target.parameter
+                in ('frequency_hz', 'gain_db', 'bandwidth_octaves')
             )
             for r in routes
         ):

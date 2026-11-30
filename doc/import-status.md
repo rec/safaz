@@ -179,8 +179,9 @@ The explicit `sfizz_static_buses` profile maps static FX1 identity and gain
 buses, with independent dry and return gains and shared per-bus effects.
 `sfizz_fixed_phase` maps built-in sine and silence to generated sampler slots.
 `portable_sampled` maps fixed flexible-envelope curves to sampled progress
-tables. Both enge offline backends verify these profiles. Generated slots,
-sampler effect buses, and sampled stages still have native-live limitations.
+tables. Both enge offline backends verify these profiles. The identity and
+gain effect-bus fixtures and sampled amplitude, cutoff, and resonance stages
+also verify native live playback. Generated slots remain an offline profile.
 
 Pitch LFO frequency, signed depth, delay and fade now import with explicit
 `pitch_lfo_response="sfizz_parabolic"`. Existing tuning and key/velocity pitch

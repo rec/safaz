@@ -36,6 +36,7 @@ from ufor.samples.instrument import (
 from ufor.samples.metadata import AudioMetadata
 from ufor.samples.source import GeneratedSource, SilenceSource, SineSource
 from ufor.samples.variation import Variation
+from ufor.samples.window import SourceWindowControls
 from ufor.streams import AudioType
 from ufor.time import Rate, Timebase
 
@@ -75,7 +76,6 @@ from .modulators import (
     LfoRateResponse,
     LfoResponse,
     accepted_lfo,
-    additive_bounds,
     additive_parameter,
     amplitude_parameter,
     cc_fade_points,
@@ -114,12 +114,14 @@ from .registry import (
     NUMBERED_EQ_FIELDS,
     OPCODE_ALIASES,
     POLYPHONIC_PRESSURE_CC,
+    SAMPLE_WINDOW_CC,
     lfo_parameter_control,
 )
 from .release import (
     FAST_RELEASE_TIME_CONSTANT,
     SampleCountResponse,
     SampleEndResponse,
+    SampleWindowResponse,
     TimedChokeResponse,
     can_hold_sample_end,
     release_stage,
@@ -174,6 +176,7 @@ def compile_instrument(
     sample_end_response: SampleEndResponse = 'source_exhaustion',
     sample_count_response: SampleCountResponse = 'portable_one_shot',
     generated_source_response: GeneratedSourceResponse = 'diagnose',
+    sample_window_response: SampleWindowResponse = 'diagnose',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     volume_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
@@ -275,6 +278,10 @@ def compile_instrument(
         raise ValueError(
             f'Unknown SFZ generated source response: {generated_source_response}'
         )
+    if sample_window_response not in ('diagnose', 'portable_onset'):
+        raise ValueError(
+            f'Unknown SFZ sample window response: {sample_window_response}'
+        )
     if cc_crossfade_response not in ('diagnose', 'portable_ramp', 'sfizz_endpoints'):
         raise ValueError(f'Unknown SFZ CC crossfade response: {cc_crossfade_response}')
     if pitch_cc_response not in ('diagnose', 'portable_ramp'):
@@ -373,6 +380,13 @@ def compile_instrument(
         and (lfo_rate_response if m[1] == 'freq' else lfo_depth_response)
         == 'portable_step'
     )
+    if sample_window_response == 'portable_onset':
+        sfizz_cc_numbers.update(
+            int(m[2])
+            for r in source.regions
+            for d in r.opcodes
+            if (m := SAMPLE_WINDOW_CC.fullmatch(d.opcode)) and int(m[2]) <= 127
+        )
     controller_numbers.update(sfizz_cc_numbers)
     release_history_triggers: set[str] = set()
     if release_key_response == 'sfizz_live':
@@ -451,6 +465,7 @@ def compile_instrument(
                 sample_end_response == 'portable_hold',
                 sample_count_response,
                 generated_source_response,
+                sample_window_response,
                 cc_crossfade_response,
                 live_cc_responses,
                 filter_pressure_response,
@@ -1094,6 +1109,7 @@ def _slot(
     hold_sample_end: bool,
     sample_count_response: SampleCountResponse,
     generated_source_response: GeneratedSourceResponse,
+    sample_window_response: SampleWindowResponse,
     cc_crossfade_response: CcCrossfadeResponse,
     live_cc_responses: dict[str, Literal['diagnose', 'portable_ramp']],
     filter_pressure_response: Literal['diagnose', 'portable_step'],
@@ -1401,6 +1417,7 @@ def _slot(
     if name := values.get('region_label'):
         kwargs['title'] = name
     sample_slice = None
+    empty_static_window = False
     if metadata is None:
         result = {}
         if (delay_opcode := declarations.get('delay')) is not None:
@@ -1418,12 +1435,33 @@ def _slot(
             last_playback_mode_opcode,
             sample_count_response == 'sfizz_repeat',
         )
+        start_frame = result.pop('start_frame', 0)
+        end_frame = result.pop('end_frame', metadata.frames)
+        assert isinstance(start_frame, int) and isinstance(end_frame, int)
+        if start_frame >= end_frame and (
+            bounds := [
+                d for d in region.opcodes if SAMPLE_WINDOW_CC.fullmatch(d.opcode)
+            ]
+        ):
+            if sample_window_response == 'diagnose':
+                for declaration in bounds:
+                    _add_unimplemented(
+                        unimplemented,
+                        declaration,
+                        'SFZ source window has an empty static interval',
+                    )
+                return None
+            empty_static_window = True
+            if sfizz_reverse_coordinates and values.get('direction') == 'reverse':
+                end_frame = metadata.frames
+            else:
+                start_frame = 0
         sample_slice = playback.Slice.model_validate(
             dict(
                 name=f'slice-{index}',
                 asset=asset_ids[str(sample_path)],
-                start_frame=result.pop('start_frame', 0),
-                end_frame=result.pop('end_frame', metadata.frames),
+                start_frame=start_frame,
+                end_frame=end_frame,
                 loop=result.pop('loop', None),
             )
         )
@@ -1650,11 +1688,29 @@ def _slot(
         and values.get('trigger') in (None, 'attack')
         and can_hold_sample_end(slot_playback.mode, slot_playback, sample_slice)
     ):
-        kwargs['playback'] = slot_playback.model_copy(
+        slot_playback = slot_playback.model_copy(
             update={
                 'end_hold_release_time_constant_seconds': FAST_RELEASE_TIME_CONSTANT
             }
         )
+        kwargs['playback'] = slot_playback
+    if sample_slice is not None and metadata is not None:
+        sample_slice, source_window = _source_window(
+            region.opcodes,
+            values,
+            sample_slice,
+            slot_playback,
+            metadata.frames,
+            unimplemented,
+            response=sample_window_response,
+            midi_available=midi_available,
+            ordinary_attack=ordinary_attack,
+            sfizz_reverse_coordinates=sfizz_reverse_coordinates,
+        )
+        if source_window is not None:
+            kwargs['source_window'] = source_window
+        elif empty_static_window:
+            return None
     sources: list[modulation.Source] = []
     parameters: list[modulation.Parameter] = []
     routes: list[modulation.Route] = []
@@ -1696,45 +1752,13 @@ def _slot(
         + [r for _, r in pan_lfos.values()]
         + [r for _, r in flex_routes if r.target.parameter == pan_target]
     ):
-        minimum, maximum = additive_bounds(pan_routes, authored_pan)
-        if -1 <= minimum and maximum <= 1:
-            parameters.append(additive_parameter(pan_routes, authored_pan))
-            if baked_pair is not None:
-                kwargs['channels'] = canonical_pan_routes(
-                    baked_pair, stereo=source_channels == 2
-                )
-                if 'pan' in values:
-                    processing_values[pan_target] = authored_pan
-        else:
-            reason = (
-                'Combined SFZ pan modulators require clamping '
-                'outside -100 to 100 percent'
+        parameters.append(additive_parameter(pan_routes, authored_pan))
+        if baked_pair is not None:
+            kwargs['channels'] = canonical_pan_routes(
+                baked_pair, stereo=source_channels == 2
             )
-            available = []
-            for declaration, route, binding in controller_routes:
-                if route.target.parameter == pan_target:
-                    _add_unimplemented(
-                        unimplemented,
-                        declaration,
-                        reason,
-                    )
-                else:
-                    available.append((declaration, route, binding))
-            controller_routes = available
-            for declaration, _ in pan_lfos.values():
-                _add_unimplemented(
-                    unimplemented,
-                    declaration,
-                    reason,
-                )
-            pan_lfos.clear()
-            remaining_flex_routes = []
-            for declaration, route in flex_routes:
-                if route.target.parameter == pan_target:
-                    _add_unimplemented(unimplemented, declaration, reason)
-                else:
-                    remaining_flex_routes.append((declaration, route))
-            flex_routes = remaining_flex_routes
+            if 'pan' in values:
+                processing_values[pan_target] = authored_pan
     slot_processing = processing.Processing.model_validate(processing_values)
     if processing_values:
         kwargs['processing'] = slot_processing
@@ -2403,6 +2427,7 @@ def _generated_source(
             'loop_type',
             'sample_fadeout',
         )
+        or SAMPLE_WINDOW_CC.fullmatch(name)
         or (name == 'loop_mode' and d.value != 'no_loop')
         or (name == 'direction' and d.value != 'forward')
     ]
@@ -2443,6 +2468,80 @@ def _start_delay(
     else:
         return delay
     return None
+
+
+def _source_window(
+    opcodes: list[ParsedOpcode],
+    values: dict[str, str],
+    sample: playback.Slice,
+    settings: playback.SlotPlayback,
+    frames: int,
+    issues: list[UnimplementedFeature],
+    *,
+    response: SampleWindowResponse,
+    midi_available: bool,
+    ordinary_attack: bool,
+    sfizz_reverse_coordinates: bool,
+) -> tuple[playback.Slice, SourceWindowControls | None]:
+    declarations = {
+        (m[1], int(m[2])): d
+        for d in opcodes
+        if (m := SAMPLE_WINDOW_CC.fullmatch(d.opcode))
+    }
+    if not declarations:
+        return sample, None
+    reason = None
+    reverse = settings.direction == enums.Direction.backward
+    if response == 'diagnose':
+        reason = 'CC sample bounds require sample_window_response="portable_onset"'
+    elif not midi_available:
+        reason = 'CC sample bounds require a shared MIDI channel binding request'
+    elif any(number > 127 for _, number in declarations):
+        reason = 'CC sample bounds require standard 7-bit MIDI controllers'
+    elif not ordinary_attack:
+        reason = 'CC sample bounds require an ordinary note-on region'
+    elif reverse and not sfizz_reverse_coordinates:
+        reason = 'Reverse CC sample bounds require reverse_coordinates="sfizz_stream"'
+    elif sample.loop is not None:
+        reason = 'CC sample bounds with a loop require a separate loop policy'
+    elif (
+        settings.play_count not in (None, 1)
+        or settings.repeat_span_frames is not None
+        or settings.end_fade_seconds
+        or settings.end_hold_release_time_constant_seconds is not None
+        or _integer(values.get('offset_random', '0'), 'offset_random', minimum=0)
+    ):
+        reason = 'CC sample bounds require no repeats, end processing or random offset'
+    elif 'end' in values and _integer(values['end'], 'end', minimum=0) == 0:
+        reason = 'Pinned sfizz reserves end=0 for silent regions'
+    if reason is None:
+        depths: dict[str, dict[str, int]] = {'offset': {}, 'end': {}}
+        for (bound, number), declaration in declarations.items():
+            control = 'sustain' if number == 64 else f'cc-{number}'
+            depths[bound][control] = _integer(
+                declaration.value, declaration.opcode, minimum=-(2**53), maximum=2**53
+            )
+        window = SourceWindowControls(
+            offset_frames=_integer(values.get('offset', '0'), 'offset', minimum=0),
+            offset_depths=depths['offset'],
+            end_depths=depths['end'],
+        )
+        source = sample.model_copy(
+            update={'end_frame': frames} if reverse else {'start_frame': 0}
+        )
+        names = window.offset_depths.keys() | window.end_depths.keys()
+        try:
+            window.validate_slice(
+                source, {n: controls.ControlDeclaration() for n in names}
+            )
+        except ValueError:
+            # Every referenced control has a declaration here. The conservative
+            # nonempty-window check is the remaining validation for these bounds.
+            window = window.model_copy(update={'empty_policy': 'choke_only'})
+        return source, window
+    for declaration in declarations.values():
+        _add_unimplemented(issues, declaration, reason)
+    return sample, None
 
 
 def _playback(

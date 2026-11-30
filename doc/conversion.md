@@ -77,6 +77,27 @@ the last pass. The profile requires a fixed source offset and at least three
 source frames. Backward repeats require `reverse_coordinates="sfizz_stream"`.
 The cursor supports advances of at most one repeat span per output tick.
 
+`sample_window_response="portable_onset"` captures `offset_onccN` and
+`end_onccN` at note-on. It also reads the `offset_ccN` and `end_ccN`
+spellings. The profile uses a shared MIDI binding for standard 7-bit
+controllers. It truncates each normalized depth contribution toward zero
+in playback-order source frames. Offset clamps at the start of the
+playback stream, and end clamps at the static slice cap. Held CC changes
+apply to later starts. The portable calculation uses double precision.
+
+The profile requires an unlooped note-on region with no repeats, end
+processing or random offset. Reverse playback requires
+`reverse_coordinates="sfizz_stream"`. Export uses the same profile and
+writes `offset_onccN` and `end_onccN`.
+
+When the bounds can produce an empty interval, safaz selects uFor's
+`choke_only` policy. An empty note still applies its outgoing choke rules
+on the MIDI tick, including with an authored delay. It starts no renderer
+and uses no voice capacity. Pinned sfizz still allocates the incoming voice
+before detecting the empty interval during rendering, so its temporary
+polyphony and release-layer behavior can differ. Bounds combined with
+looping still produce a diagnostic.
+
 Imported channel maps are identity or the standard mono-to-stereo law.
 Each imported instrument selects `body.pan_law="sfizz"`. Mono `pan` and stereo
 `stereo_balance` positions retain SFZ `pan / 100`; the selected law supplies the
@@ -109,7 +130,8 @@ Inherited `effect1` values send a percentage of each slot's post-pan signal.
 Main/Mix split. Without that metadata export fills Main first, up to 100%,
 then uses Mix for any remaining return gain. A send without a declared bus,
 chained effects, other processors, and dynamic effect controls retain
-source diagnostics. Playback of the imported bus requires consumer support.
+source diagnostics. enge supports these profiles offline and in native live
+playback. The live callback capacity must fit the authored graph's block limit.
 
 For pinned sfizz reverse playback, pass `reverse_coordinates="sfizz_stream"`
 to import and export. The profile measures offset and loop positions from the
@@ -365,8 +387,9 @@ A numbered LFO can drive pitch and volume from the same oscillator. Export
 writes the oscillator settings once and preserves both destinations.
 
 `lfo_beat_response="portable_transport"` uses fixed positive `lfoN_beats`
-periods for numbered pitch, volume, pan, cutoff and resonance on an untimed
-triangle or pulse with the matching waveform profile. A host tempo map supplies
+periods for numbered pitch, volume, pan, cutoff, resonance, and EQ frequency,
+gain and bandwidth on an untimed triangle or pulse with the matching waveform
+profile. A host tempo map supplies
 the playing phase. The voice advances its separate `lfoN_freq` phase while
 transport is stopped and resumes it after subsequent stops. The stopped rate
 defaults to zero.
@@ -558,7 +581,9 @@ and captures the last emitted sample. Export recovers a canonical SFZ
 coefficient when a unique effective signed shape recreates all 128
 knots. Different source coefficients that round to the same binary32
 exponent share the same curve. Nonzero shapes that round to a unit
-exponent and tables without a unique matching SFZ shape are diagnosed.
+exponent and tables without a unique matching SFZ shape are diagnosed. enge
+verifies shaped amplitude and filter playback and release replay with both
+offline backends and native live playback.
 
 One envelope can drive `egN_pitch` and `egN_volume`, both filters'
 `egN_cutoff`/`egN_cutoff2` and `egN_resonance`/`egN_resonance2`, and
@@ -756,8 +781,8 @@ portable ramp. Pinned sfizz distributes steps within the render block.
 `pan_cc_response="portable_ramp"` maps `pan_onccN` and `pan_ccN` to mono
 pan or stereo balance. Both can use a selected pair with
 `output_response="stereo_pairs"`. Stereo regions use identity width and
-zero output position. Depths from −200 to 200 percent add
-to the static pan, and the combined range must stay within −100 to 100 percent.
+zero output position. Depths from −200 to 200 percent add to the static pan.
+The sfizz pan law saturates the sum at −100 and 100 percent.
 CC curves, steps in percent, and per-part smoothing use the same portable
 rules. Held levels agree with pinned sfizz. Export preserves the effective
 curve and smoothing with the MIDI binding.
@@ -765,12 +790,12 @@ curve and smoothing with the MIDI binding.
 `pan_lfo_response="sfizz_waveforms"` maps numbered `lfoN_pan` to the same
 mono pan or stereo balance. The LFO can share its waveform and timing with
 pitch, gain, or filter routes. The static position, live pan CCs, and pan LFOs
-share the same range check. Delay and fade apply before adding the waveform's
+sum before saturation. Delay and fade apply before adding the waveform's
 contribution. `portable_seeded` also accepts the shared seeded sample-and-hold
 waveform. Export retains the numbered LFO and its destinations.
 
 `flex_envelope_response="portable_linear"` also maps `egN_pan` to mono
-pan or stereo balance, with the same layout and combined range limits. The
+pan or stereo balance, with the same layout and saturation. The
 pan envelope follows voice release, and export retains its stage times,
 levels, and depth. The release comparison allows for sfizz's pan lookup
 quantization.

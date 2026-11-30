@@ -32,6 +32,7 @@ from .registry import (
     NUMBERED_LFO,
     OPCODE_ALIASES,
     PARSABLE_OPCODES,
+    SAMPLE_WINDOW_CC,
     Support,
     diagnostic_reason,
     header_support,
@@ -343,6 +344,7 @@ def _parse(
             or lfo_parameter_control(canonical) is not None
             or FLEX_ENVELOPE.fullmatch(canonical)
             or CONTINUOUS_CC.fullmatch(canonical)
+            or SAMPLE_WINDOW_CC.fullmatch(canonical)
             or (
                 EQUALIZER_BAND.fullmatch(canonical) and not canonical.startswith('eqN_')
             )

@@ -1,3 +1,4 @@
+from fractions import Fraction
 from pathlib import Path
 from typing import Literal
 
@@ -12,6 +13,7 @@ from enge.sample_instrument import (
     prepare,
     prepare_trace,
 )
+from ufor.control import TempoMap, TempoPoint
 from ufor.events import ControlChange, Release, Trigger
 from ufor.interface import ScoreReference
 
@@ -224,20 +226,24 @@ def test_pinned_eq_clamps_gain_bandwidth_and_q(
     np.testing.assert_array_equal(*rendered)
 
 
+@pytest.mark.parametrize('wave', [None, 0, 3], ids=['elapsed', 'triangle', 'pulse'])
 def test_moving_numbered_eq_lfo_tracks_reference_and_restores(
     reference_paths: tuple[Path, Path, Path, Path],
+    wave: int | None,
 ) -> None:
     _, executable, _, output = reference_paths
     rate = harness.RATE
     note = harness.Note(tick=11)
     case = harness.Case(name='unity', notes=[note], end_tick=2500)
-    folder = output / 'eq-lfo-moving'
+    folder = output / (
+        'eq-lfo-moving' if wave is None else f'eq-lfo-moving-transport-{wave}'
+    )
     harness.create_inputs(case, folder)
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
         sfz.read_text().replace('loop_mode=one_shot', 'loop_mode=loop_continuous')
         + '\nloop_start=0 loop_end=959 eq1_freq=2500 eq1_bw=1.5 '
-        'lfo1_freq=2 lfo1_eq1freq=900 '
+        f'lfo1_freq=2 lfo1_wave={wave or 0} lfo1_eq1freq=900 '
         'lfo1_eq1gain=12 lfo1_eq1bw=0.75\n'
     )
     sample = folder / 'a.wav'
@@ -246,55 +252,95 @@ def test_moving_numbered_eq_lfo_tracks_reference_and_restores(
         sample, np.column_stack([source, np.zeros(rate)]), rate, subtype='PCM_16'
     )
     decoded = soundfile.read(sample, always_2d=True)[0]
+    onset = note.tick * 25
+    tempo_map = None
+    if wave is not None:
+        # A beat at 120 BPM is the same period as the pinned 2 Hz source.
+        tempo_map = TempoMap(
+            points=[
+                TempoPoint(at_seconds=0, beat=0, bpm=120, running=False),
+                TempoPoint(at_seconds=Fraction(onset, rate), beat=0, bpm=120),
+            ]
+        )
+        portable = folder / 'transport.sfz'
+        portable.write_text(sfz.read_text() + 'lfo1_beats=1\n')
+    else:
+        portable = sfz
+    binding = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
     compiled = read(
-        sfz,
+        portable,
         eq_response='sfizz_rbj',
         eq_lfo_response='sfizz_waveforms',
-        midi_binding=SfzMidiBindingRequest(
-            instrument=ScoreReference(path='instrument.toml'),
-            part='main',
-            repeated_key_release='oldest',
-        ),
+        lfo_beat_response='portable_transport' if wave is not None else 'diagnose',
+        midi_binding=binding,
     )
     assert compiled.complete and compiled.instrument is not None
     document = compiled.instrument
     prepared = prepare(document, {document.assets[0].name: decoded})
-    onset = note.tick * 25
-    actions = prepare_trace(
-        document.body,
-        [
-            Trigger(
-                tick=onset,
-                ordinal=0,
-                part='main',
-                trigger_id='note',
-                key=note.key,
-                pitch_hz=440 * 2 ** ((note.key - 69) / 12),
-            )
-        ],
-        seed=0,
-    ).actions
+    events = [
+        Trigger(
+            tick=onset,
+            ordinal=0,
+            part='main',
+            trigger_id='note',
+            key=note.key,
+            pitch_hz=440 * 2 ** ((note.key - 69) / 12),
+        )
+    ]
+    actions = prepare_trace(document.body, events, seed=0).actions
 
     def rms(audio: np.ndarray) -> np.ndarray:
         windows = audio[onset + 2048 : onset + 43_008, 0].reshape(-1, 1024)
         return np.sqrt(np.mean(windows**2, axis=1))
 
     reference = rms(harness.render_reference(executable, folder, 256))
-    assert max(reference) > 3 * min(reference)
+    assert max(reference) > (2 if wave == 3 else 3) * min(reference)
+    settled = np.ones(len(reference), dtype=bool)
+    elapsed = None
+    elapsed_actions = []
+    if wave == 3:
+        # The pinned EQ interpolates coefficients across an audio block at a pulse edge.
+        half_period = rate // 4
+        starts = (2048 + np.arange(len(reference)) * 1024) % half_period
+        settled = (starts >= 256) & (starts + 1024 <= half_period - 256)
+        elapsed_source = read(
+            sfz,
+            eq_response='sfizz_rbj',
+            eq_lfo_response='sfizz_waveforms',
+            midi_binding=binding,
+        )
+        assert elapsed_source.complete and elapsed_source.instrument is not None
+        elapsed_score = elapsed_source.instrument
+        elapsed = prepare(elapsed_score, {elapsed_score.assets[0].name: decoded})
+        elapsed_actions = prepare_trace(elapsed_score.body, events, seed=0).actions
     for backend in ('numpy', 'native'):
-        rendered = OfflineSampler(prepared, backend).advance(actions, 0, rate)
+        rendered = OfflineSampler(prepared, backend, tempo_map=tempo_map).advance(
+            actions, 0, rate
+        )
         soundfile.write(folder / f'{backend}.wav', rendered, rate, subtype='FLOAT')
         np.testing.assert_allclose(
-            rms(rendered * harness.MASTER_GAIN), reference, rtol=0.03, atol=0.0003
+            rms(rendered * harness.MASTER_GAIN)[settled],
+            reference[settled],
+            rtol=0.03,
+            atol=0.0003,
         )
+        if elapsed is not None:
+            np.testing.assert_array_equal(
+                rendered,
+                OfflineSampler(elapsed, backend).advance(elapsed_actions, 0, rate),
+            )
         split = 17_321
-        sampler = OfflineSampler(prepared, backend)
+        sampler = OfflineSampler(prepared, backend, tempo_map=tempo_map)
         first = sampler.advance(actions, 0, split)
         snapshot = SamplerSnapshot.model_validate_json(
             sampler.snapshot().model_dump_json()
         )
         second = sampler.advance([], split, rate)
-        restored = OfflineSampler(prepared, backend)
+        restored = OfflineSampler(prepared, backend, tempo_map=tempo_map)
         restored.restore(snapshot)
         np.testing.assert_array_equal(restored.advance([], split, rate), second)
         np.testing.assert_allclose(
@@ -307,6 +353,7 @@ def test_moving_numbered_eq_lfo_tracks_reference_and_restores(
     'destinations',
     [
         'eq',
+        'eq-shaped',
         'filter-pitch-volume',
         'zero-amplitude',
         'ampeg',
@@ -317,10 +364,11 @@ def test_moving_numbered_eq_lfo_tracks_reference_and_restores(
         'time-fade',
     ],
 )
-def test_linear_envelope_releases_from_current_level(
+def test_flexible_envelope_releases_from_current_level(
     gate: int,
     destinations: Literal[
         'eq',
+        'eq-shaped',
         'filter-pitch-volume',
         'zero-amplitude',
         'ampeg',
@@ -343,6 +391,7 @@ def test_linear_envelope_releases_from_current_level(
     track = midi.tracks[0]
     note_off = next(i for i, m in enumerate(track) if m.type == 'note_off')
     ampeg = destinations.startswith('ampeg')
+    shaped = destinations == 'eq-shaped'
     portable_fade = destinations == 'time-fade'
     choke = destinations in (
         'ampeg-choke',
@@ -397,11 +446,13 @@ def test_linear_envelope_releases_from_current_level(
             'off_by=7 off_time=0.08'
             '\n<region> sample=b.wav key=61 group=7 loop_mode=no_loop'
         ),
-    }[destinations]
+    }['eq' if shaped else destinations]
     stages = (
         'eg1_time0=0.08 eg1_level0=1 eg1_time1=0.2 eg1_level1=0.65 '
         'eg1_sustain=1 eg1_time2=0.08 eg1_level2=0 '
     )
+    if shaped:
+        stages += 'eg1_shape0=2 eg1_shape1=-3 eg1_shape2=-2 '
     sfz.write_text(
         sfz.read_text()
         # An integer number of 2300 Hz cycles fits inside sfizz's preload.
@@ -424,7 +475,7 @@ def test_linear_envelope_releases_from_current_level(
         sfz,
         eq_response='sfizz_rbj',
         filter_response='sfizz_rbj',
-        flex_envelope_response='portable_linear',
+        flex_envelope_response='portable_sampled' if shaped else 'portable_linear',
         timed_choke_response='portable_fade' if portable_fade else 'diagnose',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),

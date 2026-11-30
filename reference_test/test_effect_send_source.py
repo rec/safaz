@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 import soundfile
 from enge import sample_instrument
+from enge.live import NativeLiveEngine
 from enge.performance import MidiConverter
 from middy.messages import NoteOn
 from ufor.interface import ScoreReference
@@ -138,10 +139,10 @@ def test_sfizz_sums_dry_and_effect_returns_within_the_selected_pair(
             restored[frames], rendered[frames], rtol=0, atol=harness.FLOAT_ERROR
         )
 
-    _compare_offline(imported, folder, onsets, rendered)
+    _compare_renderers(imported, folder, onsets, rendered)
 
 
-def _compare_offline(
+def _compare_renderers(
     imported: SfzCompileResult, folder: Path, onsets: list[int], reference: np.ndarray
 ) -> None:
     score, binding = imported.instrument, imported.binding
@@ -157,9 +158,31 @@ def _compare_offline(
     actions = sample_instrument.prepare_trace(score.body, events, seed=0).actions
     decoded, _ = soundfile.read(folder / 'source.wav', always_2d=True)
     prepared = sample_instrument.prepare(score, {score.assets[0].name: decoded})
-    for backend in ('numpy', 'native'):
-        sampler = sample_instrument.OfflineSampler(prepared, backend)
-        audio = sampler.advance(actions, 0, harness.RATE) * harness.MASTER_GAIN
+    block_size = 256
+    engine = NativeLiveEngine(
+        {'sampler': sample_instrument.PersistentSampler(prepared, voices=4)}, block_size
+    )
+    live = np.empty(reference.shape, dtype=np.float64)
+    for first in range(0, harness.RATE, block_size):
+        last = min(first + block_size, harness.RATE)
+        batch = [a for a in actions if first <= a.tick < last]
+        engine.advance_into({'sampler': batch}, [], first, last, live[first:last])
+    for backend, rendered in (
+        (
+            'numpy',
+            sample_instrument.OfflineSampler(prepared, 'numpy').advance(
+                actions, 0, harness.RATE
+            ),
+        ),
+        (
+            'native',
+            sample_instrument.OfflineSampler(prepared, 'native').advance(
+                actions, 0, harness.RATE
+            ),
+        ),
+        ('native-live', live),
+    ):
+        audio = rendered * harness.MASTER_GAIN
         soundfile.write(
             folder / f'enge-{backend}.wav', audio, harness.RATE, subtype='FLOAT'
         )

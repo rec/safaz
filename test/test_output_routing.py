@@ -200,18 +200,23 @@ def test_auxiliary_mono_pan_cc_preserves_unsupported_generator_diagnostics() -> 
     ] == ['pan-cc-1']
 
 
-def test_rejected_auxiliary_pan_cc_keeps_the_baked_pan() -> None:
+def test_saturating_auxiliary_pan_cc_round_trips_the_authored_depths() -> None:
     result = _compile(
-        '<region> sample=sample.wav output=1 pan=-35 pan_oncc1=200',
+        '<region> sample=sample.wav output=1 pan=-75 pan_oncc1=-20 pan_oncc2=-20',
         midi_binding=MIDI,
     )
-    assert result.instrument is not None and not result.complete
-    assert any('clamping' in i.reason for i in result.unimplemented)
+    assert result.complete and result.instrument is not None and result.binding
     slot = result.instrument.body.slots[0]
-    assert slot.processing.pan == 0
-    assert [r.gain for r in slot.channels] == list(
-        pan_gains(-0.35, PanLaw.sfizz, stereo=False)
+    assert slot.processing.pan == -0.75
+    written = exporter.write(
+        result.instrument, output_response='stereo_pairs', midi_binding=result.binding
     )
+    assert written.complete, written.unimplemented
+    assert 'pan_oncc1=-20\n' in written.contents
+    assert 'pan_oncc2=-20\n' in written.contents
+    recovered = _compile(written.contents, midi_binding=MIDI)
+    assert recovered.complete and recovered.instrument is not None
+    assert recovered.instrument.body == result.instrument.body
 
 
 @pytest.mark.parametrize(

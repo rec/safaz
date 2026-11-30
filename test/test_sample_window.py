@@ -1,0 +1,246 @@
+from typing import Literal
+
+import pytest
+from ufor.events import ControlChange, Trigger
+from ufor.interface import ScoreReference
+from ufor.samples.metadata import AudioMetadata
+from ufor.samples.trace import VoiceStart, prepare
+from ufor.samples.window import SourceWindow, SourceWindowControls
+from ufor.time import Rate, Timebase
+
+from safaz.compiler import compile_instrument
+from safaz.exporter import write
+from safaz.model import SfzCompileResult, SfzLocation, SfzMidiBindingRequest
+from safaz.parser import parse
+from safaz.release import SampleWindowResponse
+
+
+@pytest.mark.parametrize('direction', ['forward', 'reverse'])
+def test_source_window_round_trips_and_captures_each_note(
+    direction: Literal['forward', 'reverse'],
+) -> None:
+    result = _compile(
+        '<control> set_cc21=64\n'
+        '<region> sample=a.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
+        f'direction={direction} loop_mode=no_loop offset=1024 end=4096 '
+        'offset_cc21=10 offset_oncc21=-15 offset_cc21=129 end_cc22=-513',
+        reverse='sfizz_stream',
+    )
+    assert result.complete and result.instrument is not None, result.unimplemented
+    assert result.binding is not None
+    document = result.instrument
+    body = document.body
+    (slot,) = body.slots
+    assert slot.source_window == SourceWindowControls(
+        offset_frames=1024, offset_depths={'cc-21': 129}, end_depths={'cc-22': -513}
+    )
+    assert 'empty_policy' not in slot.source_window.model_dump()
+    (sample,) = body.slices
+    assert (sample.start_frame, sample.end_frame) == (
+        (0, 4097) if direction == 'forward' else (43903, 48000)
+    )
+    actions = prepare(
+        body,
+        [
+            Trigger(tick=0, ordinal=0, part='main', trigger_id='first', key=60),
+            ControlChange(
+                tick=1, ordinal=0, part='main', scope='part', control='cc-22', value=1
+            ),
+            ControlChange(
+                tick=1, ordinal=1, part='main', scope='part', control='cc-21', value=0
+            ),
+            Trigger(tick=2, ordinal=0, part='main', trigger_id='second', key=60),
+        ],
+        seed=0,
+    ).actions
+    expected = [(1089, 4097), (1024, 3584)]
+    if direction == 'reverse':
+        expected = [(48000 - end, 48000 - start) for start, end in expected]
+    assert [a.window for a in actions if isinstance(a, VoiceStart)] == [
+        SourceWindow(start_frame=start, end_frame=end) for start, end in expected
+    ]
+
+    exported = write(
+        document,
+        midi_binding=result.binding,
+        sample_window_response='portable_onset',
+        reverse_coordinates='sfizz_stream',
+    )
+    assert exported.complete, exported.unimplemented
+    assert 'offset=1024\n' in exported.contents
+    assert 'offset_oncc21=129\n' in exported.contents
+    assert 'end_oncc22=-513\n' in exported.contents
+    restored = _compile(exported.contents, reverse='sfizz_stream')
+    assert restored.complete and restored.instrument is not None, restored.unimplemented
+    assert restored.instrument.body.slices == body.slices
+    assert restored.instrument.body.slots[0].source_window == slot.source_window
+    assert restored.binding == result.binding
+    assert not write(document, sample_window_response='portable_onset').complete
+
+
+@pytest.mark.parametrize(
+    ('bounds', 'tick', 'start', 'end'),
+    [
+        ('offset=100 end=511 offset_cc21=500', 0, 100, 512),
+        ('offset=100 end=511 end_cc21=-500', 0, 100, 512),
+        ('offset=512 end=511 offset_cc21=-400', 1, 112, 512),
+        ('direction=reverse offset=512 end=511 offset_cc21=-400', 1, 47488, 47888),
+    ],
+)
+def test_source_window_round_trips_when_one_onset_can_be_empty(
+    bounds: str, tick: int, start: int, end: int
+) -> None:
+    instrument = _compile(
+        f'<region> sample=a.wav key=60 pitch_keytrack=0 loop_mode=no_loop {bounds}',
+        reverse='sfizz_stream',
+    )
+    assert instrument.complete and instrument.instrument and instrument.binding, (
+        instrument.unimplemented
+    )
+    document = instrument.instrument
+    (slot,) = document.body.slots
+    assert slot.source_window is not None
+    assert slot.source_window.empty_policy == 'choke_only'
+    actions = prepare(
+        document.body,
+        [
+            Trigger(
+                tick=t,
+                ordinal=0,
+                part='main',
+                trigger_id=f'note-{t}',
+                key=60,
+                controls={'cc-21': t},
+            )
+            for t in (0, 1)
+        ],
+        seed=0,
+    ).actions
+    (action,) = (a for a in actions if isinstance(a, VoiceStart))
+    assert action.window == SourceWindow(start_frame=start, end_frame=end)
+    assert action.tick == tick
+    exported = write(
+        document,
+        midi_binding=instrument.binding,
+        sample_window_response='portable_onset',
+        reverse_coordinates='sfizz_stream',
+    )
+    assert exported.complete, exported.unimplemented
+    roundtrip = _compile(exported.contents, reverse='sfizz_stream')
+    assert roundtrip.complete and roundtrip.instrument, roundtrip.unimplemented
+    assert roundtrip.instrument.body == document.body
+
+
+def test_source_window_export_diagnoses_nominal_offset_beyond_asset() -> None:
+    compiled = _compile(
+        '<region> sample=a.wav loop_mode=no_loop offset=100 end=511 offset_cc21=500'
+    )
+    assert compiled.complete and compiled.instrument and compiled.binding
+    document = compiled.instrument
+    (slot,) = document.body.slots
+    assert slot.source_window is not None
+    changed = slot.model_copy(
+        update={
+            'source_window': slot.source_window.model_copy(
+                update={'offset_frames': 48000, 'offset_depths': {'cc-21': -47900}}
+            )
+        }
+    )
+    document = document.model_copy(
+        update={'body': document.body.model_copy(update={'slots': [changed]})}
+    )
+    exported = write(
+        document,
+        midi_binding=compiled.binding,
+        sample_window_response='portable_onset',
+    )
+    (issue,) = exported.unimplemented
+    assert 'in-file offset' in issue.reason
+
+
+@pytest.mark.parametrize(
+    ('opcodes', 'opcode', 'reason'),
+    [
+        ('offset=1 end=0 end_cc1=-1', 'end_cc1', 'reserves end=0'),
+        (
+            'loop_mode=loop_continuous loop_start=50 loop_end=150 end_oncc1=-300',
+            'end_oncc1',
+            'separate loop policy',
+        ),
+        ('direction=reverse offset_cc1=5', 'offset_cc1', 'sfizz_stream'),
+        ('count=2 offset_cc1=5', 'offset_cc1', 'no repeats'),
+        ('offset_random=2 offset_cc1=5', 'offset_cc1', 'random offset'),
+        ('offset_cc130=5', 'offset_cc130', 'standard 7-bit'),
+    ],
+)
+def test_source_window_diagnostics_point_to_the_authored_control(
+    opcodes: str, opcode: str, reason: str
+) -> None:
+    result = _compile(f'<region> sample=a.wav {opcodes}')
+    issue = next(
+        i
+        for i in result.unimplemented
+        if isinstance(i.location, SfzLocation) and i.location.opcode == opcode
+    )
+    assert reason in issue.reason
+    if result.instrument is not None:
+        assert result.instrument.body.slots[0].source_window is None
+
+
+@pytest.mark.parametrize(
+    ('profile', 'midi', 'reason'),
+    [
+        ('diagnose', True, 'portable_onset'),
+        ('portable_onset', False, 'shared MIDI channel binding'),
+    ],
+)
+def test_source_window_requires_profile_and_shared_midi(
+    profile: SampleWindowResponse, midi: bool, reason: str
+) -> None:
+    result = _compile(
+        '<region> sample=a.wav offset=100 end=511 offset_oncc21=50 loop_mode=no_loop',
+        profile=profile,
+        midi=midi,
+    )
+    assert result.instrument is not None
+    (issue,) = result.unimplemented
+    assert issue.location == SfzLocation(
+        header='region', opcode='offset_oncc21', line=1, column=42
+    )
+    assert reason in issue.reason
+    assert result.instrument.body.slices[0].start_frame == 100
+
+
+def _compile(
+    text: str,
+    *,
+    profile: SampleWindowResponse = 'portable_onset',
+    reverse: Literal['source_frames', 'sfizz_stream'] = 'source_frames',
+    midi: bool = True,
+) -> SfzCompileResult:
+    return compile_instrument(
+        parse(text),
+        name='source-window',
+        title='Source window',
+        assets={
+            'a.wav': AudioMetadata(
+                sample_rate=48000,
+                frames=48000,
+                channels=1,
+                encoding='WAV/PCM_16',
+                byte_length=96044,
+                sha256='0' * 64,
+            )
+        },
+        output_timebase=Timebase(name='output', rate=Rate(numerator=48000)),
+        output_channels=['left', 'right'],
+        sample_window_response=profile,
+        reverse_coordinates=reverse,
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        )
+        if midi
+        else None,
+    )

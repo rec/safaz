@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 import soundfile
 from enge import sample_instrument
+from enge.live import NativeLiveEngine
 from ufor.events import PerformanceEvent, Release, Trigger
 from ufor.segments import Segment
 
@@ -129,6 +130,21 @@ def test_portable_shaped_flex_amplifier_captures_at_event_time(
     expected[onset:release, 0] = gain * attack[:-1]
     expected[release : release + release_frames, 0] = gain * attack[-1] * (1 - decay)
     np.testing.assert_allclose(audio, expected, rtol=0, atol=harness.FLOAT_ERROR)
+
+    if backend == 'native':
+        live = NativeLiveEngine(
+            {'sampler': sample_instrument.PersistentSampler(prepared, voices=1)}, rate
+        )
+        rendered = np.empty_like(expected)
+        live.advance_into({'sampler': actions}, [], 0, split, rendered[:split])
+        saved = live.snapshot()
+        live.advance_into({'sampler': []}, [], split, rate, rendered[split:])
+        np.testing.assert_allclose(rendered, expected, rtol=0, atol=harness.FLOAT_ERROR)
+        live.restore(saved)
+        replay = np.empty_like(rendered[split:])
+        live.advance_into({'sampler': []}, [], split, rate, replay)
+        np.testing.assert_array_equal(replay, rendered[split:])
+        soundfile.write(tmp_path / 'native-live.wav', rendered, rate, subtype='FLOAT')
 
 
 def _region(shape: int) -> str:

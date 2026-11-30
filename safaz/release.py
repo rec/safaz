@@ -8,6 +8,7 @@ from ufor.samples import enums, playback
 TimedChokeResponse = Literal['diagnose', 'portable_fade', 'portable_captured']
 SampleEndResponse = Literal['source_exhaustion', 'portable_hold']
 SampleCountResponse = Literal['portable_one_shot', 'sfizz_order', 'sfizz_repeat']
+SampleWindowResponse = Literal['diagnose', 'portable_onset']
 FAST_RELEASE_TIME_CONSTANT = 0.006 / 9
 
 

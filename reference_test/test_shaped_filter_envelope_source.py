@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 import soundfile
 from enge import sample_instrument
+from enge.live import NativeLiveEngine
 from filter_oracle import FilterSpec, apply_filters
 from test_shaped_flex_envelope_source import _table
 from ufor.events import Release, Trigger
@@ -122,6 +123,22 @@ def test_portable_sampled_filter_shape_matches_independent_cutoff_and_q_trajecto
     expected = np.zeros_like(audio)
     expected[ONSET : ONSET + len(envelope), 0] = filtered[:, 0] * 10 ** (3 / 20)
     np.testing.assert_allclose(audio, expected, rtol=0, atol=harness.FLOAT_ERROR)
+
+    if backend == 'native':
+        live = NativeLiveEngine(
+            {'sampler': sample_instrument.PersistentSampler(prepared, voices=1)}, rate
+        )
+        rendered = np.empty_like(expected)
+        live.advance_into({'sampler': actions}, [], 0, split, rendered[:split])
+        saved = live.snapshot()
+        live.advance_into({'sampler': []}, [], split, rate, rendered[split:])
+        np.testing.assert_allclose(rendered, expected, rtol=0, atol=harness.FLOAT_ERROR)
+        live.restore(saved)
+        replay = np.empty_like(rendered[split:])
+        live.advance_into({'sampler': []}, [], split, split + 773, replay[:773])
+        live.advance_into({'sampler': []}, [], split + 773, rate, replay[773:])
+        np.testing.assert_array_equal(replay, rendered[split:])
+        soundfile.write(tmp_path / 'native-live.wav', rendered, rate, subtype='FLOAT')
 
 
 def _write_tone(folder: Path) -> Path:

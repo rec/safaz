@@ -1,10 +1,19 @@
 import subprocess
 from pathlib import Path
+from typing import Literal
 
 import harness
 import numpy as np
 import pytest
 import soundfile
+from enge import sample_instrument
+from enge.live import NativeLiveEngine
+from enge.performance import MidiConverter
+from middy.messages import ControlChange, NoteOn
+from ufor.interface import ScoreReference
+
+from safaz.model import SfzMidiBindingRequest
+from safaz.reader import read
 
 
 @pytest.mark.parametrize(
@@ -14,13 +23,15 @@ import soundfile
         pytest.param('offset=512 end=1023 end_oncc21=-512', id='end-passes-offset'),
     ],
 )
+@pytest.mark.parametrize('engine', ['sfizz', 'numpy', 'native', 'native-live'])
 def test_empty_controller_sample_window_still_chokes(
     bounds: str,
+    engine: Literal['sfizz', 'numpy', 'native', 'native-live'],
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
+    if engine == 'sfizz' and not probe:
         pytest.skip('Controller-dependent bounds require the pinned sfizz probe')
     folder = reference_paths[3] / f'empty-window-{request.node.callspec.id}'
     folder.mkdir()
@@ -40,19 +51,80 @@ def test_empty_controller_sample_window_still_chokes(
         '<region> sample=choker.wav key=61 group=7 loop_mode=no_loop '
         f'{bounds}\n'
     )
-    audio = _render(probe, sfz, '256 n 60 127\n512 c 21 127\n1024 n 61 127\n', 'empty')
-    gain = (10 ** (6 / 20) / 2) * harness.MASTER_GAIN
+    if engine == 'sfizz':
+        audio = _render(
+            probe, sfz, '256 n 60 127\n512 c 21 127\n1024 n 61 127\n', 'empty'
+        )
+        master = harness.MASTER_GAIN
+        first_decrement = 1
+    else:
+        audio = _render_portable_choke(sfz, victim, choker, engine)
+        master = 1
+        first_decrement = 0
+    gain = (10 ** (6 / 20) / 2) * master
     np.testing.assert_allclose(
         audio[768:1024, 0], 0.25 * gain, rtol=0, atol=harness.PCM_ERROR
     )
     # The held victim enters the fast release on the second note's MIDI tick.
-    decay = np.exp(-9 * np.arange(1, 129) / (0.006 * rate))
+    decay = np.exp(-9 * (np.arange(128) + first_decrement) / (0.006 * rate))
     np.testing.assert_allclose(
         audio[1024:1152, 0], 0.25 * gain * decay, rtol=0, atol=harness.PCM_ERROR
     )
-    # The choker's forced terminal release starts before its envelope rises.
+    # The choker produces no audible signal while the victim retires.
     assert np.max(np.abs(audio[:, 1])) < 1e-12
     assert np.max(np.abs(audio[4608:4864])) < harness.PCM_ERROR
+
+
+def _render_portable_choke(
+    sfz: Path,
+    victim: np.ndarray,
+    choker: np.ndarray,
+    engine: Literal['numpy', 'native', 'native-live'],
+) -> np.ndarray:
+    converted = read(
+        sfz,
+        sample_window_response='portable_onset',
+        timed_choke_response='portable_captured',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert converted.complete and converted.instrument and converted.binding, (
+        converted.unimplemented
+    )
+    document = converted.instrument
+    converter = MidiConverter(
+        source='bounds', binding=converted.binding, instrument=document
+    )
+    events = [
+        e
+        for t, m in (
+            (256, NoteOn(channel=1, note=60, velocity=127)),
+            (512, ControlChange(channel=1, controller=21, value=127)),
+            (1024, NoteOn(channel=1, note=61, velocity=127)),
+        )
+        for e in converter.feed(m, tick=t, ordinal=0)
+    ]
+    fixtures = {'victim.wav': victim, 'choker.wav': choker}
+    prepared = sample_instrument.prepare(
+        document, {a.name: fixtures[a.location.path] for a in document.assets}
+    )
+    actions = sample_instrument.prepare_trace(prepared, events, seed=0).actions
+    rate = harness.RATE
+    if engine == 'native-live':
+        live = NativeLiveEngine(
+            {'sampler': sample_instrument.PersistentSampler(prepared, voices=1)}, rate
+        )
+        audio = np.empty((rate, 2))
+        live.advance_into({'sampler': actions}, [], 0, rate, audio)
+    else:
+        audio = sample_instrument.OfflineSampler(prepared, engine).advance(
+            actions, 0, rate
+        )
+    soundfile.write(sfz.with_suffix('.wav'), audio, rate, subtype='FLOAT')
+    return audio
 
 
 @pytest.mark.parametrize(
