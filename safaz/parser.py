@@ -11,6 +11,7 @@ from ufor.assets import RelativeFileLocation
 
 from .model import (
     InstrumentMetadata,
+    ParsedEffect,
     ParsedOpcode,
     ParsedRegion,
     SfzLocation,
@@ -55,13 +56,14 @@ def parse(
     if include_loader is not None:
         text, source_lines = _expand_includes(text, source_name, include_loader, inline)
     metadata, slots, metadata_issues = _metadata(text)
-    regions, control_opcodes, curves, issues = _parse(text, inline)
+    regions, control_opcodes, curves, effects, issues = _parse(text, inline)
     if not regions and not issues:
         raise ValueError('SFZ file contains no regions')
     return SfzSource(
         regions=regions,
         control_opcodes=control_opcodes,
         curves=curves,
+        effects=effects,
         instrument_metadata=metadata or {},
         slot_metadata=slots,
         unimplemented=[
@@ -203,6 +205,7 @@ def _parse(
     list[ParsedRegion],
     list[ParsedOpcode],
     list[list[ParsedOpcode]],
+    list[ParsedEffect],
     list[UnimplementedFeature],
 ]:
     unimplemented: list[UnimplementedFeature] = []
@@ -225,21 +228,24 @@ def _parse(
     regions: list[ParsedRegion] = []
     control_opcodes: list[ParsedOpcode] = []
     curves: list[list[ParsedOpcode]] = []
+    effects: list[ParsedEffect] = []
     variables: dict[str, str] = {}
     next_definition = 0
 
     def finish_region() -> None:
         if current == 'region':
+            opcodes = [
+                *global_opcodes,
+                *master_opcodes,
+                *group_opcodes,
+                *region_opcodes,
+            ]
             regions.append(
                 ParsedRegion(
                     default_path=default_path,
-                    opcodes=[
-                        *global_opcodes,
-                        *master_opcodes,
-                        *group_opcodes,
-                        *region_opcodes,
-                    ],
+                    opcodes=[o for o in opcodes if o.opcode != 'effect1'],
                     line=current_line,
+                    effect_sends=[o for o in opcodes if o.opcode == 'effect1'],
                 )
             )
 
@@ -267,6 +273,8 @@ def _parse(
             current_line = line
             if current == 'curve':
                 curves.append([])
+            elif current == 'effect':
+                effects.append(ParsedEffect(line=line, column=column, opcodes=[]))
             if header_support(current) != Support.supported:
                 unimplemented.append(
                     UnimplementedFeature(
@@ -314,6 +322,8 @@ def _parse(
         if header_support(current) != Support.supported:
             if current == 'curve':
                 curves[-1].append(item)
+            elif current == 'effect':
+                effects[-1].opcodes.append(item)
             _add_unimplemented(
                 unimplemented,
                 item,
@@ -346,19 +356,22 @@ def _parse(
                 _add_unimplemented(unimplemented, item, diagnostic_reason(name))
         elif INITIAL_CONTROLLER.fullmatch(name):
             _add_unimplemented(unimplemented, item, 'SFZ set_ccN requires <control>')
-        elif not supported:
+        elif not supported and canonical != 'effect1':
             _add_unimplemented(unimplemented, item, diagnostic_reason(name))
-        elif current == 'global':
-            global_opcodes.append(item)
-        elif current == 'master':
-            master_opcodes.append(item)
-        elif current == 'group':
-            group_opcodes.append(item)
         else:
-            region_opcodes.append(item)
+            if not supported:
+                _add_unimplemented(unimplemented, item, diagnostic_reason(name))
+            if current == 'global':
+                global_opcodes.append(item)
+            elif current == 'master':
+                master_opcodes.append(item)
+            elif current == 'group':
+                group_opcodes.append(item)
+            else:
+                region_opcodes.append(item)
 
     finish_region()
-    return regions, control_opcodes, curves, unimplemented
+    return regions, control_opcodes, curves, effects, unimplemented
 
 
 def _add_unimplemented(

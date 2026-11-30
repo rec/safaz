@@ -9,7 +9,12 @@ from typing import Literal
 
 from ufor import envelfo, modulation, segments
 from ufor.approach import ExponentialApproach
-from ufor.assets import AudioDescription, ContentIdentity, RelativeFileLocation
+from ufor.assets import (
+    AudioAsset,
+    AudioDescription,
+    ContentIdentity,
+    RelativeFileLocation,
+)
 from ufor.control import Scope
 from ufor.interface import AudioBinding, EventType, Input, Output, PerformanceBinding
 from ufor.performance_binding import (
@@ -21,17 +26,20 @@ from ufor.performance_binding import (
 )
 from ufor.samples import controls, crossfade, enums, playback, processing, selection
 from ufor.samples.instrument import (
-    AudioAsset,
+    GeneratedSampleSlot,
     SampleInstrument,
     SampleInstrumentScore,
     SampleSettings,
     SampleSlot,
+    Slot,
 )
 from ufor.samples.metadata import AudioMetadata
+from ufor.samples.source import GeneratedSource, SilenceSource, SineSource
 from ufor.samples.variation import Variation
 from ufor.streams import AudioType
 from ufor.time import Rate, Timebase
 
+from .effect_buses import import_effects
 from .filter_envelope import filter_envelope
 from .filters import (
     EQ_MAX_GAIN_DB,
@@ -43,6 +51,7 @@ from .filters import (
     eq_velocity_in_range,
 )
 from .flex_envelope import FlexEnvelopeResponse, flex_envelopes
+from .generated import SFIZZ_SINE_PHASE, GeneratedSourceResponse
 from .loop_crossfade import DEFAULT_CROSSFADE_SECONDS, pre_entry_crossfade_frames
 from .model import (
     ParsedOpcode,
@@ -118,7 +127,7 @@ from .release import (
 )
 from .spatial import (
     OutputResponse,
-    mono_pan_routes,
+    canonical_pan_routes,
     stereo_pair_routes,
     stereo_routes,
     valid_stereo_pairs,
@@ -164,6 +173,7 @@ def compile_instrument(
     reverse_coordinates: Literal['source_frames', 'sfizz_stream'] = 'source_frames',
     sample_end_response: SampleEndResponse = 'source_exhaustion',
     sample_count_response: SampleCountResponse = 'portable_one_shot',
+    generated_source_response: GeneratedSourceResponse = 'diagnose',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     volume_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
@@ -175,9 +185,9 @@ def compile_instrument(
     midi_binding: SfzMidiBindingRequest | None = None,
 ) -> SfzCompileResult:
     """Build a native document from parsed text and caller-supplied asset facts."""
-    if output_response not in ('diagnose', 'stereo_pairs'):
+    if output_response not in ('diagnose', 'stereo_pairs', 'sfizz_static_buses'):
         raise ValueError(f'Unknown SFZ output response: {output_response}')
-    if output_response == 'stereo_pairs' and not valid_stereo_pairs(output_channels):
+    if output_response != 'diagnose' and not valid_stereo_pairs(output_channels):
         raise ValueError('SFZ output requires 2 to 32 distinct names in stereo pairs')
     if sequence_counter not in ('reject', 'all_note_ons'):
         raise ValueError(f'Unknown SFZ sequence counter rule: {sequence_counter}')
@@ -209,7 +219,11 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ LFO depth response: {lfo_depth_response}')
     if lfo_beat_response not in ('diagnose', 'portable_transport'):
         raise ValueError(f'Unknown SFZ LFO beat response: {lfo_beat_response}')
-    if flex_envelope_response not in ('diagnose', 'portable_linear'):
+    if flex_envelope_response not in (
+        'diagnose',
+        'portable_linear',
+        'portable_sampled',
+    ):
         raise ValueError(
             f'Unknown SFZ flexible envelope response: {flex_envelope_response}'
         )
@@ -257,6 +271,10 @@ def compile_instrument(
         'sfizz_repeat',
     ):
         raise ValueError(f'Unknown SFZ sample count response: {sample_count_response}')
+    if generated_source_response not in ('diagnose', 'sfizz_fixed_phase'):
+        raise ValueError(
+            f'Unknown SFZ generated source response: {generated_source_response}'
+        )
     if cc_crossfade_response not in ('diagnose', 'portable_ramp', 'sfizz_endpoints'):
         raise ValueError(f'Unknown SFZ CC crossfade response: {cc_crossfade_response}')
     if pitch_cc_response not in ('diagnose', 'portable_ramp'):
@@ -395,7 +413,7 @@ def compile_instrument(
     binding = _midi_binding(
         source, name, title, midi_binding, unimplemented, controller_numbers
     )
-    slots: list[SampleSlot] = []
+    slots: list[Slot] = []
     slices: list[playback.Slice] = []
     slot_regions: list[ParsedRegion] = []
     choke_targets: dict[str, dict[str, selection.Choke]] = {}
@@ -406,7 +424,7 @@ def compile_instrument(
                 assets,
                 asset_ids,
                 output_channels,
-                output_response == 'stereo_pairs',
+                output_response != 'diagnose',
                 region,
                 unimplemented,
                 sequence_counter,
@@ -432,6 +450,7 @@ def compile_instrument(
                 reverse_coordinates == 'sfizz_stream',
                 sample_end_response == 'portable_hold',
                 sample_count_response,
+                generated_source_response,
                 cc_crossfade_response,
                 live_cc_responses,
                 filter_pressure_response,
@@ -443,9 +462,10 @@ def compile_instrument(
                 group, choke = victim
                 choke_targets.setdefault(group, {})[choke.group] = choke
             if metadata := source.slot_metadata.get(index):
-                slot = SampleSlot.model_validate(slot.model_dump() | metadata)
+                slot = type(slot).model_validate(slot.model_dump() | metadata)
             slots.append(slot)
-            slices.append(sample_slice)
+            if sample_slice is not None:
+                slices.append(sample_slice)
             slot_regions.append(region)
     for index, region in enumerate(slot_regions):
         group = _group(
@@ -462,6 +482,13 @@ def compile_instrument(
     )
     note_voice_pools = _note_voice_pools(
         slots, slot_regions, unimplemented, note_polyphony_response
+    )
+    effect_buses, effect_routing = (
+        import_effects(
+            name, output_channels, source.effects, slots, slot_regions, unimplemented
+        )
+        if slots and output_response == 'sfizz_static_buses'
+        else ([], [])
     )
     document = None
     has_bend = any(b.name == 'pitch-bend' for s in slots for b in s.bindings)
@@ -581,6 +608,7 @@ def compile_instrument(
                         articulations=articulations,
                     ),
                     slots=slots,
+                    effect_buses=effect_buses,
                     slices=slices,
                     voice_pools=voice_pools,
                     note_voice_pools=note_voice_pools,
@@ -593,6 +621,7 @@ def compile_instrument(
     return SfzCompileResult(
         instrument=document,
         binding=binding if document is not None else None,
+        effect_routing=effect_routing,
         unimplemented=unimplemented,
     )
 
@@ -771,11 +800,11 @@ def _keyswitches(
 
 
 def _polyphony_pools(
-    slots: list[SampleSlot],
+    slots: list[Slot],
     regions: list[ParsedRegion],
     unimplemented: list[UnimplementedFeature],
     overflow: Literal['diagnose', 'oldest_immediate'],
-) -> tuple[list[SampleSlot], list[selection.VoicePool]]:
+) -> tuple[list[Slot], list[selection.VoicePool]]:
     groups: dict[str, list[tuple[int, ParsedOpcode | None]]] = {}
     for index, region in enumerate(regions):
         values = {o.opcode: o.value for o in region.opcodes}
@@ -841,12 +870,12 @@ def _polyphony_pools(
 
 
 def _note_voice_pools(
-    slots: list[SampleSlot],
+    slots: list[Slot],
     regions: list[ParsedRegion],
     unimplemented: list[UnimplementedFeature],
     response: Literal['diagnose', 'portable_release'],
 ) -> list[selection.NoteVoicePool]:
-    groups: dict[str, list[tuple[SampleSlot, dict[str, ParsedOpcode]]]] = {}
+    groups: dict[str, list[tuple[Slot, dict[str, ParsedOpcode]]]] = {}
     for slot, region in zip(slots, regions, strict=True):
         declarations = {d.opcode: d for d in region.opcodes}
         group = declarations.get('group')
@@ -1064,11 +1093,12 @@ def _slot(
     sfizz_reverse_coordinates: bool,
     hold_sample_end: bool,
     sample_count_response: SampleCountResponse,
+    generated_source_response: GeneratedSourceResponse,
     cc_crossfade_response: CcCrossfadeResponse,
     live_cc_responses: dict[str, Literal['diagnose', 'portable_ramp']],
     filter_pressure_response: Literal['diagnose', 'portable_step'],
     custom_curves: dict[int, list[float] | None],
-) -> tuple[SampleSlot, playback.Slice, tuple[str, selection.Choke] | None] | None:
+) -> tuple[Slot, playback.Slice | None, tuple[str, selection.Choke] | None] | None:
     control_trigger = None
     if any(CONTROLLER_TRIGGER.fullmatch(o.opcode) for o in region.opcodes):
         control_trigger = _control_trigger(region, unimplemented)
@@ -1121,13 +1151,23 @@ def _slot(
 
     if (sample := values.get('sample')) is None:
         raise ValueError(f'Region {index}: sample is required')
+    generated = None
     if sample.startswith('*'):
+        generated = _generated_source(
+            values,
+            declarations,
+            generated_source_response,
+            control_trigger is not None,
+            unimplemented,
+        )
+        if generated is None:
+            return None
+    elif 'oscillator_phase' in declarations:
         _add_unimplemented(
             unimplemented,
-            declarations['sample'],
-            'Generated SFZ samples are not implemented',
+            declarations['oscillator_phase'],
+            'SFZ file oscillator phase requires a wavetable source profile',
         )
-        return None
     if 'end' in values and _integer(values['end'], 'end', minimum=-1) <= (
         0 if sfizz_reverse_coordinates and values.get('direction') == 'reverse' else -1
     ):
@@ -1148,7 +1188,9 @@ def _slot(
         lowest_key=low_key,
         highest_key=high_key,
         reference_pitch_hz=(
-            440.0 * 2 ** ((pitch_keycenter - 69) / 12) if tracking else None
+            440.0 * 2 ** ((pitch_keycenter - 69) / 12)
+            if tracking or isinstance(generated, SineSource)
+            else None
         ),
         minimum_velocity=_velocity(values.get('lovel', '1'), 'lovel'),
         maximum_velocity=_velocity(values.get('hivel', '127'), 'hivel'),
@@ -1158,7 +1200,8 @@ def _slot(
     sample_path = PurePosixPath(
         region.default_path.replace('\\', '/')
     ) / sample.replace('\\', '/')
-    metadata = asset_metadata[str(sample_path)]
+    metadata = asset_metadata[str(sample_path)] if generated is None else None
+    source_channels = metadata.channels if metadata is not None else 1
     baked_pair: list[str] | None = None
     output = declarations.get('output')
     if route_stereo_pairs:
@@ -1176,7 +1219,7 @@ def _slot(
                 'SFZ output is outside the configured stereo pairs',
             )
             return None
-        if metadata.channels not in (1, 2):
+        if source_channels not in (1, 2):
             _add_unimplemented(
                 unimplemented,
                 output or declarations['sample'],
@@ -1191,9 +1234,12 @@ def _slot(
         )
     kwargs: dict[str, object] = {
         'name': f'region-{index}',
-        'slice': f'slice-{index}',
         'mapping': mapping,
     }
+    if generated is None:
+        kwargs['slice'] = f'slice-{index}'
+    else:
+        kwargs['source'] = generated
     if control_trigger is not None:
         kwargs['trigger'] = enums.TriggerKind.control
         kwargs['control_trigger'] = control_trigger
@@ -1354,54 +1400,66 @@ def _slot(
             )
     if name := values.get('region_label'):
         kwargs['title'] = name
-    result = _playback(
-        index,
-        values,
-        declarations,
-        metadata,
-        unimplemented,
-        sfizz_reverse_coordinates,
-        last_playback_mode_opcode,
-        sample_count_response == 'sfizz_repeat',
-    )
-    sample_slice = playback.Slice.model_validate(
-        dict(
-            name=f'slice-{index}',
-            asset=asset_ids[str(sample_path)],
-            start_frame=result.pop('start_frame', 0),
-            end_frame=result.pop('end_frame', metadata.frames),
-            loop=result.pop('loop', None),
+    sample_slice = None
+    if metadata is None:
+        result = {}
+        if (delay_opcode := declarations.get('delay')) is not None:
+            delay = _start_delay(delay_opcode, unimplemented)
+            if delay is not None:
+                result['start_delay_seconds'] = delay
+    else:
+        result = _playback(
+            index,
+            values,
+            declarations,
+            metadata,
+            unimplemented,
+            sfizz_reverse_coordinates,
+            last_playback_mode_opcode,
+            sample_count_response == 'sfizz_repeat',
         )
-    )
-    if (
-        sample_count_response == 'sfizz_repeat'
-        and isinstance(plays := result.get('play_count'), int)
-        and plays > 1
-    ):
-        span = sfizz_repeat_span(sample_slice)
-        reason = None
-        if control_trigger is not None or values.get('trigger', 'attack') != 'attack':
-            reason = 'SFZ repeat seams require ordinary note-on regions'
-        elif span <= 0:
-            reason = 'SFZ repeat seams require at least three source frames'
-        elif (
-            result.get('direction') == enums.Direction.backward
-            and not sfizz_reverse_coordinates
-        ):
-            reason = (
-                'SFZ reverse repeat seams require reverse_coordinates="sfizz_stream"'
+        sample_slice = playback.Slice.model_validate(
+            dict(
+                name=f'slice-{index}',
+                asset=asset_ids[str(sample_path)],
+                start_frame=result.pop('start_frame', 0),
+                end_frame=result.pop('end_frame', metadata.frames),
+                loop=result.pop('loop', None),
             )
-        elif _integer(values.get('offset_random', '0'), 'offset_random', minimum=0):
-            reason = 'SFZ repeat seams require a fixed start offset'
-        if reason is None:
-            result['repeat_span_frames'] = span
-        else:
-            _add_unimplemented(unimplemented, declarations['count'], reason)
-            result.pop('play_count')
+        )
+        if (
+            sample_count_response == 'sfizz_repeat'
+            and isinstance(plays := result.get('play_count'), int)
+            and plays > 1
+        ):
+            span = sfizz_repeat_span(sample_slice)
+            reason = None
+            if (
+                control_trigger is not None
+                or values.get('trigger', 'attack') != 'attack'
+            ):
+                reason = 'SFZ repeat seams require ordinary note-on regions'
+            elif span <= 0:
+                reason = 'SFZ repeat seams require at least three source frames'
+            elif (
+                result.get('direction') == enums.Direction.backward
+                and not sfizz_reverse_coordinates
+            ):
+                reason = (
+                    'SFZ reverse repeat seams require reverse_coordinates='
+                    '"sfizz_stream"'
+                )
+            elif _integer(values.get('offset_random', '0'), 'offset_random', minimum=0):
+                reason = 'SFZ repeat seams require a fixed start offset'
+            if reason is None:
+                result['repeat_span_frames'] = span
+            else:
+                _add_unimplemented(unimplemented, declarations['count'], reason)
+                result.pop('play_count')
     slot_playback = playback.SlotPlayback.model_validate(result)
     kwargs['playback'] = slot_playback
     processing_values = _processing(
-        values, declarations, metadata.channels, unimplemented
+        values, declarations, source_channels, unimplemented
     )
     width = _number(values.get('width', '100'), 'width') / 100
     position = _number(values.get('position', '0'), 'position') / 100
@@ -1412,7 +1470,7 @@ def _slot(
     if baked_pair is not None:
         kwargs['channels'] = stereo_pair_routes(
             baked_pair,
-            stereo=metadata.channels == 2,
+            stereo=source_channels == 2,
             width=width,
             pan=authored_pan,
             position=position,
@@ -1420,14 +1478,14 @@ def _slot(
         processing_values.pop('pan', None)
         processing_values.pop('stereo_balance', None)
     else:
-        kwargs['channels'] = _channel_routes(metadata.channels, output_channels)
-    if baked_pair is None and metadata.channels == 2 and (width != 1 or position):
+        kwargs['channels'] = _channel_routes(source_channels, output_channels)
+    if baked_pair is None and source_channels == 2 and (width != 1 or position):
         if width == 1 and not authored_pan:
             processing_values['stereo_balance'] = position
         else:
             kwargs['channels'] = stereo_routes(width, authored_pan, position)
             processing_values.pop('stereo_balance', None)
-    elif metadata.channels > 2:
+    elif source_channels > 2:
         for name, active in (('width', width != 1), ('position', bool(position))):
             if active:
                 _add_unimplemented(
@@ -1451,21 +1509,18 @@ def _slot(
         processing_values['filters'] = filters
         processing_values['filter_order'] = processing.FilterOrder.after_amplitude
     pan_target = None
-    if output_channels == ['left', 'right']:
-        if metadata.channels == 1:
+    if output_channels == ['left', 'right'] or baked_pair is not None:
+        if source_channels == 1:
             pan_target = 'pan'
-        elif metadata.channels == 2 and width == 1 and position == 0:
+        elif source_channels == 2 and width == 1 and position == 0:
             pan_target = 'stereo_balance'
-    cc_pan_target = (
-        'pan' if baked_pair is not None and metadata.channels == 1 else pan_target
-    )
     controller_routes = _continuous_cc(
         region.opcodes,
         midi_available,
         live_cc_responses,
         custom_curves,
         {f.name for f in filters},
-        cc_pan_target,
+        pan_target,
         unimplemented,
     )
     for number, suffix, control in (
@@ -1589,6 +1644,7 @@ def _slot(
     kwargs['envelope'] = slot_envelope
     if (
         hold_sample_end
+        and sample_slice is not None
         and flex_amplitude is None
         and control_trigger is None
         and values.get('trigger') in (None, 'attack')
@@ -1633,20 +1689,22 @@ def _slot(
                 ],
             ),
         )
-    if cc_pan_target is not None and (
+    if pan_target is not None and (
         pan_routes := [
-            r for _, r, _ in controller_routes if r.target.parameter == cc_pan_target
+            r for _, r, _ in controller_routes if r.target.parameter == pan_target
         ]
         + [r for _, r in pan_lfos.values()]
-        + [r for _, r in flex_routes if r.target.parameter == cc_pan_target]
+        + [r for _, r in flex_routes if r.target.parameter == pan_target]
     ):
         minimum, maximum = additive_bounds(pan_routes, authored_pan)
         if -1 <= minimum and maximum <= 1:
             parameters.append(additive_parameter(pan_routes, authored_pan))
             if baked_pair is not None:
-                kwargs['channels'] = mono_pan_routes(baked_pair)
+                kwargs['channels'] = canonical_pan_routes(
+                    baked_pair, stereo=source_channels == 2
+                )
                 if 'pan' in values:
-                    processing_values['pan'] = authored_pan
+                    processing_values[pan_target] = authored_pan
         else:
             reason = (
                 'Combined SFZ pan modulators require clamping '
@@ -1654,7 +1712,7 @@ def _slot(
             )
             available = []
             for declaration, route, binding in controller_routes:
-                if route.target.parameter == cc_pan_target:
+                if route.target.parameter == pan_target:
                     _add_unimplemented(
                         unimplemented,
                         declaration,
@@ -1672,7 +1730,7 @@ def _slot(
             pan_lfos.clear()
             remaining_flex_routes = []
             for declaration, route in flex_routes:
-                if route.target.parameter == cc_pan_target:
+                if route.target.parameter == pan_target:
                     _add_unimplemented(unimplemented, declaration, reason)
                 else:
                     remaining_flex_routes.append((declaration, route))
@@ -1834,26 +1892,11 @@ def _slot(
                 continue
             source = f'numbered-lfo-{number}'
             name = f'{source}-{field}'
-            resonance = field.startswith('resonance')
-            base, scale = (10, 20) if resonance else (2, 1200)
-            exponent = depth * extent / scale
+            if live := numbered_depths.get(name):
+                depth = live[0]
             numbered_filters[name] = (
                 declaration,
-                modulation.Route(
-                    name=name,
-                    source=source,
-                    target=modulation.Target(
-                        name=f'filter-{filter_name}',
-                        parameter='q' if resonance else 'cutoff_hz',
-                    ),
-                    operation=modulation.Operation.multiply,
-                    unit=modulation.Unit.ratio,
-                    interpolation=modulation.Interpolation.exponential,
-                    points=[
-                        modulation.Point(input=-extent, amount=base**-exponent),
-                        modulation.Point(input=extent, amount=base**exponent),
-                    ],
-                ),
+                numbered_lfo_route(source, field, depth, extent),
             )
     filter_modulators = numbered_filters | {
         r.name: (d, r)
@@ -1944,6 +1987,13 @@ def _slot(
         r for r in filter_routes if r.name in filter_modulators
     ]
     routes.extend(retained_filter_modulators)
+    for carrier in retained_filter_modulators:
+        if live := numbered_depths.get(carrier.name):
+            _, definition, control_bindings = live
+            parameters.extend(definition.parameters)
+            sources.extend(definition.sources)
+            routes.extend(definition.routes)
+            bindings.extend(control_bindings)
     filter_sources = {r.source for r in retained_filter_modulators}
     if key_routes:
         sources.append(
@@ -2080,9 +2130,10 @@ def _slot(
         )
         if number in pan_lfos:
             routes.append(pan_lfos[number][1])
-        for field, (_, depth) in depths.items():
-            if field not in ('pitch', 'volume', 'amplitude'):
+        for field in ('pitch', 'volume', 'amplitude'):
+            if (setting := depths.get(field)) is None:
                 continue
+            _, depth = setting
             gain_modulated |= field != 'pitch'
             carrier = numbered_lfo_route(source, field, depth, extent)
             if live := numbered_depths.get(carrier.name):
@@ -2295,7 +2346,103 @@ def _slot(
                     release_time_constant_seconds=release_time_constant,
                 ),
             )
-    return SampleSlot.model_validate(kwargs), sample_slice, victim
+    slot_type = SampleSlot if generated is None else GeneratedSampleSlot
+    return slot_type.model_validate(kwargs), sample_slice, victim
+
+
+def _generated_source(
+    values: dict[str, str],
+    declarations: dict[str, ParsedOpcode],
+    response: GeneratedSourceResponse,
+    control_triggered: bool,
+    issues: list[UnimplementedFeature],
+) -> GeneratedSource | None:
+    sample = values['sample']
+    if response == 'diagnose':
+        _add_unimplemented(
+            issues,
+            declarations['sample'],
+            'Generated SFZ samples require '
+            'generated_source_response="sfizz_fixed_phase"',
+        )
+        return None
+    if sample not in ('*sine', '*silence'):
+        _add_unimplemented(
+            issues,
+            declarations['sample'],
+            'Generated source profile supports *sine and *silence',
+        )
+        return None
+    if control_triggered or values.get('trigger', 'attack') != 'attack':
+        _add_unimplemented(
+            issues,
+            declarations.get('trigger', declarations['sample']),
+            'Generated SFZ sources require a note-on region',
+        )
+        return None
+    if (phase := declarations.get('oscillator_phase')) is not None and _number(
+        phase.value, 'oscillator_phase'
+    ) != 0:
+        _add_unimplemented(
+            issues, phase, 'Generated source profile requires oscillator_phase=0'
+        )
+        return None
+    incompatible = [
+        d
+        for name, d in declarations.items()
+        if name
+        in (
+            'count',
+            'offset',
+            'offset_random',
+            'end',
+            'loop_start',
+            'loop_end',
+            'loop_count',
+            'loop_crossfade',
+            'loop_type',
+            'sample_fadeout',
+        )
+        or (name == 'loop_mode' and d.value != 'no_loop')
+        or (name == 'direction' and d.value != 'forward')
+    ]
+    if incompatible:
+        for opcode in incompatible:
+            _add_unimplemented(
+                issues, opcode, 'Generated SFZ sources have no file bounds or traversal'
+            )
+        return None
+    if sample == '*sine':
+        return SineSource(phase_cycles=SFIZZ_SINE_PHASE)
+    return SilenceSource()
+
+
+def _start_delay(
+    opcode: ParsedOpcode,
+    issues: list[UnimplementedFeature],
+    *,
+    one_shot_attack: bool = False,
+) -> Fraction | None:
+    try:
+        duration = Decimal(opcode.value)
+    except InvalidOperation:
+        raise ValueError(f'delay must be numeric: {opcode.value}') from None
+    if not duration.is_finite() or not 0 <= duration <= 100:
+        raise ValueError('delay must be between 0 and 100 seconds')
+    delay = None if duration and duration.adjusted() < -19 else Fraction(duration)
+    if delay is None or max(delay.numerator, delay.denominator) >= 2**63:
+        _add_unimplemented(
+            issues, opcode, 'SFZ start delay exceeds the native exact rational range'
+        )
+    elif delay and one_shot_attack:
+        _add_unimplemented(
+            issues,
+            opcode,
+            'SFZ one-shot delayed note-off behavior differs between players',
+        )
+    else:
+        return delay
+    return None
 
 
 def _playback(
@@ -2468,31 +2615,14 @@ def _playback(
             declarations['loop_type'],
             'SFZ loop_type requires an active loop',
         )
-    if 'delay' in values:
-        try:
-            duration = Decimal(values['delay'])
-        except InvalidOperation:
-            raise ValueError(f'delay must be numeric: {values["delay"]}') from None
-        if not duration.is_finite() or not 0 <= duration <= 100:
-            raise ValueError('delay must be between 0 and 100 seconds')
-        delay = None if duration and duration.adjusted() < -19 else Fraction(duration)
-        if delay is None or max(delay.numerator, delay.denominator) >= 2**63:
-            _add_unimplemented(
-                unimplemented,
-                declarations['delay'],
-                'SFZ start delay exceeds the native exact rational range',
-            )
-        elif (
-            delay
-            and not release_trigger
-            and result.get('mode') == enums.PlaybackMode.one_shot
-        ):
-            _add_unimplemented(
-                unimplemented,
-                declarations['delay'],
-                'SFZ one-shot delayed note-off behavior differs between players',
-            )
-        else:
+    if (delay_opcode := declarations.get('delay')) is not None:
+        delay = _start_delay(
+            delay_opcode,
+            unimplemented,
+            one_shot_attack=not release_trigger
+            and result.get('mode') == enums.PlaybackMode.one_shot,
+        )
+        if delay is not None:
             result['start_delay_seconds'] = delay
     if 'sample_fadeout' in values:
         fade = _number(values['sample_fadeout'], 'sample_fadeout')
@@ -2618,7 +2748,7 @@ def _variation(
     values: dict[str, str],
     declarations: dict[str, ParsedOpcode],
     slot_playback: playback.SlotPlayback,
-    sample: playback.Slice,
+    sample: playback.Slice | None,
     processing_values: dict[str, object],
     response: Literal['diagnose', 'portable_seeded'],
     control_triggered: bool,
@@ -2650,6 +2780,7 @@ def _variation(
             )
         elif opcode == 'offset_random' and (
             slot_playback.direction == enums.Direction.backward
+            or sample is None
             or sample.loop is not None
             or sample.end_frame is None
             or sample.start_frame + offset >= sample.end_frame
@@ -3379,8 +3510,8 @@ def _continuous_cc(
             reason = 'SFZ channel pressure CC129 requires a plain pitch or volume depth'
         elif pan and pan_target is None:
             reason = (
-                'SFZ pan CC requires mono to one stereo pair, or canonical '
-                'left/right stereo with identity width and zero output position'
+                'SFZ pan CC requires mono or canonical left/right stereo to one '
+                'stereo pair, with identity width and zero output position for stereo'
             )
         elif filter_name is not None and filter_name not in filters:
             reason = f'SFZ {target} CC requires a supported static filter'

@@ -9,7 +9,7 @@ from ufor.performance_binding import PerformanceBindingScore
 from ufor.samples import processing
 from ufor.samples.instrument import SampleInstrumentScore
 
-from .spatial import mono_pan_routes
+from .spatial import canonical_pan_routes
 
 
 class SfzLocation(base.Model):
@@ -33,9 +33,20 @@ class UnimplementedFeature(base.Model):
     reason: str
 
 
+class SfzEffectRouting(base.Model):
+    """The two SFZ returns that sum into one portable bus return."""
+
+    bus: base.Identifier
+    main: base.UnitInterval
+    mix: base.UnitInterval
+
+
 class SfzCompileResult(base.Model):
     instrument: SampleInstrumentScore | None
     binding: PerformanceBindingScore | None = None
+    effect_routing: list[SfzEffectRouting] = Field(
+        default_factory=list, exclude_if=lambda v: not v
+    )
     unimplemented: list[UnimplementedFeature] = Field(default_factory=list)
 
     @property
@@ -64,6 +75,15 @@ class ParsedRegion(base.Model):
     default_path: str
     opcodes: list[ParsedOpcode]
     line: int
+    effect_sends: list[ParsedOpcode] = Field(
+        default_factory=list, exclude_if=lambda v: not v
+    )
+
+
+class ParsedEffect(base.Model):
+    line: int
+    column: int
+    opcodes: list[ParsedOpcode]
 
 
 class Opcode(base.Model):
@@ -99,6 +119,9 @@ class SfzSource(base.Model):
     curves: list[list[ParsedOpcode]] = Field(
         default_factory=list, exclude_if=lambda v: not v
     )
+    effects: list[ParsedEffect] = Field(
+        default_factory=list, exclude_if=lambda v: not v
+    )
     source_lines: list[SourceLine] = Field(
         default_factory=list, exclude_if=lambda v: not v
     )
@@ -121,5 +144,5 @@ def _channel_routes(channels: int, outputs: list[str]) -> list[processing.Channe
     if inputs == outputs:
         return [processing.ChannelRoute(input=c, output=c, gain=1) for c in inputs]
     if inputs == ['mono'] and outputs == ['left', 'right']:
-        return mono_pan_routes(outputs)
+        return canonical_pan_routes(outputs, stereo=False)
     raise ValueError('SFZ import requires matching channels or mono-to-stereo output')

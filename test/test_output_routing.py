@@ -97,9 +97,12 @@ def test_canonical_stereo_retains_its_spatial_parameter() -> None:
     assert slot.processing.pan == 0.6
 
 
-def test_stereo_pairs_diagnose_dynamic_pan_and_effect_sends() -> None:
+@pytest.mark.parametrize('spatial', ['width=50', 'position=25'])
+def test_stereo_pairs_diagnose_incompatible_pan_cc_and_effect_sends(
+    spatial: str,
+) -> None:
     compiled = _compile(
-        '<region> sample=sample.wav output=1 pan_oncc1=20 '
+        f'<region> sample=sample.wav output=1 {spatial} pan_oncc1=20 '
         'lfo1_freq=8 lfo1_pan=10 effect1=50',
         sample_channels=2,
         midi_binding=MIDI,
@@ -117,30 +120,43 @@ def test_stereo_pairs_diagnose_dynamic_pan_and_effect_sends() -> None:
 
 
 @pytest.mark.parametrize('output', [0, 1], ids=['main', 'auxiliary'])
-def test_mono_pan_cc_round_trips_on_the_selected_pair(output: int) -> None:
+@pytest.mark.parametrize('stereo', [False, True], ids=['mono', 'stereo'])
+def test_pan_cc_round_trips_on_the_selected_pair(output: int, stereo: bool) -> None:
+    channels = 2 if stereo else 1
     result = _compile(
         '<control> set_cc1=0\n'
         '<region> sample=sample.wav key=60 output=0 pan=-100\n'
         f'<region> sample=sample.wav key=61 output={output} '
         'pan=-100 pan_oncc1=200 pan_smoothcc1=8',
         midi_binding=MIDI,
+        sample_channels=channels,
     )
     assert result.complete and result.instrument and result.binding, (
         result.unimplemented
     )
     document = result.instrument
     fixed, moving = document.body.slots
-    assert fixed.processing.pan == 0
-    assert fixed.channels == [
-        ChannelRoute(input='mono', output='main-left', gain=10 ** (3 / 20))
-    ]
-    assert moving.processing.pan == -1
+    target = 'stereo_balance' if stereo else 'pan'
+    assert getattr(fixed.processing, target) == 0
+    (channel,) = fixed.channels
+    assert (channel.input, channel.output) == (
+        'left' if stereo else 'mono',
+        'main-left',
+    )
+    assert channel.gain == pytest.approx(
+        pan_gains(-1, PanLaw.sfizz, stereo=stereo)[0], rel=1e-14, abs=0
+    )
+    assert getattr(moving.processing, target) == -1
     assert moving.channels == [
-        ChannelRoute(input='mono', output=c, gain=sqrt(0.5))
-        for c in OUTPUTS[2 * output : 2 * output + 2]
+        ChannelRoute(input=i, output=o, gain=1 if stereo else sqrt(0.5))
+        for i, o in zip(
+            ('left', 'right') if stereo else ('mono', 'mono'),
+            OUTPUTS[2 * output : 2 * output + 2],
+            strict=True,
+        )
     ]
     parameter = next(
-        p for p in moving.modulation.parameters if p.target.parameter == 'pan'
+        p for p in moving.modulation.parameters if p.target.parameter == target
     )
     assert (parameter.default, parameter.minimum, parameter.maximum) == (-1, -1, 1)
     route = next(r for r in moving.modulation.routes if r.target == parameter.target)
@@ -157,7 +173,7 @@ def test_mono_pan_cc_round_trips_on_the_selected_pair(output: int) -> None:
     assert written.contents.count('pan=-100\n') == 2
     assert 'pan_oncc1=200\npan_smoothcc1=8\n' in written.contents
     assert ('output=1\n' in written.contents) == bool(output)
-    recovered = _compile(written.contents, midi_binding=MIDI)
+    recovered = _compile(written.contents, midi_binding=MIDI, sample_channels=channels)
     assert recovered.complete and recovered.instrument and recovered.binding, (
         recovered.unimplemented
     )
@@ -168,11 +184,11 @@ def test_mono_pan_cc_round_trips_on_the_selected_pair(output: int) -> None:
 def test_auxiliary_mono_pan_cc_preserves_unsupported_generator_diagnostics() -> None:
     result = _compile(
         '<region> sample=sample.wav output=1 pan=-100 pan_oncc1=200 '
-        'lfo1_freq=8 lfo1_pan=10 eg1_pan=20 eg1_time0=0.1 eg1_level0=1',
+        'lfo1_freq=8 lfo1_wave=99 lfo1_pan=10 eg1_pan=20 eg1_time0=0.1 eg1_level0=1',
         midi_binding=MIDI,
     )
     assert result.instrument is not None and not result.complete
-    assert {'lfo1_pan', 'eg1_pan'} <= {
+    assert {'lfo1_wave', 'eg1_pan'} <= {
         i.location.opcode
         for i in result.unimplemented
         if isinstance(i.location, SfzLocation)
@@ -205,7 +221,7 @@ def test_rejected_auxiliary_pan_cc_keeps_the_baked_pan() -> None:
         ('eg1_pan=20 eg1_time0=0.1 eg1_level0=1 eg1_time1=0.1 eg1_level1=0', 'eg1_pan'),
     ],
 )
-def test_auxiliary_mono_export_diagnoses_non_cc_pan(opcodes: str, field: str) -> None:
+def test_auxiliary_mono_exports_generator_pan(opcodes: str, field: str) -> None:
     result = _compile(
         f'<region> sample=sample.wav {opcodes}', outputs=['left', 'right']
     )
@@ -235,8 +251,15 @@ def test_auxiliary_mono_export_diagnoses_non_cc_pan(opcodes: str, field: str) ->
         }
     )
     written = exporter.write(updated, output_response='stereo_pairs')
-    assert not written.complete and f'{field}=' not in written.contents
-    assert any('Modulation route' in i.reason for i in written.unimplemented)
+    assert written.complete and f'{field}=' in written.contents, written.unimplemented
+    recovered = _compile(written.contents)
+    assert recovered.complete and recovered.instrument is not None
+    restored = recovered.instrument.body.slots[0]
+    assert (restored.channels, restored.envelfos, restored.modulation) == (
+        aux.channels,
+        aux.envelfos,
+        aux.modulation,
+    )
 
 
 def test_stereo_pair_export_diagnoses_routes_spanning_two_pairs() -> None:

@@ -1,13 +1,15 @@
-"""Fixed linear stages for numbered SFZ envelopes."""
+"""Fixed stages for numbered SFZ envelopes."""
 
+from bisect import bisect_left
 from fractions import Fraction
 from math import log2, log10
+from struct import pack, unpack
 from typing import Literal
 
 from ufor import envelfo, modulation, segments
 from ufor.control import Polarity
 from ufor.samples import enums, processing
-from ufor.samples.instrument import SampleSlot
+from ufor.samples.instrument import Slot
 
 from .filters import nearby_values
 from .model import ParsedOpcode, UnimplementedFeature
@@ -20,7 +22,7 @@ from .registry import (
     NUMBERED_EQ_FIELDS,
 )
 
-FlexEnvelopeResponse = Literal['diagnose', 'portable_linear']
+FlexEnvelopeResponse = Literal['diagnose', 'portable_linear', 'portable_sampled']
 
 
 def flex_envelopes(
@@ -72,13 +74,27 @@ def flex_envelopes(
         ):
             reason = 'SFZ flexible envelope requires a supported destination'
         elif response == 'diagnose':
-            reason = 'Choose flex_envelope_response="portable_linear" for SFZ envelopes'
+            reason = (
+                'Choose flex_envelope_response="portable_linear" or '
+                '"portable_sampled" for SFZ envelopes'
+            )
         elif not ordinary_attack:
             reason = 'SFZ flexible envelope requires an ordinary note-on trigger'
         elif not 1 <= number <= 4:
             reason = 'SFZ flexible envelope index must be 1 through 4'
-        elif (body := _linear_envelope({n: d.value for n, d in group.items()})) is None:
-            reason = 'SFZ flexible envelope requires fixed linear stages ending at zero'
+        elif (
+            body := _fixed_envelope(
+                {n: d.value for n, d in group.items()},
+                sampled=response == 'portable_sampled',
+            )
+        ) is None:
+            reason = (
+                'SFZ flexible envelope requires fixed stages ending at zero and '
+                'a resolvable shape in [-100, 100] under '
+                'flex_envelope_response="portable_sampled"'
+                if response == 'portable_sampled'
+                else 'SFZ flexible envelope requires fixed linear stages ending at zero'
+            )
         if reason is not None:
             for declaration in group.values():
                 _add_unimplemented(unimplemented, declaration, reason)
@@ -153,7 +169,7 @@ def flex_envelopes(
 
 
 def flex_envelope_export(
-    slot: SampleSlot, route: modulation.Route, destination: str
+    slot: Slot, route: modulation.Route, destination: str
 ) -> tuple[dict[str, str], str] | None:
     index = route.source.removeprefix('flex-envelope-')
     if index not in ('1', '2', '3', '4'):
@@ -259,8 +275,13 @@ def flex_envelope_values(body: envelfo.Envelope, index: str) -> dict[str, str] |
             return None
         values[f'{prefix}_time{point}'] = duration
         values[f'{prefix}_level{point}'] = repr(stage.to)
+        if stage.progress_table is not None:
+            shape = _table_shape(stage.progress_table)
+            if shape is None:
+                return None
+            values[f'{prefix}_shape{point}'] = repr(shape)
     canonical = {n.removeprefix(f'{prefix}_'): v for n, v in values.items()}
-    if _linear_envelope(canonical) != body:
+    if _fixed_envelope(canonical, sampled=True) != body:
         return None
     return values
 
@@ -313,13 +334,13 @@ def _points(option: str, minimum: int, depth: float) -> list[modulation.Point]:
     ]
 
 
-def _linear_envelope(values: dict[str, str]) -> envelfo.Envelope | None:
+def _fixed_envelope(
+    values: dict[str, str], *, sampled: bool
+) -> envelfo.Envelope | None:
     if (
         values.keys() - FLEX_ENVELOPE_FIELDS
         or _flag(values.get('dynamic', '0')) is not False
     ):
-        return None
-    if any(float(v) != 0 for n, v in values.items() if n.startswith('shape')):
         return None
     points = [int(n[-1]) for n in values if n.startswith(('time', 'level', 'shape'))]
     if not points:
@@ -333,10 +354,24 @@ def _linear_envelope(values: dict[str, str]) -> envelfo.Envelope | None:
     for point in range(count):
         duration = Fraction(values.get(f'time{point}', '0'))
         level = float(values.get(f'level{point}', '0'))
-        if not (0 <= duration <= 100 and -1 <= level <= 1):
+        shape = float(values.get(f'shape{point}', '0'))
+        if not (
+            0 <= duration <= 100
+            and -1 <= level <= 1
+            and -100 <= shape <= 100
+            and (sampled or not shape)
+        ):
             return None
+        table = None
+        if shape:
+            exponent = _f32(1 + _f32(abs(shape)))
+            if exponent == 1:
+                return None
+            table = _shape_table(exponent, concave=shape < 0)
         levels.append(level)
-        stages.append(segments.Segment(duration=duration, to=level))
+        stages.append(
+            segments.Segment(duration=duration, to=level, progress_table=table)
+        )
     if levels[-1]:
         return None
     return envelfo.Envelope(
@@ -344,6 +379,46 @@ def _linear_envelope(values: dict[str, str]) -> envelfo.Envelope | None:
         release=stages[sustain + 1 :],
         polarity=Polarity.bipolar if min(levels) < 0 else Polarity.unipolar,
     )
+
+
+def _f32(value: float) -> float:
+    return float(unpack('!f', pack('!f', value))[0])
+
+
+def _shape_table(exponent: float, *, concave: bool) -> list[float]:
+    # sfizz stores its equally spaced Curve points and the arithmetic around
+    # each power in binary32. The portable segment interpolates those knots.
+    if concave:
+        return [_f32(1 - _f32(_f32(1 - x) ** exponent)) for x in _SHAPE_POSITIONS]
+    return [_f32(x**exponent) for x in _SHAPE_POSITIONS]
+
+
+def _table_shape(table: list[float]) -> float | None:
+    if len(table) != len(_SHAPE_POSITIONS):
+        return None
+    low = int(unpack('!I', pack('!f', 1))[0]) + 1
+    high = int(unpack('!I', pack('!f', 101))[0])
+    exponents = range(low, high + 1)
+
+    def matching_shapes(concave: bool) -> list[float]:
+        def exponent_at(bits: int) -> float:
+            word = bits if concave else high + low - bits
+            return float(unpack('!f', pack('!I', word))[0])
+
+        def knots_at(bits: int) -> list[float]:
+            return _shape_table(exponent_at(bits), concave=concave)
+
+        # Positive binary32 values sort by bit pattern. The table is
+        # pointwise monotone in the exponent, with opposite order by sign.
+        match = low + bisect_left(exponents, table, key=knots_at)
+        return [
+            (1 - exponent_at(b)) if concave else (exponent_at(b) - 1)
+            for b in range(match, min(high + 1, match + 2))
+            if knots_at(b) == table
+        ]
+
+    shapes = matching_shapes(False) + matching_shapes(True)
+    return shapes[0] if len(shapes) == 1 else None
 
 
 def _flag(text: str) -> bool | None:
@@ -356,3 +431,6 @@ def _flag(text: str) -> bool | None:
         return bool(int(text))
     except ValueError:
         return None
+
+
+_SHAPE_POSITIONS = [_f32(i / 127) for i in range(128)]

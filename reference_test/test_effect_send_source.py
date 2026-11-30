@@ -5,6 +5,13 @@ import harness
 import numpy as np
 import pytest
 import soundfile
+from enge import sample_instrument
+from enge.performance import MidiConverter
+from middy.messages import NoteOn
+from ufor.interface import ScoreReference
+
+from safaz import exporter, reader
+from safaz.model import SfzCompileResult, SfzMidiBindingRequest
 
 
 @pytest.mark.parametrize(
@@ -91,3 +98,77 @@ def test_sfizz_sums_dry_and_effect_returns_within_the_selected_pair(
             rtol=0,
             atol=harness.FLOAT_ERROR,
         )
+
+    portable = folder / 'portable.sfz'
+    # The main pair has an authored send but no wet return in the source case.
+    portable.write_text('<effect> output=0 bus=fx1\n' + sfz.read_text())
+    imported = reader.read(
+        portable,
+        output_channels=['left', 'right', 'aux-left', 'aux-right'],
+        output_response='sfizz_static_buses',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert imported.complete and imported.instrument is not None, imported.unimplemented
+    exported = exporter.write(
+        imported.instrument,
+        midi_binding=imported.binding,
+        output_response='sfizz_static_buses',
+        effect_routing=imported.effect_routing,
+    )
+    assert exported.complete, exported.unimplemented
+    round_trip = folder / 'round-trip.sfz'
+    round_trip.write_text(exported.contents)
+    round_trip_raw = folder / 'round-trip.f32'
+    subprocess.run(
+        [probe, str(round_trip), str(events), str(round_trip_raw), '4'],
+        check=True,
+        timeout=120,
+    )
+    restored = np.fromfile(round_trip_raw, dtype=np.float32).reshape(-1, 4)
+    soundfile.write(
+        round_trip_raw.with_suffix('.wav'), restored, harness.RATE, subtype='FLOAT'
+    )
+    for onset in onsets:
+        frames = slice(onset + 64, onset + 128)
+        np.testing.assert_allclose(
+            restored[frames], rendered[frames], rtol=0, atol=harness.FLOAT_ERROR
+        )
+
+    _compare_offline(imported, folder, onsets, rendered)
+
+
+def _compare_offline(
+    imported: SfzCompileResult, folder: Path, onsets: list[int], reference: np.ndarray
+) -> None:
+    score, binding = imported.instrument, imported.binding
+    assert score is not None and binding is not None
+    converter = MidiConverter(source='keys', binding=binding, instrument=score)
+    events = [
+        e
+        for key, onset in enumerate(onsets, 60)
+        for e in converter.feed(
+            NoteOn(channel=1, note=key, velocity=127), tick=onset, ordinal=0
+        )
+    ]
+    actions = sample_instrument.prepare_trace(score.body, events, seed=0).actions
+    decoded, _ = soundfile.read(folder / 'source.wav', always_2d=True)
+    prepared = sample_instrument.prepare(score, {score.assets[0].name: decoded})
+    for backend in ('numpy', 'native'):
+        sampler = sample_instrument.OfflineSampler(prepared, backend)
+        audio = sampler.advance(actions, 0, harness.RATE) * harness.MASTER_GAIN
+        soundfile.write(
+            folder / f'enge-{backend}.wav', audio, harness.RATE, subtype='FLOAT'
+        )
+        for onset in onsets:
+            frames = slice(onset + 64, onset + 128)
+            np.testing.assert_allclose(
+                audio[frames],
+                reference[frames],
+                rtol=0,
+                atol=harness.FLOAT_ERROR,
+                err_msg=f'{backend} held effect-bus levels at frame {onset}',
+            )

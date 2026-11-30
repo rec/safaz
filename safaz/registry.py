@@ -117,8 +117,12 @@ def lfo_parameter_control(name: str) -> tuple[str, str, str, LfoControlInput] | 
         kind = 'oncc'
     else:
         return None
+    if field == 'cutoff1':
+        field = 'cutoff'
     fields = (
-        ('freq', 'pitch', 'volume') if prefix.startswith('lfo') else ('freq', 'depth')
+        ('freq', 'pitch', 'volume', 'cutoff', 'cutoff2')
+        if prefix.startswith('lfo')
+        else ('freq', 'depth')
     )
     if field in fields:
         return prefix, field, 'amount' if kind == 'oncc' else kind, int(controller)
@@ -218,6 +222,12 @@ def support_table() -> str:
         'to captured amplitude releases with the victim envelope minimum '
         'and tail. Flexible amplitude envelopes keep their authored release.',
         '',
+        '`generated_source_response="sfizz_fixed_phase"` imports and exports '
+        '`sample=*sine` and `sample=*silence` on note-on regions. Fixed '
+        'phase-zero sine uses the pinned wavetable polarity. Generated slots '
+        'participate in note release and chokes without a file asset. Other '
+        'waveforms, oscillator phases and file traversal remain diagnosed.',
+        '',
         'Static two-pole `lpf_2p`, `hpf_2p`, `bpf_2p`, and `brf_2p` filters '
         'require `filter_response="sfizz_rbj"` to accept the verified sfizz '
         'static response. Without that choice, the filter is omitted with a '
@@ -247,7 +257,9 @@ def support_table() -> str:
         'can drive the same destinations with `eq_lfo_response="sfizz_waveforms"` '
         'or `"portable_seeded"`. With `flex_envelope_response="portable_linear"`, '
         'fixed envelope stages can drive EQ, both filters, pitch, volume, pan, '
-        'and nonnegative amplitude. The sfizz extension `egN_ampeg` can replace '
+        'and nonnegative amplitude. With `flex_envelope_response="portable_sampled"`, '
+        '`egN_shapeX` additionally uses the 128 sampled-power knots for that stage. '
+        'The sfizz extension `egN_ampeg` can replace '
         'the voice amplitude envelope for note, pedal, and choke release. '
         'Controller-driven depths and envelope modifiers remain diagnosed. '
         'Export recovers representable widths at the same rate. '
@@ -292,6 +304,8 @@ def support_table() -> str:
         'static filters with the numbered waveform profile. `lfoN_resonance` '
         'and `lfoN_resonance2` map resonance modulation to Q. One oscillator '
         'can drive multiple destinations. '
+        'Plain cutoff depth CCs use `lfoN_cutoff_onccC` or '
+        '`lfoN_cutoff2_onccC` with `lfo_depth_response="portable_step"`. '
         'Up to eight deterministic subwaves sum before delay and fade. '
         'Use `lfoN_waveX`, `lfoN_ratioX`, `lfoN_scaleX`, and `lfoN_offsetX`. '
         '`lfoN_steps` and `lfoN_stepX` replace the first subwave with '
@@ -321,9 +335,9 @@ def support_table() -> str:
         'including an omitted base and changes crossing zero.',
         '',
         '`lfo_beat_response="portable_transport"` maps fixed positive '
-        '`lfoN_beats` periods for numbered pitch, volume, pan, filter cutoff and '
-        'resonance on a centered, '
-        'untimed triangle wave with the corresponding waveform profiles. '
+        '`lfoN_beats` periods for numbered pitch, volume, pan, filter cutoff '
+        'and resonance on an '
+        'untimed triangle or pulse wave with the corresponding waveform profiles. '
         'A host tempo map supplies playing phase. `lfoN_freq` supplies the '
         'per-voice Hz fallback while stopped and defaults to zero.',
         '',
@@ -350,7 +364,9 @@ def support_table() -> str:
         '`pan_cc_response="portable_ramp"` maps pan CCs to mono pan or stereo '
         'balance where the combined position stays in range.',
         '`pan_lfo_response="sfizz_waveforms"` maps numbered pan LFOs to '
-        'the same targets and checks their combined range with pan CCs.',
+        'the same targets and checks their combined range with pan CCs. '
+        'Numbered pan LFOs and fixed linear pan envelopes can use a selected '
+        'stereo pair.',
         '`filter_cc_response="portable_ramp"` maps live CCs to cutoff and Q '
         'on both supported filters, subject to the combined modulation bounds.',
         '`filter_pressure_response="portable_step"` maps the sfizz opcodes '
@@ -409,8 +425,12 @@ def support_table() -> str:
         '`output_response="stereo_pairs"` imports and exports dry mono and stereo '
         'regions over the caller’s ordered stereo pairs. Static pan, width and '
         'position are represented by routes to the selected pair.',
-        'With `pan_cc_response="portable_ramp"`, mono pan CCs retain their '
-        'base pan and apply modulation only to that pair.',
+        'With `pan_cc_response="portable_ramp"`, mono pan CCs and stereo '
+        'balance CCs act within the selected pair. Stereo balance requires '
+        'identity width and zero output position.',
+        '`output_response="sfizz_static_buses"` adds one `<effect> bus=fx1` '
+        'identity or static `type=gain` per pair, with inherited `effect1` sends '
+        'and independent `directtomain`, `fx1tomain` and `fx1tomix` gains.',
         '',
         '`variation_response="portable_seeded"` accepts bounded random gain, '
         'pitch, offset and delay in ordinary note-on regions. It preserves '
@@ -559,6 +579,7 @@ PARSABLE_OPCODES = {
     'off_time',
     'offset',
     'offset_random',
+    'oscillator_phase',
     'output',
     'pan',
     'phase',
@@ -631,6 +652,7 @@ AMBIGUOUS_OPCODES = {
     'note_polyphony',
     'note_selfmask',
     'off_time',
+    'oscillator_phase',
     'amp_random',
     'delay_random',
     'offset_random',
@@ -1175,7 +1197,8 @@ TEMPLATES = {
     if any(c in k for c in 'NX*')
 }
 LFO_PARAMETER_CC = re.compile(
-    r'(lfo\d+|amplfo|pitchlfo|fillfo)_(freq|depth|pitch|volume)_(oncc|curvecc|stepcc|smoothcc)(\d+)'
+    r'(lfo\d+|amplfo|pitchlfo|fillfo)_(freq|depth|pitch|volume|cutoff[12]?)_'
+    r'(oncc|curvecc|stepcc|smoothcc)(\d+)'
 )
 LEGACY_LFO_PARAMETER_ALIAS = re.compile(r'(amplfo|pitchlfo|fillfo)_(freq|depth)cc(\d+)')
 LEGACY_LFO_PRESSURE = re.compile(

@@ -91,13 +91,25 @@ dry audio through the selected pair. The canonical `["left", "right"]` layout
 uses the existing stereo spatial processing. Other named layouts bake static
 pan, width and position into the channel matrix.
 Export reconstructs a representable single-pair matrix under the same profile.
-With `pan_cc_response="portable_ramp"`, mono CC pan runs within the selected
-pair and preserves the authored base pan and smoothing on export. Stereo
-balance, pan LFOs and pan envelopes on other layouts retain diagnostics, as
-do effect sends and routes spanning pairs. Pinned sfizz folds pairs onto
-available stereo outputs.
+With `pan_cc_response="portable_ramp"`, mono CC pan and stereo CC balance run
+within the selected pair. Numbered pan LFOs and fixed linear pan envelopes
+also use that pair. Dynamic stereo balance requires identity width and zero
+output position. Export retains the base pan, smoothing and modulation.
+The dry stereo-pair profile diagnoses effect sends and routes spanning pairs.
+Pinned sfizz folds pairs onto available stereo outputs.
 The portable profile reports an index outside the configured pairs at its
 source location.
+
+`output_response="sfizz_static_buses"` also imports and exports one static
+`<effect> bus=fx1` identity or `type=gain` stage per selected stereo pair.
+Inherited `effect1` values send a percentage of each slot's post-pan signal.
+`directtomain` independently scales every slot's dry signal on that pair.
+`fx1tomain` and `fx1tomix` sum into the pair's portable stereo return. Pass
+`effect_routing=imported.effect_routing` to `write` to preserve the original
+Main/Mix split. Without that metadata export fills Main first, up to 100%,
+then uses Mix for any remaining return gain. A send without a declared bus,
+chained effects, other processors, and dynamic effect controls retain
+source diagnostics. Playback of the imported bus requires consumer support.
 
 For pinned sfizz reverse playback, pass `reverse_coordinates="sfizz_stream"`
 to import and export. The profile measures offset and loop positions from the
@@ -352,6 +364,13 @@ Multiple volume routes multiply with velocity gain and legacy `amplfo_*`.
 A numbered LFO can drive pitch and volume from the same oscillator. Export
 writes the oscillator settings once and preserves both destinations.
 
+`lfo_beat_response="portable_transport"` uses fixed positive `lfoN_beats`
+periods for numbered pitch, volume, pan, cutoff and resonance on an untimed
+triangle or pulse with the matching waveform profile. A host tempo map supplies
+the playing phase. The voice advances its separate `lfoN_freq` phase while
+transport is stopped and resumes it after subsequent stops. The stopped rate
+defaults to zero.
+
 With a shared MIDI binding, `lfo_rate_response="portable_step"` imports plain
 `lfoN_freq_onccK`, `amplfo_freq_onccK`, `pitchlfo_freq_onccK`, and
 `fillfo_freq_onccK` as live rates in Hz. It accepts one supported
@@ -529,6 +548,18 @@ starts from the current level whether the voice was still approaching
 sustain or already holding it. Export preserves the points, sustain index,
 and shared depths. The portable timing uses continuous segment boundaries.
 
+With `flex_envelope_response="portable_sampled"`, each stage also accepts
+`egN_shapeX` in the range −100 through 100. Omitted and zero shapes stay
+linear. Positive and negative shapes use the convex and concave sfizz
+power laws respectively, with linear interpolation between 128 equally
+spaced binary32 knots. Release captures the envelope level at the exact
+portable event time. Pinned sfizz advances its stage clock in binary32
+and captures the last emitted sample. Export recovers a canonical SFZ
+coefficient when a unique effective signed shape recreates all 128
+knots. Different source coefficients that round to the same binary32
+exponent share the same curve. Nonzero shapes that round to a unit
+exponent and tables without a unique matching SFZ shape are diagnosed.
+
 One envelope can drive `egN_pitch` and `egN_volume`, both filters'
 `egN_cutoff`/`egN_cutoff2` and `egN_resonance`/`egN_resonance2`, and
 `egN_eqXfreq`, `egN_eqXgain`, and `egN_eqXbw`. Pitch and cutoff depths are
@@ -537,12 +568,11 @@ and octaves respectively. Filters and EQ use their existing response
 profiles and combined modulation bounds. `egN_amplitude` multiplies gain
 by the envelope level times its percentage depth. Nonzero amplitude
 depths require nonnegative envelope levels. A zero depth explicitly mutes
-the route's voice. Nonzero shapes and controller-driven depths and stages
-remain diagnosed.
+the route's voice. Controller-driven depths and stages remain diagnosed.
 
 The sfizz extension `egN_ampeg` replaces the voice amplitude envelope.
 The lowest enabled index wins. The flag accepts on/off and integer
-booleans. The selected envelope uses the same fixed linear stages, with
+booleans. The selected envelope uses the same fixed stages, with
 nonnegative levels, and ends the voice when its release finishes. Legacy
 `ampeg_*` stages and their velocity modifiers do not apply to a successful
 replacement. Export can share an envelope index with its other modulation
@@ -724,9 +754,9 @@ effective curve table so re-import preserves both the held levels and the
 portable ramp. Pinned sfizz distributes steps within the render block.
 
 `pan_cc_response="portable_ramp"` maps `pan_onccN` and `pan_ccN` to mono
-pan or stereo balance with a standard left/right output. Mono regions can
-also use a selected pair with `output_response="stereo_pairs"`. Stereo regions
-use identity width and zero output position. Depths from −200 to 200 percent add
+pan or stereo balance. Both can use a selected pair with
+`output_response="stereo_pairs"`. Stereo regions use identity width and
+zero output position. Depths from −200 to 200 percent add
 to the static pan, and the combined range must stay within −100 to 100 percent.
 CC curves, steps in percent, and per-part smoothing use the same portable
 rules. Held levels agree with pinned sfizz. Export preserves the effective

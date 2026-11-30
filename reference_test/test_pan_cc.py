@@ -6,8 +6,9 @@ import harness
 import numpy as np
 import pytest
 import soundfile
+from enge.live import NativeLiveEngine
 from enge.performance import MidiConverter
-from enge.sample_instrument import OfflineSampler, prepare
+from enge.sample_instrument import OfflineSampler, PersistentSampler, prepare
 from middy.messages import ControlChange, NoteOff, NoteOn
 from ufor.interface import ScoreReference
 from ufor.samples import trace
@@ -18,12 +19,23 @@ from safaz.reader import read
 
 
 @pytest.mark.parametrize('stereo', [False, True], ids=['mono', 'stereo'])
-@pytest.mark.parametrize('stepped', [False, True], ids=['custom', 'stepped'])
-@pytest.mark.parametrize('modulator', ['cc', 'cc-and-lfo', 'cc-and-envelope'])
+@pytest.mark.parametrize(
+    ('stepped', 'modulator', 'auxiliary'),
+    [
+        *(
+            (s, m, False)
+            for s in (False, True)
+            for m in ('cc', 'cc-and-lfo', 'cc-and-envelope')
+        ),
+        pytest.param(False, 'cc-and-lfo', True, id='auxiliary-lfo'),
+        pytest.param(True, 'cc-and-envelope', True, id='auxiliary-envelope'),
+    ],
+)
 def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
     stereo: bool,
     stepped: bool,
     modulator: Literal['cc', 'cc-and-lfo', 'cc-and-envelope'],
+    auxiliary: bool,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -31,7 +43,7 @@ def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
         pytest.skip('Exact note timing requires the pinned sfizz MIDI probe')
-    folder = output / f'pan-cc-{stereo}-{stepped}-{modulator}'
+    folder = output / f'pan-cc-{stereo}-{stepped}-{modulator}-{auxiliary}'
     folder.mkdir()
     rate = harness.RATE
     source = np.zeros((rate, 2 if stereo else 1))
@@ -41,10 +53,17 @@ def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
     depth = 100 if stepped else -70
     envelope = modulator == 'cc-and-envelope'
     sustain_level = -1 if stepped else 1
+    channels = (
+        ['main-left', 'main-right', 'aux-left', 'aux-right']
+        if auxiliary
+        else ['left', 'right']
+    )
+    pair = slice(2, 4) if auxiliary else slice(0, 2)
     path.write_text(
         '<control> set_cc7=127 set_cc1=20\n'
         '<region> sample=a.wav key=60 pitch_keytrack=0 amp_veltrack=0 pan=-25 '
         f'pan_oncc1={depth} pan_smoothcc1=8 '
+        + ('output=1 ' if auxiliary else '')
         + (
             'lfo1_freq=8 lfo1_wave=0 lfo1_phase=0.25 lfo1_pan=20 '
             'lfo1_delay=0.015625 lfo1_fade=0.0625 '
@@ -73,6 +92,8 @@ def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
         pan_cc_response='portable_ramp',
         pan_lfo_response='sfizz_waveforms',
         flex_envelope_response='portable_linear',
+        output_channels=channels,
+        output_response='stereo_pairs' if auxiliary else 'diagnose',
         midi_binding=binding,
     )
     assert imported.complete and imported.instrument is not None, imported.unimplemented
@@ -117,15 +138,19 @@ def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
         position += 0.2 * sustain_level * level
     angle = (position + 1) * np.pi / 4
     compensation = 10 ** (6 / 20) / 2**0.5 if stereo else 10 ** (3 / 20)
-    expected = np.zeros((rate, 2))
-    expected[onset:] = (
+    expected = np.zeros((rate, len(channels)))
+    expected[onset:, pair] = (
         source[: rate - onset]
         * np.column_stack((np.cos(angle[onset:]), np.sin(angle[onset:])))
         * compensation
         * harness.MASTER_GAIN
     )
     soundfile.write(folder / 'expected.wav', expected, rate, subtype='FLOAT')
-    exported = write(document, midi_binding=imported.binding)
+    exported = write(
+        document,
+        midi_binding=imported.binding,
+        output_response='stereo_pairs' if auxiliary else 'diagnose',
+    )
     assert exported.complete, exported.unimplemented
     event_path = folder / 'events.txt'
     event_path.write_text(
@@ -139,6 +164,8 @@ def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
         pan_cc_response='portable_ramp',
         pan_lfo_response='sfizz_waveforms',
         flex_envelope_response='portable_linear',
+        output_channels=channels,
+        output_response='stereo_pairs' if auxiliary else 'diagnose',
         midi_binding=binding,
     )
     assert rebuilt.complete and rebuilt.instrument is not None, rebuilt.unimplemented
@@ -148,9 +175,11 @@ def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
     for sfz in (path, exported_path):
         raw = sfz.with_suffix('.f32')
         subprocess.run(
-            [probe, str(sfz), str(event_path), str(raw)], check=True, timeout=120
+            [probe, str(sfz), str(event_path), str(raw), str(len(channels))],
+            check=True,
+            timeout=120,
         )
-        audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+        audio = np.fromfile(raw, dtype=np.float32).reshape(-1, len(channels))
         soundfile.write(sfz.with_suffix('.wav'), audio, rate, subtype='FLOAT')
         for window in (slice(1024, 1400), slice(4096, release if envelope else 7200)):
             np.testing.assert_allclose(
@@ -163,8 +192,8 @@ def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
             window = slice(release + 16, 7200)
             # Allow two intervals of sfizz's cosine table for pan and stereo position.
             np.testing.assert_allclose(
-                _pan_direction(audio[window], stereo),
-                _pan_direction(expected[window], stereo),
+                _pan_direction(audio[window, pair], stereo),
+                _pan_direction(expected[window, pair], stereo),
                 rtol=0,
                 atol=np.pi / 4094,
             )
@@ -185,11 +214,25 @@ def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
         if envelope:
             window = slice(release, 7200)
             np.testing.assert_allclose(
-                _pan_direction(audio[window], stereo),
-                _pan_direction(expected[window], stereo),
+                _pan_direction(audio[window, pair], stereo),
+                _pan_direction(expected[window, pair], stereo),
                 rtol=0,
                 atol=1e-10,
             )
+    if auxiliary:
+        engine = NativeLiveEngine({'pan': PersistentSampler(prepared, voices=1)}, rate)
+        live = np.empty((rate, len(channels)))
+        engine.advance_into({'pan': actions}, [], 0, split, live[:split])
+        saved = engine.snapshot()
+        engine.advance_into({'pan': []}, [], split, rate, live[split:])
+        replay = np.empty_like(live[split:])
+        engine.restore(saved)
+        engine.advance_into({'pan': []}, [], split, rate, replay)
+        np.testing.assert_array_equal(replay, live[split:])
+        np.testing.assert_allclose(
+            live * harness.MASTER_GAIN, audio, rtol=0, atol=harness.FLOAT_ERROR
+        )
+        soundfile.write(folder / 'native-live.wav', live, rate, subtype='FLOAT')
 
 
 def _pan_direction(audio: np.ndarray, stereo: bool) -> np.ndarray:

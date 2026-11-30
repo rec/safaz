@@ -5,9 +5,16 @@ import harness
 import numpy as np
 import pytest
 import soundfile
+from enge.live import NativeLiveEngine
 from enge.performance import MidiConverter
-from enge.sample_instrument import OfflineSampler, SamplerSnapshot, prepare
+from enge.sample_instrument import (
+    OfflineSampler,
+    PersistentSampler,
+    SamplerSnapshot,
+    prepare,
+)
 from middy.messages import ControlChange, NoteOn
+from ufor.instrument_trace import TraceAction
 from ufor.interface import ScoreReference
 from ufor.samples import trace
 
@@ -110,7 +117,9 @@ def test_numbered_lfo_has_independent_pitch_and_volume_depths(
     performance.extend(
         converter.feed(NoteOn(channel=1, note=60, velocity=127), tick=onset, ordinal=0)
     )
-    actions = trace.prepare(document.body, performance, seed=0).actions
+    actions: list[TraceAction] = list(
+        trace.prepare(document.body, performance, seed=0).actions
+    )
     decoded, _ = soundfile.read(folder / 'sample.wav', always_2d=True)
     prepared = prepare(document, {document.assets[0].name: decoded})
     compared = []
@@ -137,3 +146,203 @@ def test_numbered_lfo_has_independent_pitch_and_volume_depths(
         )
         compared.append(rendered)
     np.testing.assert_allclose(*compared, rtol=0, atol=harness.FLOAT_ERROR)
+
+
+@pytest.mark.parametrize('cutoff_cc', [0, 64, 127])
+def test_sfizz_numbered_cutoff_depth_matches_held_static_cutoff(
+    cutoff_cc: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Numbered cutoff LFO depth requires the pinned sfizz probe')
+    _, _, _, output = reference_paths
+    folder = output / f'numbered-cutoff-depth-{cutoff_cc}'
+    folder.mkdir()
+    rate = harness.RATE
+    source = np.sin(2 * np.pi * 2000 * np.arange(rate) / rate) / 8
+    soundfile.write(folder / 'sample.wav', source, rate, subtype='PCM_16')
+    onset = 512
+    events = folder / 'events.txt'
+    events.write_text(f'0 c 23 {cutoff_cc}\n{onset} n 60 127\n')
+    # At zero frequency, wave 6 stays at -1. The held CC adds signed cents
+    # to the depth before the oscillator scales it.
+    cutoff = 2000 * 2 ** (1 - 2 * cutoff_cc / 127)
+    waveforms = []
+    for variant, opcodes in (
+        ('lfo', 'cutoff=2000 lfo1_wave=6 lfo1_cutoff1=-1200 lfo1_cutoff_oncc23=2400'),
+        ('static', f'cutoff={cutoff:.15g}'),
+    ):
+        sfz = folder / f'{variant}.sfz'
+        sfz.write_text(
+            '<control> set_cc7=127\n'
+            '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
+            f'fil_type=lpf_2p {opcodes}\n'
+        )
+        raw = folder / f'{variant}.f32'
+        subprocess.run(
+            [probe, str(sfz), str(events), str(raw)], check=True, timeout=120
+        )
+        audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+        soundfile.write(folder / f'{variant}.wav', audio, rate, subtype='FLOAT')
+        waveforms.append(audio[onset + 1024 : onset + 6144])
+    actual, expected = waveforms
+    assert np.max(np.abs(expected)) > 100 * harness.PCM_ERROR
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=harness.PCM_ERROR)
+
+
+def test_cutoff_depth_cc_steps_preserve_shared_pitch_volume_and_filter_state(
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Numbered cutoff LFO depth requires the pinned sfizz probe')
+    _, _, _, output = reference_paths
+    folder = output / 'numbered-cutoff-depth-step'
+    folder.mkdir()
+    rate = harness.RATE
+    source = np.zeros((rate, 2))
+    source[:, 0] = np.sin(2 * np.pi * 960 * np.arange(rate) / rate) / 8
+    sample = folder / 'sample.wav'
+    soundfile.write(sample, source, rate, subtype='PCM_16')
+    onset, middle, end = 512, 2048, 4096
+    steps = [(0, 0), (middle, 64), (end, 127)]
+    events = folder / 'events.txt'
+    events.write_text(
+        f'0 c 21 127\n0 c 22 127\n0 c 23 0\n{onset} n 60 127\n'
+        f'{middle} c 23 64\n{end} c 23 127\n'
+    )
+
+    region = (
+        '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
+        'fil_type=lpf_2p '
+    )
+    depths = (
+        'cutoff=2000 lfo1_wave=6 lfo1_pitch_oncc21=-1200 lfo1_volume_oncc22=6 '
+        'lfo1_cutoff=-1200 lfo1_cutoff_oncc23=2400'
+    )
+
+    def reference_render(name: str, opcodes: str) -> np.ndarray:
+        # The probe has no wall-clock pacing for sfizz's sample streaming thread.
+        path = folder / f'{name}.sfz'
+        path.write_text(f'<control> set_cc7=127 hint_ram_based=1\n{region}{opcodes}\n')
+        raw = folder / f'{name}.f32'
+        subprocess.run(
+            [probe, str(path), str(events), str(raw)], check=True, timeout=120
+        )
+        audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+        soundfile.write(folder / f'{name}.wav', audio, rate, subtype='FLOAT')
+        return audio
+
+    reference = reference_render('depths', depths)
+    # Wave 6 holds at -1. Pitch and volume are held throughout the cutoff steps.
+    windows = [slice(t + 768, t + 1518) for t in (onset, middle, end)]
+    for (_, cc), window in zip(steps, windows, strict=True):
+        cutoff = 2000 * 2 ** (1 - 2 * cc / 127)
+        static = reference_render(
+            f'static-{cc}', f'cutoff={cutoff:.15g} transpose=12 volume=-6'
+        )
+        assert np.max(np.abs(static[window])) > 100 * harness.PCM_ERROR
+        np.testing.assert_allclose(
+            reference[window], static[window], rtol=0, atol=harness.PCM_ERROR
+        )
+
+    instrument = folder / 'portable.sfz'
+    instrument.write_text(f'{region}{depths}\n')
+    result = read(
+        instrument,
+        filter_response='sfizz_rbj',
+        filter_lfo_response='sfizz_waveforms',
+        pitch_lfo_response='sfizz_waveforms',
+        amplitude_lfo_response='sfizz_waveforms',
+        lfo_depth_response='portable_step',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert result.complete and result.instrument and result.binding, (
+        result.unimplemented
+    )
+    document = result.instrument
+    slot = document.body.slots[0]
+    assert list(slot.envelfos) == ['numbered-lfo-1']
+    assert {
+        r.target.parameter
+        for r in slot.modulation.routes
+        if r.source == 'numbered-lfo-1'
+    } == {'tuning_cents', 'amplitude', 'cutoff_hz'}
+    converter = MidiConverter(
+        source='keys', binding=result.binding, instrument=document
+    )
+    messages = [
+        (0, ControlChange(channel=1, controller=21, value=127)),
+        (0, ControlChange(channel=1, controller=22, value=127)),
+        *((t, ControlChange(channel=1, controller=23, value=v)) for t, v in steps),
+        (onset, NoteOn(channel=1, note=60, velocity=127)),
+    ]
+    performance = [
+        e
+        for i, (t, m) in enumerate(sorted(messages, key=lambda p: p[0]))
+        for e in converter.feed(m, tick=t, ordinal=i)
+    ]
+    actions: list[TraceAction] = list(
+        trace.prepare(document.body, performance, seed=0).actions
+    )
+    decoded, _ = soundfile.read(sample, always_2d=True)
+    prepared = prepare(document, {document.assets[0].name: decoded})
+    split = middle - 37
+    head_actions = [a for a in actions if a.tick < split]
+    tail_actions = [a for a in actions if a.tick >= split]
+    boundary = middle + 709
+    before = [a for a in tail_actions if a.tick < boundary]
+    after = [a for a in tail_actions if a.tick >= boundary]
+    compared = []
+    for backend in ('numpy', 'native'):
+        renderer = OfflineSampler(prepared, backend)
+        first = renderer.advance(head_actions, 0, split)
+        saved = SamplerSnapshot.model_validate_json(
+            renderer.snapshot().model_dump_json()
+        )
+        tail = renderer.advance(tail_actions, split, rate)
+        renderer.restore(saved)
+        replay = np.concatenate(
+            [
+                renderer.advance(before, split, boundary),
+                renderer.advance(after, boundary, rate),
+            ]
+        )
+        np.testing.assert_allclose(replay, tail, rtol=0, atol=harness.FLOAT_ERROR)
+        audio = np.concatenate([first, replay])
+        for window in windows:
+            # Pinned sfizz holds one source position at its first render boundary.
+            aligned = slice(window.start - 1, window.stop - 1)
+            np.testing.assert_allclose(
+                audio[aligned] * harness.MASTER_GAIN,
+                reference[window],
+                rtol=0,
+                atol=harness.PCM_ERROR,
+            )
+        soundfile.write(folder / f'{backend}.wav', audio, rate, subtype='FLOAT')
+        compared.append(audio)
+    np.testing.assert_allclose(*compared, rtol=0, atol=harness.FLOAT_ERROR)
+
+    engine = NativeLiveEngine({'sampler': PersistentSampler(prepared, voices=2)}, rate)
+    rendered = np.empty_like(compared[1])
+    engine.advance_into({'sampler': head_actions}, [], 0, split, rendered[:split])
+    snapshot = engine.snapshot()
+    engine.advance_into({'sampler': tail_actions}, [], split, rate, rendered[split:])
+    np.testing.assert_allclose(rendered, compared[1], rtol=0, atol=harness.FLOAT_ERROR)
+    engine.restore(snapshot)
+    replay = np.empty_like(rendered[split:])
+    engine.advance_into(
+        {'sampler': before}, [], split, boundary, replay[: boundary - split]
+    )
+    engine.advance_into(
+        {'sampler': after}, [], boundary, rate, replay[boundary - split :]
+    )
+    np.testing.assert_array_equal(replay, rendered[split:])
+    soundfile.write(folder / 'native-live.wav', rendered, rate, subtype='FLOAT')

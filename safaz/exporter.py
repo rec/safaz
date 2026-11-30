@@ -13,13 +13,16 @@ from ufor.control import Clock, Scope
 from ufor.performance_binding import MidiPitchBend, PerformanceBindingScore
 from ufor.samples import controls, crossfade, enums, playback, processing, selection
 from ufor.samples.instrument import (
+    GeneratedSampleSlot,
     SampleInstrumentScore,
-    SampleSlot,
+    Slot,
     effective_selection,
     effective_settings,
 )
+from ufor.samples.source import SineSource
 from ufor.streams import AudioType
 
+from .effect_buses import export_effects
 from .filter_envelope import exact_decimal, filter_envelope_values
 from .filters import (
     EQ_MAX_GAIN_DB,
@@ -34,10 +37,12 @@ from .filters import (
     nearby_values,
 )
 from .flex_envelope import flex_envelope_export, flex_envelope_values
+from .generated import SFIZZ_SINE_PHASE, GeneratedSourceResponse
 from .loop_crossfade import DEFAULT_CROSSFADE_SECONDS, pre_entry_crossfade_frames
 from .model import (
     InstrumentLocation,
     Opcode,
+    SfzEffectRouting,
     SfzExportResult,
     UnimplementedFeature,
     _channel_routes,
@@ -97,6 +102,7 @@ def write(
     *,
     midi_binding: PerformanceBindingScore | None = None,
     output_response: OutputResponse = 'diagnose',
+    effect_routing: list[SfzEffectRouting] | None = None,
     polyphony_overflow: Literal['diagnose', 'oldest_immediate'] = 'diagnose',
     note_polyphony_response: Literal['diagnose', 'portable_release'] = 'diagnose',
     timed_choke_response: TimedChokeResponse = 'diagnose',
@@ -114,9 +120,10 @@ def write(
     reverse_coordinates: Literal['source_frames', 'sfizz_stream'] = 'source_frames',
     sample_end_response: SampleEndResponse = 'source_exhaustion',
     sample_count_response: SampleCountResponse = 'portable_one_shot',
+    generated_source_response: GeneratedSourceResponse = 'diagnose',
 ) -> SfzExportResult:
     """Serialize a native instrument without reading or writing sample assets."""
-    if output_response not in ('diagnose', 'stereo_pairs'):
+    if output_response not in ('diagnose', 'stereo_pairs', 'sfizz_static_buses'):
         raise ValueError(f'Unknown SFZ output response: {output_response}')
     if polyphony_overflow not in ('diagnose', 'oldest_immediate'):
         raise ValueError(f'Unknown SFZ polyphony overflow rule: {polyphony_overflow}')
@@ -156,7 +163,17 @@ def write(
         'sfizz_repeat',
     ):
         raise ValueError(f'Unknown SFZ sample count response: {sample_count_response}')
+    if generated_source_response not in ('diagnose', 'sfizz_fixed_phase'):
+        raise ValueError(
+            f'Unknown SFZ generated source response: {generated_source_response}'
+        )
     issues: list[UnimplementedFeature] = []
+    effects, sends = export_effects(
+        instrument,
+        effect_routing or [],
+        output_response == 'sfizz_static_buses',
+        issues,
+    )
     note_off_selection = logical_release_response == 'sfizz_note_off'
     if note_off_selection != instrument.body.logical_release_at_note_off and any(
         s.trigger == enums.TriggerKind.logical_release for s in instrument.body.slots
@@ -215,7 +232,7 @@ def write(
     for i, slot in enumerate(instrument.body.slots):
         group = slot_groups.get(slot.group)
         if group is not None:
-            slot = SampleSlot.model_validate(
+            slot = type(slot).model_validate(
                 slot.model_dump()
                 | effective_settings(slot, group).model_dump()
                 | {'group': None, 'selection': effective_selection(slot, group)}
@@ -242,7 +259,8 @@ def write(
             reverse_coordinates == 'sfizz_stream',
             sample_end_response == 'portable_hold',
             sample_count_response,
-            output_response == 'stereo_pairs',
+            generated_source_response,
+            output_response != 'diagnose',
             issues,
         )
         written = {o.name for o in opcodes or []}
@@ -304,6 +322,8 @@ def write(
         )
         if opcodes is None:
             continue
+        if send := sends.get(slot.name):
+            opcodes.append(send)
         if slot.voice_pool is not None and slot.voice_pool in limits:
             opcodes.append(Opcode(name='polyphony', value=str(limits[slot.voice_pool])))
         opcodes.extend(note_pool_opcodes.get(slot.name, []))
@@ -367,6 +387,8 @@ def write(
                 global_lines.append(f'sw_default={key}')
     if control_lines:
         lines.extend(['', '<control>', *control_lines])
+    for effect in effects:
+        lines.extend(['', *effect])
     for values, index in curves.items():
         lines.extend(['', '<curve>', f'curve_index={index}'])
         lines.extend(f'v{i:03d}={_number_text(v)}' for i, v in enumerate(values))
@@ -499,7 +521,7 @@ def _sound_issues(
 
 def _region(
     document: SampleInstrumentScore,
-    slot: SampleSlot,
+    slot: Slot,
     index: int,
     groups: dict[str, int],
     victims: dict[str, ChokeTarget],
@@ -517,6 +539,7 @@ def _region(
     sfizz_reverse_coordinates: bool,
     hold_sample_end: bool,
     sample_count_response: SampleCountResponse,
+    generated_source_response: GeneratedSourceResponse,
     route_stereo_pairs: bool,
     issues: list[UnimplementedFeature],
 ) -> list[Opcode] | None:
@@ -526,17 +549,45 @@ def _region(
         _filter_opcodes(document, slot, path, issues, controllers, {})
         _slot_issues(slot, path, issues)
         return None
-    sample_slice = next(s for s in document.body.slices if s.name == slot.slice)
-    asset = next(a for a in document.assets if a.name == sample_slice.asset)
-    if not isinstance(asset.location, RelativeFileLocation):
-        _issue(
-            issues,
-            f'{path}.sample',
-            asset.location,
-            'SFZ export requires a relative-file sample location',
-        )
-        return None
-    sample = asset.location.path
+    sample_slice = None
+    sine = False
+    if isinstance(slot, GeneratedSampleSlot):
+        if generated_source_response == 'diagnose':
+            _issue(
+                issues,
+                f'{path}.source',
+                slot.source,
+                'Generated SFZ samples require '
+                'generated_source_response="sfizz_fixed_phase"',
+            )
+            return None
+        sine = isinstance(slot.source, SineSource)
+        if (
+            isinstance(slot.source, SineSource)
+            and slot.source.phase_cycles != SFIZZ_SINE_PHASE
+        ):
+            _issue(
+                issues,
+                f'{path}.source.phase_cycles',
+                slot.source.phase_cycles,
+                'Generated source profile requires the pinned phase-zero sine',
+            )
+            return None
+        sample = '*sine' if sine else '*silence'
+        source_channels = 1
+    else:
+        sample_slice = next(s for s in document.body.slices if s.name == slot.slice)
+        asset = next(a for a in document.assets if a.name == sample_slice.asset)
+        if not isinstance(asset.location, RelativeFileLocation):
+            _issue(
+                issues,
+                f'{path}.sample',
+                asset.location,
+                'SFZ export requires a relative-file sample location',
+            )
+            return None
+        sample = asset.location.path
+        source_channels = len(asset.audio.channels)
     outputs = next(
         p.stream.channels for p in document.outputs if isinstance(p.stream, AudioType)
     )
@@ -548,21 +599,27 @@ def _region(
             valid_stereo_pairs(outputs)
             and document.body.pan_law == processing.PanLaw.sfizz
         ):
+            stereo = source_channels == 2
+            target = 'stereo_balance' if stereo else 'pan'
             if (
-                len(asset.audio.channels) == 1
+                source_channels in (1, 2)
                 and any(
-                    r.target.name == 'processing' and r.target.parameter == 'pan'
+                    r.target.name == 'processing' and r.target.parameter == target
                     for r in slot.modulation.routes
                 )
-                and (start := processing.mono_pan_pair_start(outputs, slot.channels))
+                and (
+                    start := processing.spatial_pair_start(
+                        outputs, slot.channels, stereo=stereo
+                    )
+                )
                 is not None
             ):
                 pair = start // 2
             elif (
-                len(asset.audio.channels) in (1, 2)
+                source_channels in (1, 2)
                 and (
                     controls := stereo_pair_opcodes(
-                        slot.channels, outputs, stereo=len(asset.audio.channels) == 2
+                        slot.channels, outputs, stereo=source_channels == 2
                     )
                 )
                 is not None
@@ -578,12 +635,12 @@ def _region(
             )
     else:
         try:
-            expected_channels = _channel_routes(len(asset.audio.channels), outputs)
+            expected_channels = _channel_routes(source_channels, outputs)
         except ValueError:
             expected_channels = []
         if (
             slot.channels != expected_channels
-            and len(asset.audio.channels) == 2
+            and source_channels == 2
             and expected_channels
             and document.body.pan_law == processing.PanLaw.sfizz
             and not (document.body.settings.processing.pan or slot.processing.pan)
@@ -596,7 +653,7 @@ def _region(
                 slot.channels,
                 'Custom channel routing has no SFZ conversion',
             )
-    sample_safe = _safe_sample(sample)
+    sample_safe = sample_slice is None or _safe_sample(sample)
     if not sample_safe:
         _issue(
             issues,
@@ -604,7 +661,7 @@ def _region(
             sample,
             'Sample reference contains syntax that is unsafe in portable SFZ',
         )
-    mapping_eligible = _mapping_eligible(slot.mapping, path, issues)
+    mapping_eligible = _mapping_eligible(slot.mapping, path, issues, sine=sine)
     if not sample_safe or not mapping_eligible:
         _diagnose_omitted_slot(
             document,
@@ -617,10 +674,13 @@ def _region(
             cc_crossfade_response,
             sfizz_reverse_coordinates,
             issues,
+            sine=sine,
         )
         return None
 
     opcodes = [Opcode(name='sample', value=sample)]
+    if sine:
+        opcodes.append(Opcode(name='oscillator_phase', value='0'))
     if pair:
         opcodes.append(Opcode(name='output', value=str(pair)))
     if spatial is not None:
@@ -633,7 +693,7 @@ def _region(
             opcodes.append(Opcode(name='position', value=_number_text(100 * position)))
     if slot.title is not None and _safe_value(slot.title):
         opcodes.insert(0, Opcode(name='region_label', value=slot.title))
-    opcodes.extend(control or _mapping(slot.mapping))
+    opcodes.extend(control or _mapping(slot.mapping, sine=sine))
     if slot.sequence is not None:
         if slot.sequence.length > 100 or slot.trigger != enums.TriggerKind.start:
             _issue(
@@ -673,7 +733,9 @@ def _region(
     seeded_variation &= slot.trigger == enums.TriggerKind.start
     if seeded_variation:
         opcodes.extend(_playback_variation_opcodes(document, slot, sample_slice))
-    opcodes.extend(_processing_opcodes(document, slot, path, issues, seeded_variation))
+    opcodes.extend(
+        _processing_opcodes(document, slot, path, issues, seeded_variation, sine=sine)
+    )
     lfo_rates: dict[str, list[Opcode]] = {}
     lfo_inputs: dict[str, LfoControlInput] = dict(controllers)
     if pressure_control is not None:
@@ -691,6 +753,7 @@ def _region(
     imported_hold = (
         FAST_RELEASE_TIME_CONSTANT
         if hold_sample_end
+        and sample_slice is not None
         and slot.trigger == enums.TriggerKind.start
         and slot.control_trigger is None
         and (slot.playback.direction or document.body.settings.playback.direction)
@@ -770,7 +833,7 @@ def _region(
 
 def _diagnose_omitted_slot(
     document: SampleInstrumentScore,
-    slot: SampleSlot,
+    slot: Slot,
     path: str,
     controllers: dict[str, int],
     bend_control: str | None,
@@ -779,12 +842,18 @@ def _diagnose_omitted_slot(
     cc_crossfade_response: CcCrossfadeResponse,
     sfizz_reverse_coordinates: bool,
     issues: list[UnimplementedFeature],
+    *,
+    sine: bool,
 ) -> None:
     _trigger_opcodes(slot, path, issues)
     _playback_opcodes(document, slot, path, issues, sfizz_reverse_coordinates)
     instrument = document.body.settings.processing
     local = slot.processing
-    if not slot.mapping.pitch_tracking and slot.mapping.reference_pitch_hz is not None:
+    if (
+        not sine
+        and not slot.mapping.pitch_tracking
+        and slot.mapping.reference_pitch_hz is not None
+    ):
         _issue(
             issues,
             f'{path}.mapping.reference_pitch_hz',
@@ -832,7 +901,11 @@ def _diagnose_omitted_slot(
 
 
 def _mapping_eligible(
-    mapping: playback.Mapping, path: str, issues: list[UnimplementedFeature]
+    mapping: playback.Mapping,
+    path: str,
+    issues: list[UnimplementedFeature],
+    *,
+    sine: bool = False,
 ) -> bool:
     valid = True
     if not 0 <= mapping.lowest_key <= mapping.highest_key <= 127:
@@ -861,7 +934,8 @@ def _mapping_eligible(
             'SFZ sustain event-key mappings require an external input binding',
         )
         valid = False
-    if mapping.pitch_tracking and _pitch_key(mapping.reference_pitch_hz) is None:
+    key = _pitch_key(mapping.reference_pitch_hz)
+    if (mapping.pitch_tracking or sine) and key is None:
         _issue(
             issues,
             f'{path}.mapping.reference_pitch_hz',
@@ -869,21 +943,33 @@ def _mapping_eligible(
             'Reference pitch has no in-range SFZ pitch key center',
         )
         valid = False
+    elif (
+        sine
+        and key is not None
+        and (mapping.reference_pitch_hz != 440.0 * 2 ** ((key - 69) / 12))
+    ):
+        _issue(
+            issues,
+            f'{path}.mapping.reference_pitch_hz',
+            mapping.reference_pitch_hz,
+            'Generated sine export requires a 12-TET reference pitch',
+        )
+        valid = False
     return valid
 
 
-def _mapping(mapping: playback.Mapping) -> list[Opcode]:
+def _mapping(mapping: playback.Mapping, *, sine: bool = False) -> list[Opcode]:
     result = [
         Opcode(name='lokey', value=str(mapping.lowest_key)),
         Opcode(name='hikey', value=str(mapping.highest_key)),
         Opcode(name='lovel', value=str(_velocity_number(mapping.minimum_velocity))),
         Opcode(name='hivel', value=str(_velocity_number(mapping.maximum_velocity))),
     ]
-    if mapping.pitch_tracking:
+    if mapping.pitch_tracking or sine:
         assert mapping.reference_pitch_hz is not None
         assert (key := _pitch_key(mapping.reference_pitch_hz)) is not None
         result.append(Opcode(name='pitch_keycenter', value=str(key)))
-    else:
+    if not mapping.pitch_tracking:
         result.append(Opcode(name='pitch_keytrack', value='0'))
     return result
 
@@ -898,7 +984,7 @@ def _random_range_opcodes(value: selection.RandomRange | None) -> list[Opcode]:
 
 
 def _trigger_opcodes(
-    slot: SampleSlot, path: str, issues: list[UnimplementedFeature]
+    slot: Slot, path: str, issues: list[UnimplementedFeature]
 ) -> list[Opcode]:
     values = {
         enums.TriggerKind.start: None,
@@ -1087,7 +1173,7 @@ def _midi_export(
 
 
 def _controller_conditions(
-    slot: SampleSlot,
+    slot: Slot,
     controllers: dict[str, int],
     pressure_control: str | None,
     index: int,
@@ -1172,7 +1258,7 @@ def _condition_range(minimum: float, maximum: float) -> tuple[int, int] | None:
 
 def _control_trigger_export(
     document: SampleInstrumentScore,
-    slot: SampleSlot,
+    slot: Slot,
     controllers: dict[str, int],
     path: str,
     issues: list[UnimplementedFeature],
@@ -1244,7 +1330,7 @@ def _keyswitch_map(
 
 
 def _keyswitch_opcodes(
-    slot: SampleSlot,
+    slot: Slot,
     articulations: selection.Articulations | None,
     switches: dict[str, int] | None,
     index: int,
@@ -1393,7 +1479,7 @@ def _note_pool_opcodes(
 
 
 def _choke_signature(
-    slot: SampleSlot, response: TimedChokeResponse
+    slot: Slot, response: TimedChokeResponse
 ) -> tuple[tuple[str, enums.ChokeMode, float | None], ...]:
     return tuple(
         sorted(
@@ -1486,7 +1572,7 @@ def _choke_groups(
 
 
 def _choking(
-    slot: SampleSlot,
+    slot: Slot,
     groups: dict[str, int],
     victims: dict[str, ChokeTarget],
 ) -> list[Opcode]:
@@ -1510,12 +1596,14 @@ def _choking(
 
 def _playback_opcodes(
     document: SampleInstrumentScore,
-    slot: SampleSlot,
+    slot: Slot,
     path: str,
     issues: list[UnimplementedFeature],
     sfizz_reverse_coordinates: bool,
     sample_count_response: SampleCountResponse = 'portable_one_shot',
 ) -> list[Opcode]:
+    if isinstance(slot, GeneratedSampleSlot):
+        return _start_delay_opcodes(slot, path, issues)
     instrument = document.body.settings.playback
     value = slot.playback
     sample_slice = next(s for s in document.body.slices if s.name == slot.slice)
@@ -1684,12 +1772,34 @@ def _playback_opcodes(
             value.repeat_span_frames,
             'Repeat seam differs from the selected SFZ sample_count_response',
         )
+    result.extend(
+        _start_delay_opcodes(
+            slot,
+            path,
+            issues,
+            one_shot_attack=mode == enums.PlaybackMode.one_shot
+            and slot.trigger == enums.TriggerKind.start,
+        )
+    )
+    if value.end_fade_seconds:
+        result.append(
+            Opcode(name='sample_fadeout', value=_number_text(value.end_fade_seconds))
+        )
+    return result
+
+
+def _start_delay_opcodes(
+    slot: Slot,
+    path: str,
+    issues: list[UnimplementedFeature],
+    *,
+    one_shot_attack: bool = False,
+) -> list[Opcode]:
+    result: list[Opcode] = []
+    value = slot.playback
     if value.start_delay_seconds:
         seconds = Fraction(str(value.start_delay_seconds))
-        if (
-            mode == enums.PlaybackMode.one_shot
-            and slot.trigger == enums.TriggerKind.start
-        ):
+        if one_shot_attack:
             _issue(
                 issues,
                 f'{path}.playback.start_delay_seconds',
@@ -1715,15 +1825,11 @@ def _playback_opcodes(
             )
         else:
             result.append(Opcode(name='delay', value=delay))
-    if value.end_fade_seconds:
-        result.append(
-            Opcode(name='sample_fadeout', value=_number_text(value.end_fade_seconds))
-        )
     return result
 
 
 def _playback_variation_opcodes(
-    document: SampleInstrumentScore, slot: SampleSlot, sample: playback.Slice
+    document: SampleInstrumentScore, slot: Slot, sample: playback.Slice | None
 ) -> list[Opcode]:
     defaults = document.body.settings.playback
     settings = slot.playback
@@ -1731,12 +1837,16 @@ def _playback_variation_opcodes(
     if (
         (delay := slot.variation.delay_seconds)
         and delay + settings.start_delay_seconds <= 100
-        and (settings.mode or defaults.mode) != enums.PlaybackMode.one_shot
+        and (
+            sample is None
+            or (settings.mode or defaults.mode) != enums.PlaybackMode.one_shot
+        )
         and settings.play_count is None
     ):
         result.append(Opcode(name='delay_random', value=_number_text(delay)))
     if (
         0 < (offset := slot.variation.offset_frames) <= 2**31 - 1
+        and sample is not None
         and sample.start_frame + offset < sample.end_frame
         and sample.loop is None
         and (settings.direction or defaults.direction) == enums.Direction.forward
@@ -1770,21 +1880,23 @@ def _variation_base(
 
 def _processing_opcodes(
     document: SampleInstrumentScore,
-    slot: SampleSlot,
+    slot: Slot,
     path: str,
     issues: list[UnimplementedFeature],
     seeded_variation: bool,
+    *,
+    sine: bool = False,
 ) -> list[Opcode]:
     instrument = document.body.settings.processing
     local = slot.processing
     volume = instrument.volume_db + local.volume_db
     tuning = instrument.tuning_cents + local.tuning_cents
-    if slot.mapping.pitch_tracking:
+    if slot.mapping.pitch_tracking and not sine:
         assert slot.mapping.reference_pitch_hz is not None
         assert (key := _pitch_key(slot.mapping.reference_pitch_hz)) is not None
         reference = 440.0 * 2 ** ((key - 69) / 12)
         tuning += 1200 * math.log2(slot.mapping.reference_pitch_hz / reference)
-    elif slot.mapping.reference_pitch_hz is not None:
+    elif not sine and slot.mapping.reference_pitch_hz is not None:
         _issue(
             issues,
             f'{path}.mapping.reference_pitch_hz',
@@ -1860,7 +1972,7 @@ def _processing_opcodes(
 
 def _envelope_opcodes(
     document: SampleInstrumentScore,
-    slot: SampleSlot,
+    slot: Slot,
     path: str,
     issues: list[UnimplementedFeature],
 ) -> tuple[list[Opcode], list[modulation.Route]]:
@@ -1889,6 +2001,7 @@ def _envelope_opcodes(
         representable = (
             [s.to for s in finite[:3]] == [value.initial, 1, 1]
             and [s.curve for s in finite] == [0, 0, 0, -5]
+            and all(s.progress_table is None for s in finite)
             and release[0].asymptote == 0
             and release[0].threshold == 0.0001
             and release[0].transition_to == 0
@@ -1929,7 +2042,7 @@ def _envelope_opcodes(
             value,
             'SFZ requires a seconds-based delay/attack/hold/decay envelope '
             'with linear attack, curved decay and a captured exponential release, '
-            'or a fixed linear flexible amplitude envelope',
+            'or a flexible amplitude envelope with fixed SFZ stages',
         )
         return [], []
     assert isinstance(initial, float)
@@ -1976,7 +2089,7 @@ def _envelope_opcodes(
 
 
 def _additive_velocity_route(
-    slot: SampleSlot, target: modulation.Target, base: float, unit: modulation.Unit
+    slot: Slot, target: modulation.Target, base: float, unit: modulation.Unit
 ) -> modulation.Route | None:
     routes = [r for r in slot.modulation.routes if r.target == target]
     if len(routes) != 1:
@@ -1999,7 +2112,7 @@ def _additive_velocity_route(
 
 
 def _linear_velocity(
-    slot: SampleSlot, route: modulation.Route, unit: modulation.Unit
+    slot: Slot, route: modulation.Route, unit: modulation.Unit
 ) -> bool:
     return (
         route.operation == modulation.Operation.add
@@ -2013,7 +2126,7 @@ def _linear_velocity(
 
 def _eq_opcodes(
     document: SampleInstrumentScore,
-    slot: SampleSlot,
+    slot: Slot,
     path: str,
     issues: list[UnimplementedFeature],
     controllers: dict[str, int],
@@ -2151,7 +2264,7 @@ def _eq_opcodes(
 
 def _filter_opcodes(
     document: SampleInstrumentScore,
-    slot: SampleSlot,
+    slot: Slot,
     path: str,
     issues: list[UnimplementedFeature],
     controllers: dict[str, int],
@@ -2249,7 +2362,7 @@ def _filter_opcodes(
 
 
 def _filter_modulation_opcodes(
-    slot: SampleSlot,
+    slot: Slot,
     filter: processing.ResonantFilter,
     prefix: str,
     output_rate: float,
@@ -2292,12 +2405,18 @@ def _filter_modulation_opcodes(
             kind = 'key'
         elif route.source.startswith('numbered-lfo-'):
             if (
-                lfo := _numbered_lfo_export(
-                    slot, route, output_rate, filter_destination=destination
+                lfo := _numbered_audio_lfo_export(
+                    slot,
+                    route,
+                    output_rate,
+                    lfo_depth_enabled,
+                    lfo_inputs,
+                    filter_destination=destination,
                 )
             ) is None:
                 return {}, [], set()
-            opcodes, reference = lfo
+            opcodes, reference, consumed = lfo
+            depth_routes.extend(consumed)
             values.update(opcodes)
             generators.add(reference)
             kind = route.source
@@ -2417,7 +2536,7 @@ def _filter_modulation_opcodes(
 
 
 def _filter_pressure_export(
-    slot: SampleSlot,
+    slot: Slot,
     route: modulation.Route,
     pressure_control: str | None,
     key_pressure_control: str | None,
@@ -2453,9 +2572,7 @@ def _filter_pressure_export(
     return None
 
 
-def _filter_key_tracking(
-    slot: SampleSlot, route: modulation.Route
-) -> tuple[int, int] | None:
+def _filter_key_tracking(slot: Slot, route: modulation.Route) -> tuple[int, int] | None:
     keys = range(slot.mapping.lowest_key, slot.mapping.highest_key + 1)
     if (
         route.operation != modulation.Operation.multiply
@@ -2511,7 +2628,7 @@ def _filter_exponential_route(route: modulation.Route) -> bool:
     )
 
 
-def _filter_velocity_depth(slot: SampleSlot, route: modulation.Route) -> int | None:
+def _filter_velocity_depth(slot: Slot, route: modulation.Route) -> int | None:
     if (
         not any(b.name == route.source and b.kind == 'velocity' for b in slot.bindings)
         or modulation.Source(name=route.source, scope='voice', minimum=0, maximum=1)
@@ -2526,7 +2643,7 @@ def _filter_velocity_depth(slot: SampleSlot, route: modulation.Route) -> int | N
 
 
 def _filter_envelope_export(
-    slot: SampleSlot,
+    slot: Slot,
     route: modulation.Route,
     output_rate: float,
 ) -> tuple[dict[str, str], processing.GeneratorBinding | None]:
@@ -2568,7 +2685,7 @@ def _filter_envelope_export(
 
 
 def _lfo_export(
-    slot: SampleSlot,
+    slot: Slot,
     route: modulation.Route,
     prefix: str,
     output_rate: float,
@@ -2747,7 +2864,7 @@ def _lfo_export(
     )
 
 
-def _lfo_beat_export(slot: SampleSlot) -> tuple[SampleSlot, dict[str, Opcode]]:
+def _lfo_beat_export(slot: Slot) -> tuple[Slot, dict[str, Opcode]]:
     envelfos = slot.envelfos.copy()
     opcodes: dict[str, Opcode] = {}
     for reference, body in slot.envelfos.items():
@@ -2796,8 +2913,8 @@ def _lfo_beat_export(slot: SampleSlot) -> tuple[SampleSlot, dict[str, Opcode]]:
 
 
 def _lfo_rate_export(
-    slot: SampleSlot, inputs: Mapping[str, LfoControlInput], output_rate: float
-) -> tuple[SampleSlot, dict[str, list[Opcode]]]:
+    slot: Slot, inputs: Mapping[str, LfoControlInput], output_rate: float
+) -> tuple[Slot, dict[str, list[Opcode]]]:
     if not output_rate.is_integer() or not 0 < output_rate < 2**32:
         return slot, {}
     handled: set[modulation.Target] = set()
@@ -2881,7 +2998,7 @@ def _lfo_control_opcode(parameter: str, control: LfoControlInput) -> str:
 
 
 def _lfo_control_input(
-    slot: SampleSlot, route: modulation.Route, inputs: Mapping[str, LfoControlInput]
+    slot: Slot, route: modulation.Route, inputs: Mapping[str, LfoControlInput]
 ) -> LfoControlInput | None:
     binding = next(b for b in slot.bindings if b.name == route.source)
     if not isinstance(binding, processing.ControlBinding) or binding.smoothing:
@@ -2901,7 +3018,7 @@ def _lfo_control_input(
 
 
 def _legacy_lfo_depth_export(
-    slot: SampleSlot,
+    slot: Slot,
     carrier: modulation.Route,
     prefix: str,
     inputs: Mapping[str, LfoControlInput],
@@ -3001,7 +3118,7 @@ def _legacy_lfo_depth_export(
 
 
 def _numbered_lfo_export(
-    slot: SampleSlot,
+    slot: Slot,
     route: modulation.Route,
     output_rate: float,
     *,
@@ -3042,11 +3159,14 @@ def _numbered_lfo_export(
 
 
 def _numbered_audio_lfo_export(
-    slot: SampleSlot,
+    slot: Slot,
     carrier: modulation.Route,
     output_rate: float,
     enabled: bool,
     inputs: Mapping[str, LfoControlInput],
+    *,
+    filter_destination: Literal['cutoff', 'cutoff2', 'resonance', 'resonance2']
+    | None = None,
 ) -> tuple[dict[str, str], str, list[modulation.Route]] | None:
     name = f'route-{carrier.name}'
     parameter = next(
@@ -3058,7 +3178,9 @@ def _numbered_audio_lfo_export(
         None,
     )
     if parameter is None:
-        static = _numbered_lfo_export(slot, carrier, output_rate)
+        static = _numbered_lfo_export(
+            slot, carrier, output_rate, filter_destination=filter_destination
+        )
         return (*static, []) if static is not None else None
     if (
         not enabled
@@ -3068,23 +3190,35 @@ def _numbered_audio_lfo_export(
         or len(carrier.points) != 2
     ):
         return None
-    field = 'pitch' if carrier.target.parameter == 'tuning_cents' else 'volume'
+    if filter_destination in ('resonance', 'resonance2'):
+        return None
+    field = filter_destination or (
+        'pitch' if carrier.target.parameter == 'tuning_cents' else 'volume'
+    )
     body = slot.envelfos.get(carrier.source)
     if not isinstance(body, envelfo.LFO) or body.center or body.delay or body.fade_in:
         return None
     endpoint = carrier.points[1].amount
     if endpoint <= 0 or (field == 'volume' and endpoint <= 1):
         return None
-    estimate = endpoint if field == 'pitch' else 20 * math.log10(endpoint)
+    estimate = (
+        20 * math.log10(endpoint)
+        if field == 'volume'
+        else 1200 * math.log2(endpoint)
+        if filter_destination
+        else endpoint
+    )
     limit = (
-        PITCH_FILTER_DEPTH_SCALE_LIMIT if field == 'pitch' else AMPLFO_DEPTH_SCALE_LIMIT
+        AMPLFO_DEPTH_SCALE_LIMIT
+        if field == 'volume'
+        else PITCH_FILTER_DEPTH_SCALE_LIMIT
     )
     if not 0.5 <= estimate <= limit * 2:
         return None
     scale = 2.0 ** round(math.log2(estimate))
     if carrier != numbered_lfo_route(carrier.source, field, scale):
         return None
-    low, high = (-12000, 12000) if field == 'pitch' else (-144, 48)
+    low, high = (-144, 48) if field == 'volume' else (-12000, 12000)
     base = parameter.default * scale
     if not low <= base <= high or base / scale != parameter.default:
         return None
@@ -3110,7 +3244,10 @@ def _numbered_audio_lfo_export(
     ):
         return None
     standard = _numbered_lfo_export(
-        slot, numbered_lfo_route(carrier.source, field, 1), output_rate
+        slot,
+        numbered_lfo_route(carrier.source, field, 1),
+        output_rate,
+        filter_destination=filter_destination,
     )
     if standard is None:
         return None
@@ -3125,7 +3262,7 @@ def _numbered_audio_lfo_export(
 
 def _pitch_modulation_export(
     document: SampleInstrumentScore,
-    slot: SampleSlot,
+    slot: Slot,
     controllers: dict[str, int],
     bend_control: str | None,
     curves: dict[tuple[float, ...], int],
@@ -3274,7 +3411,7 @@ def _pitch_modulation_export(
 
 
 def _pitch_bend_export(
-    slot: SampleSlot, route: modulation.Route, control: str | None
+    slot: Slot, route: modulation.Route, control: str | None
 ) -> dict[str, str] | None:
     if (
         control is None
@@ -3315,7 +3452,7 @@ def _pitch_bend_export(
 
 
 def _continuous_cc_export(
-    slot: SampleSlot,
+    slot: Slot,
     route: modulation.Route,
     controllers: dict[str, int],
     curves: dict[tuple[float, ...], int],
@@ -3463,9 +3600,7 @@ def _ratio_amount_candidates(gain: float, base: int, scale: int) -> list[float]:
     ]
 
 
-def _event_source(
-    slot: SampleSlot, route: modulation.Route, kind: str, maximum: int
-) -> bool:
+def _event_source(slot: Slot, route: modulation.Route, kind: str, maximum: int) -> bool:
     return (
         any(b.name == route.source and b.kind == kind for b in slot.bindings)
         and modulation.Source(
@@ -3475,7 +3610,7 @@ def _event_source(
     )
 
 
-def _amplitude_velocity_route(slot: SampleSlot, route: modulation.Route) -> bool:
+def _amplitude_velocity_route(slot: Slot, route: modulation.Route) -> bool:
     return (
         route.target == modulation.Target(name='processing', parameter='amplitude')
         and any(b.name == route.source and b.kind == 'velocity' for b in slot.bindings)
@@ -3487,7 +3622,7 @@ def _amplitude_velocity_route(slot: SampleSlot, route: modulation.Route) -> bool
 
 
 def _key_gain_export(
-    document: SampleInstrumentScore, slot: SampleSlot, route: modulation.Route
+    document: SampleInstrumentScore, slot: Slot, route: modulation.Route
 ) -> tuple[Opcode, Opcode] | None:
     if (
         route.target != modulation.Target(name='processing', parameter='volume_db')
@@ -3540,7 +3675,7 @@ def _key_gain_export(
 
 
 def _cc_fade_export(
-    slot: SampleSlot, route: modulation.Route, controllers: dict[str, int]
+    slot: Slot, route: modulation.Route, controllers: dict[str, int]
 ) -> tuple[dict[str, str], str | None] | None:
     binding = next((b for b in slot.bindings if b.name == route.source), None)
     if (
@@ -3593,7 +3728,7 @@ def _cc_fade_export(
 
 def _amplitude_lfo_export(
     document: SampleInstrumentScore,
-    slot: SampleSlot,
+    slot: Slot,
     controllers: dict[str, int],
     cc_crossfade_response: CcCrossfadeResponse,
     curves: dict[tuple[float, ...], int],
@@ -3709,7 +3844,7 @@ def _amplitude_lfo_export(
 
 def _pan_modulation_export(
     document: SampleInstrumentScore,
-    slot: SampleSlot,
+    slot: Slot,
     controllers: dict[str, int],
     curves: dict[tuple[float, ...], int],
 ) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
@@ -3733,9 +3868,11 @@ def _pan_modulation_export(
         or (
             paired
             and (
-                target.parameter != 'pan'
-                or document.body.pan_law != processing.PanLaw.sfizz
-                or processing.mono_pan_pair_start(outputs, slot.channels) is None
+                document.body.pan_law != processing.PanLaw.sfizz
+                or processing.spatial_pair_start(
+                    outputs, slot.channels, stereo=target.parameter == 'stereo_balance'
+                )
+                is None
             )
         )
     ):
@@ -3744,13 +3881,13 @@ def _pan_modulation_export(
     values: dict[str, str] = {}
     generators: set[str] = set()
     for route in routes:
-        if not paired and route.source.startswith('numbered-lfo-'):
+        if route.source.startswith('numbered-lfo-'):
             lfo = _numbered_lfo_export(slot, route, _output_rate(document))
             if lfo is None:
                 return {}, [], set()
             opcodes, reference = lfo
             generators.add(reference)
-        elif not paired and route.source.startswith('flex-envelope-'):
+        elif route.source.startswith('flex-envelope-'):
             flex = flex_envelope_export(slot, route, 'pan')
             if flex is None:
                 return {}, [], set()
@@ -3770,7 +3907,7 @@ def _pan_modulation_export(
 
 def _modulation_opcodes(
     document: SampleInstrumentScore,
-    slot: SampleSlot,
+    slot: Slot,
     path: str,
     issues: list[UnimplementedFeature],
     exported_routes: list[modulation.Route],
@@ -3855,7 +3992,7 @@ def _modulation_opcodes(
 
 
 def _crossfade_opcodes(
-    slot: SampleSlot,
+    slot: Slot,
     path: str,
     controllers: dict[str, int],
     response: CcCrossfadeResponse,
@@ -3929,7 +4066,7 @@ def _crossfade_opcodes(
 
 
 def _slot_issues(
-    slot: SampleSlot,
+    slot: Slot,
     path: str,
     issues: list[UnimplementedFeature],
     exported_generators: set[str] | None = None,

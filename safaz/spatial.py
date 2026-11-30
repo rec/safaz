@@ -5,7 +5,7 @@ from typing import Literal
 
 from ufor.samples.processing import ChannelRoute, PanLaw, pan_gains
 
-OutputResponse = Literal['diagnose', 'stereo_pairs']
+OutputResponse = Literal['diagnose', 'stereo_pairs', 'sfizz_static_buses']
 
 
 def valid_stereo_pairs(outputs: list[str]) -> bool:
@@ -17,9 +17,14 @@ def valid_stereo_pairs(outputs: list[str]) -> bool:
     )
 
 
-def mono_pan_routes(outputs: list[str]) -> list[ChannelRoute]:
-    """Route mono to both channels of its selected pair before dynamic pan."""
-    return [ChannelRoute(input='mono', output=o, gain=sqrt(0.5)) for o in outputs]
+def canonical_pan_routes(outputs: list[str], *, stereo: bool) -> list[ChannelRoute]:
+    """Route the source to its selected pair before dynamic pan or balance."""
+    inputs = ('left', 'right') if stereo else ('mono', 'mono')
+    gain = 1.0 if stereo else sqrt(0.5)
+    return [
+        ChannelRoute(input=i, output=o, gain=gain)
+        for i, o in zip(inputs, outputs, strict=True)
+    ]
 
 
 def stereo_pair_routes(

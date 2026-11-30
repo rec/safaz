@@ -1,10 +1,16 @@
 import subprocess
 from pathlib import Path
+from typing import Literal
 
 import harness
 import numpy as np
 import pytest
 import soundfile
+from enge import sample_instrument
+from ufor.events import PerformanceEvent, Release, Trigger
+from ufor.segments import Segment
+
+from safaz.reader import read
 
 
 @pytest.mark.parametrize('shape', [16, -16], ids=['positive', 'negative'])
@@ -28,13 +34,7 @@ def test_sfizz_shaped_flex_amplifier_interpolates_and_captures_release_level(
         subtype='PCM_16',
     )
     sfz = folder / 'instrument.sfz'
-    sfz.write_text(
-        '<control> set_cc7=127\n'
-        '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 pan=-100 '
-        'eg1_ampeg=1 eg1_sustain=0 '
-        f'eg1_time0=0.125 eg1_level0=1 eg1_shape0={shape} '
-        f'eg1_time1=0.0625 eg1_level1=0 eg1_shape1={-shape}\n'
-    )
+    sfz.write_text('<control> set_cc7=127\n' + _region(shape))
     # Gate before either shape has reached its target, on a render boundary.
     onset = 512
     held = 5888 if shape > 0 else 256
@@ -69,6 +69,75 @@ def test_sfizz_shaped_flex_amplifier_interpolates_and_captures_release_level(
         > 20 * harness.FLOAT_ERROR
     )
     np.testing.assert_array_equal(audio[release + rate // 16 + 64 :, 0], 0)
+
+    portable = folder / 'portable.sfz'
+    portable.write_text(_region(shape))
+    compiled = read(portable, flex_envelope_response='portable_sampled')
+    assert compiled.complete and compiled.instrument is not None, compiled.unimplemented
+    envelope = compiled.instrument.body.slots[0].envelope
+    assert envelope is not None
+    knots = np.linspace(0, 1, 128, dtype=np.float32)
+    for stage, coefficient in zip(
+        [*envelope.segments, *envelope.release], [shape, -shape], strict=True
+    ):
+        assert isinstance(stage, Segment) and stage.progress_table is not None
+        base = knots if coefficient > 0 else 1 - knots
+        values = (base.astype(np.float64) ** (1 + abs(coefficient))).astype(np.float32)
+        np.testing.assert_array_equal(
+            stage.progress_table, values if coefficient > 0 else 1 - values
+        )
+
+
+@pytest.mark.parametrize('shape', [16, -16], ids=['positive', 'negative'])
+def test_portable_shaped_flex_amplifier_captures_at_event_time(
+    shape: int, tmp_path: Path, backend: Literal['numpy', 'native']
+) -> None:
+    rate = harness.RATE
+    amplitude = 1 / 8
+    sample = tmp_path / 'sample.wav'
+    soundfile.write(sample, np.full(rate, amplitude), rate, subtype='PCM_16')
+    sfz = tmp_path / 'portable.sfz'
+    sfz.write_text(_region(shape))
+    compiled = read(sfz, flex_envelope_response='portable_sampled')
+    assert compiled.complete and compiled.instrument is not None, compiled.unimplemented
+    document = compiled.instrument
+    decoded = soundfile.read(sample, always_2d=True)[0]
+    prepared = sample_instrument.prepare(document, {document.assets[0].name: decoded})
+    onset = 512
+    held = 5888 if shape > 0 else 256
+    release = onset + held
+    events: list[PerformanceEvent] = [
+        Trigger(tick=onset, ordinal=0, part='main', trigger_id='note', key=60),
+        Release(tick=release, ordinal=1, part='main', trigger_id='note'),
+    ]
+    actions = sample_instrument.prepare_trace(document.body, events, seed=0).actions
+    sampler = sample_instrument.OfflineSampler(prepared, backend)
+    split = release + 17
+    head = sampler.advance(actions, 0, split)
+    snapshot = sampler.snapshot()
+    sampler = sample_instrument.OfflineSampler(prepared, backend)
+    sampler.restore(type(snapshot).model_validate_json(snapshot.model_dump_json()))
+    tail = sampler.advance([], split, rate)
+    audio = np.concatenate((head, tail))
+    soundfile.write(tmp_path / f'{backend}.wav', audio, rate, subtype='FLOAT')
+
+    gain = amplitude * 10 ** (3 / 20)
+    attack_frames, release_frames = rate // 8, rate // 16
+    attack = _table(np.arange(held + 1) / attack_frames, shape)
+    decay = _table(np.arange(release_frames) / release_frames, -shape)
+    expected = np.zeros((rate, 2))
+    expected[onset:release, 0] = gain * attack[:-1]
+    expected[release : release + release_frames, 0] = gain * attack[-1] * (1 - decay)
+    np.testing.assert_allclose(audio, expected, rtol=0, atol=harness.FLOAT_ERROR)
+
+
+def _region(shape: int) -> str:
+    return (
+        '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 pan=-100 '
+        'eg1_ampeg=1 eg1_sustain=0 '
+        f'eg1_time0=0.125 eg1_level0=1 eg1_shape0={shape} '
+        f'eg1_time1=0.0625 eg1_level1=0 eg1_shape1={-shape}\n'
+    )
 
 
 def _stage_position(frames: int, duration: float) -> np.ndarray:

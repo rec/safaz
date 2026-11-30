@@ -14,6 +14,7 @@ from ufor.interface import ScoreReference
 from ufor.samples import processing
 from ufor.samples.instrument import SampleInstrumentScore
 from ufor.samples.metadata import AudioMetadata
+from ufor.segments import Segment
 from ufor.time import Rate, Timebase
 
 from safaz import compiler, exporter, parser, registry
@@ -24,7 +25,12 @@ from safaz.model import (
     SfzLocation,
     SfzMidiBindingRequest,
 )
-from safaz.modulators import EqLfoResponse, FilterLfoResponse, LfoResponse
+from safaz.modulators import (
+    EqLfoResponse,
+    FilterLfoResponse,
+    LfoDepthResponse,
+    LfoResponse,
+)
 from safaz.release import TimedChokeResponse
 
 
@@ -1249,6 +1255,99 @@ def test_numbered_cutoff_lfos_round_trip_independent_filters_and_shared_source()
     assert restored.instrument.body.slots[0].modulation == slot.modulation
 
 
+def test_numbered_cutoff_depths_round_trip_with_independent_pitch_and_volume() -> None:
+    request = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+    text = (
+        '<global> lfo1_cutoff1=-300 lfo1_cutoff1_oncc23=700\n'
+        '<region> sample=audio/glass.wav amp_veltrack=0 cutoff=1000 cutoff2=3000 '
+        'lfo1_wave=6 lfo1_freq=1 lfo1_cutoff_oncc23=600 lfo1_cutoff2_oncc24=-1200 '
+        'lfo1_pitch=30 lfo1_pitch_oncc21=50 lfo1_volume_oncc22=6'
+    )
+
+    def compile_score(source: str, depth: LfoDepthResponse) -> SfzCompileResult:
+        return _compile(
+            source,
+            filter_response='sfizz_rbj',
+            filter_lfo_response='sfizz_waveforms',
+            pitch_lfo_response='sfizz_waveforms',
+            amplitude_lfo_response='sfizz_waveforms',
+            lfo_depth_response=depth,
+            midi_binding=request,
+        )
+
+    result = compile_score(text, 'portable_step')
+    assert result.complete and result.instrument is not None, result.unimplemented
+    slot = result.instrument.body.slots[0]
+    assert list(slot.envelfos) == ['numbered-lfo-1']
+    assert {
+        b.control for b in slot.bindings if isinstance(b, processing.ControlBinding)
+    } == {'cc-21', 'cc-22', 'cc-23', 'cc-24'}
+    definition = slot.modulation
+    for cc, first, second in [(0, -300, 0), (1, 300, -1200)]:
+        values = {
+            s.name: modulation.SourceValue(
+                value=0.5
+                if s.name == 'numbered-lfo-1'
+                else cc
+                if s.name.endswith(('-23', '-24'))
+                else 0
+            )
+            for s in definition.sources
+        }
+        scales = {
+            v.target.name.removeprefix('route-'): v.value
+            for v in modulation.evaluate(definition, values)
+            if v.target.parameter == 'depth'
+        }
+        observed = {
+            v.target.name + '.' + v.target.parameter: v.value
+            for v in modulation.evaluate(definition, values, route_scales=scales)
+            if v.target.parameter != 'depth'
+        }
+        assert observed == pytest.approx(
+            {
+                'processing.tuning_cents': 15,
+                'processing.amplitude': 1,
+                'filter-sfz-filter-1.cutoff_hz': 1000 * 2 ** (first / 2400),
+                'filter-sfz-filter-2.cutoff_hz': 3000 * 2 ** (second / 2400),
+            }
+        )
+    exported = exporter.write(
+        result.instrument,
+        midi_binding=result.binding,
+        lfo_depth_response='portable_step',
+    )
+    assert exported.complete, exported.unimplemented
+    assert exported.contents.count('lfo1_freq=') == 1
+    assert 'lfo1_cutoff_oncc23=600' in exported.contents
+    assert 'lfo1_cutoff2_oncc24=-1200' in exported.contents
+    restored = compile_score(exported.contents, 'portable_step')
+    assert restored.complete and restored.instrument is not None, restored.unimplemented
+    assert restored.instrument.body.slots[0].modulation == definition
+    unprofiled = compile_score(text, 'diagnose')
+    assert any(
+        'lfo_depth_response="portable_step"' in i.reason
+        for i in unprofiled.unimplemented
+    )
+    overflowing = compile_score(
+        text.replace('cutoff=1000', 'cutoff=19000'), 'portable_step'
+    )
+    assert overflowing.instrument is not None
+    assert any(
+        'Combined SFZ cutoff modulation exceeds' in i.reason
+        for i in overflowing.unimplemented
+    )
+    assert {
+        r.name
+        for r in overflowing.instrument.body.slots[0].modulation.routes
+        if r.source == 'numbered-lfo-1'
+    } == {'numbered-lfo-1', 'numbered-lfo-1-volume', 'numbered-lfo-1-cutoff2'}
+
+
 def test_numbered_resonance_routes_round_trip_with_independent_cutoff() -> None:
     text = (
         '<global> lfo1_phase=0.125 lfo1_resonance1=12 lfo1_resonance2=6\n'
@@ -1991,6 +2090,70 @@ def test_flex_envelope_keeps_other_routes_when_filter_exceeds_bounds() -> None:
     assert slot.processing.filters[0].cutoff_hz == 17000
 
 
+@pytest.mark.parametrize(
+    ('attack_shape', 'release_shape'), [(16, -16), (-16, 16), (0.1, -0.5), (100, -100)]
+)
+def test_sampled_envelope_round_trips_shared_amplitude_and_modulation(
+    attack_shape: float, release_shape: float
+) -> None:
+    text = (
+        '<global> eg2_ampeg=1 eg2_time0=0.04 eg2_level0=0.6 '
+        f'eg2_shape0={attack_shape} eg2_time1=0.02 eg2_level1=0.9 '
+        f'eg2_sustain=1 eg2_time2=0.08 eg2_shape2={release_shape} eg2_pitch=120 '
+        '<region> sample=audio/glass.wav'
+    )
+    profile = 'portable_sampled'
+    result = _compile(text, flex_envelope_response=profile)
+    assert result.complete and result.instrument is not None
+    slot = result.instrument.body.slots[0]
+    assert slot.envelope == slot.envelfos['flex-envelope-2']
+    attack, middle = slot.envelope.segments
+    (release,) = slot.envelope.release
+    for stage, shape in ((attack, attack_shape), (release, release_shape)):
+        assert isinstance(stage, Segment) and stage.progress_table is not None
+        table = stage.progress_table
+        assert len(table) == 128 and (table[0], table[-1]) == (0, 1)
+        position = 63 / 127
+        level = (
+            position ** (1 + shape) if shape > 0 else 1 - (1 - position) ** (1 - shape)
+        )
+        assert table[63] == pytest.approx(level, abs=8e-8)
+    assert isinstance(middle, Segment) and middle.progress_table is None
+
+    exported = exporter.write(result.instrument)
+    assert exported.complete, exported.unimplemented
+    assert exported.contents.count('eg2_shape0=') == 1
+    assert 'eg2_shape1=' not in exported.contents
+    assert exported.contents.count('eg2_shape2=') == 1
+    if abs(attack_shape) == 16:
+        assert f'eg2_shape0={float(attack_shape)}' in exported.contents
+    restored = _compile(exported.contents, flex_envelope_response=profile)
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[0] == slot
+
+
+def test_sampled_envelope_rejects_out_of_range_shapes_and_unrecognized_tables() -> None:
+    text = (
+        '<region> sample=audio/glass.wav eg1_ampeg=1 eg1_time0=0.05 '
+        'eg1_level0=1 eg1_time1=0.1 eg1_shape0='
+    )
+    for invalid in ['100.5', '-100.5', '0.000000001']:
+        unsupported = _compile(
+            text + invalid, flex_envelope_response='portable_sampled'
+        )
+        assert not unsupported.complete
+        assert any(u.location.opcode == 'eg1_shape0' for u in unsupported.unimplemented)
+
+    result = _compile(text + '16', flex_envelope_response='portable_sampled')
+    assert result.complete and result.instrument is not None
+    raw = result.instrument.model_dump(mode='json')
+    table = raw['body']['slots'][0]['envelope']['segments'][0]['progress_table']
+    table[64] = (table[63] + table[65]) / 2
+    exported = exporter.write(SampleInstrumentScore.model_validate(raw))
+    assert not exported.complete
+    assert 'eg1_shape0=' not in exported.contents
+
+
 def test_flex_ampeg_uses_lowest_enabled_envelope_and_shares_stages() -> None:
     original = _compile(
         '<global> eg4_ampeg=on eg4_time0=0.02 eg4_level0=1 eg4_time1=0.1 '
@@ -2338,6 +2501,7 @@ def _compile(
     amplitude_lfo_response: LfoResponse = 'diagnose',
     filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     filter_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
+    lfo_depth_response: LfoDepthResponse = 'diagnose',
     midi_binding: SfzMidiBindingRequest | None = None,
     timed_choke_response: TimedChokeResponse = 'diagnose',
     release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
@@ -2369,6 +2533,7 @@ def _compile(
         amplitude_lfo_response=amplitude_lfo_response,
         filter_cc_response=filter_cc_response,
         filter_pressure_response=filter_pressure_response,
+        lfo_depth_response=lfo_depth_response,
         midi_binding=midi_binding,
         timed_choke_response=timed_choke_response,
         release_key_response=release_key_response,

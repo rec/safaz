@@ -17,6 +17,7 @@ from ufor.time import Rate, Timebase
 from .assets import inspect_audio, open_sample
 from .compiler import compile_instrument
 from .flex_envelope import FlexEnvelopeResponse
+from .generated import GeneratedSourceResponse
 from .model import SfzCompileResult, SfzMidiBindingRequest
 from .modulators import (
     CcCrossfadeResponse,
@@ -70,6 +71,7 @@ def read(
     reverse_coordinates: Literal['source_frames', 'sfizz_stream'] = 'source_frames',
     sample_end_response: SampleEndResponse = 'source_exhaustion',
     sample_count_response: SampleCountResponse = 'portable_one_shot',
+    generated_source_response: GeneratedSourceResponse = 'diagnose',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     volume_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
@@ -140,6 +142,7 @@ def read(
         reverse_coordinates=reverse_coordinates,
         sample_end_response=sample_end_response,
         sample_count_response=sample_count_response,
+        generated_source_response=generated_source_response,
         cc_crossfade_response=cc_crossfade_response,
         pitch_cc_response=pitch_cc_response,
         volume_cc_response=volume_cc_response,

@@ -132,7 +132,7 @@ def numbered_lfos(
                 parameter_control := lfo_parameter_control(declaration.opcode)
             ):
                 _, field, kind, controller = parameter_control
-                if field in ('pitch', 'volume'):
+                if field in ('pitch', 'volume', 'cutoff', 'cutoff2'):
                     groups.setdefault(number, {})
                     controller_groups.setdefault((number, field), {})[
                         controller, kind
@@ -343,12 +343,13 @@ def numbered_lfos(
                 'Bipolar SFZ amplitude modulation requires signed sample gain',
             )
             del depths['amplitude']
-        for field in ('pitch', 'volume'):
+        for field in ('pitch', 'volume', 'cutoff', 'cutoff2'):
             if field not in depths or not (
                 controls := admitted.pop((number, field), [])
             ):
                 continue
-            name = f'numbered-lfo-{number}' + ('-volume' if field == 'volume' else '')
+            source = f'numbered-lfo-{number}'
+            name = source if field == 'pitch' else f'{source}-{field}'
             base = depths[field][1]
             live = _numbered_depth_modulation(
                 name, field, body, base, controls, unimplemented
@@ -428,11 +429,11 @@ def _fixed_beat_rate(
             index = int(wave.value)
         except ValueError:
             index = None
-        if index not in TRIANGLE_WIDTHS:
+        if index not in TRIANGLE_WIDTHS and index not in PULSE_WIDTHS:
             _add_unimplemented(
                 unimplemented,
                 wave,
-                'SFZ beat LFO requires a deterministic zero-centered single wave',
+                'SFZ beat LFO requires a deterministic triangle or pulse wave',
             )
             return None
     try:
@@ -458,8 +459,12 @@ def stopped_frequency_lfo(body: envelfo.LFO) -> tuple[envelfo.LFO, str] | None:
     """Recover the same single waveform in its fixed stopped-Hz form."""
     if (
         body.stopped_rate_hz is None
-        or body.shape != oscillator.Waveform.triangle
-        or body.center
+        or not (
+            body.shape == oscillator.Waveform.triangle
+            and body.center == 0
+            or body.shape == oscillator.Waveform.square
+            and body.center == body.depth == 0.5
+        )
         or not isinstance(body.rate, Fraction)
         or not body.rate
         or not 0 < 1 / body.rate <= 1000
@@ -509,10 +514,32 @@ def numbered_lfo_control_route(
 
 def numbered_lfo_route(
     source: str,
-    field: Literal['pitch', 'volume', 'amplitude'],
+    field: Literal[
+        'pitch', 'volume', 'amplitude', 'cutoff', 'cutoff2', 'resonance', 'resonance2'
+    ],
     depth: float,
     extent: float = 1.0,
 ) -> modulation.Route:
+    if field in ('cutoff', 'cutoff2', 'resonance', 'resonance2'):
+        index = 2 if field.endswith('2') else 1
+        resonance = field.startswith('resonance')
+        base, divisor = (10, 20) if resonance else (2, 1200)
+        exponent = depth * extent / divisor
+        return modulation.Route(
+            name=f'{source}-{field}',
+            source=source,
+            target=modulation.Target(
+                name=f'filter-sfz-filter-{index}',
+                parameter='q' if resonance else 'cutoff_hz',
+            ),
+            operation=modulation.Operation.multiply,
+            unit=modulation.Unit.ratio,
+            interpolation=modulation.Interpolation.exponential,
+            points=[
+                modulation.Point(input=-extent, amount=base**-exponent),
+                modulation.Point(input=extent, amount=base**exponent),
+            ],
+        )
     gain = field != 'pitch'
     amount = (depth / 100 if field == 'amplitude' else depth) * extent
     return modulation.Route(
@@ -842,7 +869,9 @@ def _numbered_depth_controls(
 
 
 def numbered_lfo_depth_scale(
-    field: Literal['pitch', 'volume'], base: float, amounts: list[float]
+    field: Literal['pitch', 'volume', 'cutoff', 'cutoff2'],
+    base: float,
+    amounts: list[float],
 ) -> float | None:
     low = base + fsum(min(0, a) for a in amounts)
     high = base + fsum(max(0, a) for a in amounts)
@@ -861,7 +890,7 @@ def numbered_lfo_depth_scale(
 
 def _numbered_depth_modulation(
     name: str,
-    field: Literal['pitch', 'volume'],
+    field: Literal['pitch', 'volume', 'cutoff', 'cutoff2'],
     body: envelfo.LFO | envelfo.Patch,
     base: float,
     admitted: list[tuple[LfoControlInput, ParsedOpcode, float]],

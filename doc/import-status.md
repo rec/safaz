@@ -173,7 +173,14 @@ headers,
 drives unsupported-feature diagnostics, and generates the
 [support table](../doc/sfz-support.md). SFZ 2 `#define` values expand
 at use sites with recursive and undefined variables rejected. Unsupported
-`<curve>`, `<effect>`, and `<sample>` sections have located diagnostics.
+forms of `<curve>`, `<effect>`, and `<sample>` have located diagnostics.
+
+The explicit `sfizz_static_buses` profile maps static FX1 identity and gain
+buses, with independent dry and return gains and shared per-bus effects.
+`sfizz_fixed_phase` maps built-in sine and silence to generated sampler slots.
+`portable_sampled` maps fixed flexible-envelope curves to sampled progress
+tables. Both enge offline backends verify these profiles. Generated slots,
+sampler effect buses, and sampled stages still have native-live limitations.
 
 Pitch LFO frequency, signed depth, delay and fade now import with explicit
 `pitch_lfo_response="sfizz_parabolic"`. Existing tuning and key/velocity pitch

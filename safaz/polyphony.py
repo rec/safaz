@@ -1,11 +1,11 @@
 """Batch-size validation shared by SFZ polyphony import and export."""
 
-from ufor.samples.instrument import SampleSlot
+from ufor.samples.instrument import Slot
 
 MAX_NOTE_VOICES = 256
 
 
-def oversized_batch(slots: list[SampleSlot], maximum: int) -> bool:
+def oversized_batch(slots: list[Slot], maximum: int) -> bool:
     if len(slots) <= maximum:
         return False
     for trigger in {s.trigger for s in slots}:

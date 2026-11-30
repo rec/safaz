@@ -31,9 +31,9 @@ ONSET, PLAY, SEEK_PLAYING, STOP, SEEK_STOPPED, RESUME = (
 )
 
 
-@pytest.mark.parametrize('destination', ['volume', 'pan'])
+@pytest.mark.parametrize('destination', ['volume', 'pan', 'pulse'])
 def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
-    destination: Literal['volume', 'pan'],
+    destination: Literal['volume', 'pan', 'pulse'],
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -53,8 +53,12 @@ def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
         '<control> set_cc7=127\n'
         '<region> sample=source.wav key=60 loop_mode=loop_continuous '
         'loop_start=0 loop_end=1023 amp_veltrack=0 pitch_keytrack=0 '
-        'lfo1_freq=3 lfo1_beats=2 lfo1_wave=0 '
-        + ('pan=-100 lfo1_volume=6\n' if destination == 'volume' else 'lfo1_pan=50\n')
+        'lfo1_freq=3 lfo1_beats=2 '
+        + {
+            'volume': 'lfo1_wave=0 pan=-100 lfo1_volume=6\n',
+            'pan': 'lfo1_wave=0 lfo1_pan=50\n',
+            'pulse': 'lfo1_wave=3 pan=-100 lfo1_volume=6\n',
+        }[destination]
     )
     # Every transport event is at the first frame of a probe render block.
     events = folder / 'events.txt'
@@ -70,30 +74,47 @@ def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
 
     frames = np.arange(ONSET + 256, RESUME + 8192)
     level = amplitude * 10 ** (3 / 20) * harness.MASTER_GAIN
-    triangle = _seek_triangle(frames)
-    if destination == 'volume':
-        expected = np.column_stack((10 ** (6 * triangle / 20), np.zeros(len(frames))))
+    if destination != 'pan':
+        shape = _seek_triangle(frames)
+        if destination == 'pulse':
+            pulse = _seek_pulse(frames)
+            audible = audio[frames, 0] > level * (1 + 10 ** (6 / 20)) / 2
+            assert audible[0] == pulse[0]
+            # The pinned float accumulator can move a discontinuity by up to
+            # two frames in this schedule. Verify both the levels and edges.
+            np.testing.assert_allclose(
+                np.flatnonzero(np.diff(audible)),
+                np.flatnonzero(np.diff(pulse)),
+                rtol=0,
+                atol=2,
+            )
+            shape = audible.astype(float)
+        expected = np.column_stack((10 ** (6 * shape / 20), np.zeros(len(frames))))
         np.testing.assert_allclose(
             audio[frames, 1], 0, rtol=0, atol=harness.FLOAT_ERROR
         )
     else:
-        angle = np.pi * (1 + triangle / 2) / 4
+        angle = np.pi * (1 + _seek_triangle(frames) / 2) / 4
         expected = np.column_stack((np.cos(angle), np.sin(angle)))
     np.testing.assert_allclose(
         audio[frames], expected * level, rtol=0, atol=harness.PCM_ERROR
     )
-    assert (
-        abs(audio[SEEK_PLAYING, 0] - audio[SEEK_PLAYING - 1, 0])
-        > 20 * harness.PCM_ERROR
-    )
+    if destination != 'pulse':
+        assert (
+            abs(audio[SEEK_PLAYING, 0] - audio[SEEK_PLAYING - 1, 0])
+            > 20 * harness.PCM_ERROR
+        )
     assert abs(audio[SEEK_STOPPED, 0] - audio[SEEK_STOPPED - 1, 0]) < harness.PCM_ERROR
-    assert abs(audio[RESUME, 0] - audio[RESUME - 1, 0]) > 20 * harness.PCM_ERROR
+    if destination != 'pulse':
+        assert abs(audio[RESUME, 0] - audio[RESUME - 1, 0]) > 20 * harness.PCM_ERROR
 
 
+@pytest.mark.parametrize('wave', [0, 3], ids=['triangle', 'square'])
 def test_offline_fixed_beat_lfo_shares_seeks_across_pitch_volume_and_pan(
     reference_output: Path,
+    wave: int,
 ) -> None:
-    folder = reference_output / 'portable-beat-lfo-seeks'
+    folder = reference_output / f'portable-beat-lfo-seeks-{wave}'
     folder.mkdir()
     rate = harness.RATE
     sample = folder / 'stereo.wav'
@@ -106,7 +127,8 @@ def test_offline_fixed_beat_lfo_shares_seeks_across_pitch_volume_and_pan(
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
         '<region> sample=stereo.wav key=60 amp_veltrack=0 pitch_keytrack=0 '
-        'lfo1_freq=3 lfo1_beats=2 lfo1_wave=0 lfo1_pitch=75 lfo1_volume=6 lfo1_pan=50\n'
+        f'lfo1_freq=3 lfo1_beats=2 lfo1_wave={wave} '
+        'lfo1_pitch=75 lfo1_volume=6 lfo1_pan=50\n'
     )
     compiled = read(
         sfz,
@@ -138,12 +160,13 @@ def test_offline_fixed_beat_lfo_shares_seeks_across_pitch_volume_and_pan(
         OfflineSampler(prepared)
 
     end = RESUME + 8192
-    triangle = _seek_triangle(np.arange(ONSET, end))
-    step = 2 ** (75 * triangle / 1200)
+    frames = np.arange(ONSET, end)
+    shape = _seek_triangle(frames) if wave == 0 else _seek_pulse(frames).astype(float)
+    step = 2 ** (75 * shape / 1200)
     position = np.r_[0, np.cumsum(step[:-1])]
     center_gain = 10 ** (6 / 20) / 2
-    gain = center_gain * 10 ** (6 * triangle / 20)
-    angle = np.pi * (1 + triangle / 2) / 4
+    gain = center_gain * 10 ** (6 * shape / 20)
+    angle = np.pi * (1 + shape / 2) / 4
     balance = np.sqrt(2) * np.column_stack((np.cos(angle), np.sin(angle)))
     expected = (
         np.column_stack(
@@ -179,14 +202,17 @@ def test_offline_fixed_beat_lfo_shares_seeks_across_pitch_volume_and_pan(
         )
 
 
+@pytest.mark.parametrize('wave', [0, 3], ids=['triangle', 'pulse'])
 def test_fixed_beat_lfo_routes_to_both_filters(
-    reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
+    wave: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
 ) -> None:
     if not (probe := request.config.getoption('--sfizz-pressure-probe')):
         pytest.skip(
             'Beat LFO filter qualification requires the pinned sfizz MIDI probe'
         )
-    folder = reference_paths[3] / 'beat-lfo-filters'
+    folder = reference_paths[3] / f'beat-lfo-filters-{wave}'
     folder.mkdir()
     rate = harness.RATE
     sample = folder / 'tone.wav'
@@ -200,7 +226,7 @@ def test_fixed_beat_lfo_routes_to_both_filters(
         'cutoff=1200 cutoff2=4000 lfo1_cutoff=600 lfo1_cutoff2=-1200 '
         'lfo1_resonance=3 lfo1_resonance2=6 '
     )
-    timing = 'lfo1_freq=3 lfo1_beats=2 lfo1_wave=0\n'
+    timing = f'lfo1_freq=3 lfo1_beats=2 lfo1_wave={wave}\n'
     sfz = folder / 'dynamic.sfz'
     sfz.write_text(region + filters + timing)
     compiled = read(
@@ -223,12 +249,15 @@ def test_fixed_beat_lfo_routes_to_both_filters(
     assert restored.complete and restored.instrument, restored.unimplemented
     assert restored.instrument.body == document.body
 
+    _check_held_filters(probe, folder, region, filters, wave)
+
     onset = Trigger(tick=ONSET, ordinal=0, part='main', trigger_id='note', key=60)
     actions = prepare_trace(document.body, [onset], seed=0).actions
     decoded, _ = soundfile.read(sample, always_2d=True)
     prepared = prepare(document, {document.assets[0].name: decoded})
     end = RESUME + 8192
-    signal = _seek_triangle(np.arange(ONSET, end))
+    frames = np.arange(ONSET, end)
+    signal = _seek_triangle(frames) if wave == 0 else _seek_pulse(frames).astype(float)
     expected = apply_filters(
         decoded[: end - ONSET],
         [FilterSpec(response='hpf_2p'), FilterSpec(response='lpf_2p')],
@@ -245,10 +274,16 @@ def test_fixed_beat_lfo_routes_to_both_filters(
         )
         np.testing.assert_allclose(audio[:, 1], 0, rtol=0, atol=harness.FLOAT_ERROR)
 
-    # A zero stopped rate and a quarter-turn phase hold the two filter targets
-    # at the positive triangle peak. This avoids pinned coefficient smoothing.
+
+def _check_held_filters(
+    probe: str, folder: Path, region: str, filters: str, wave: int
+) -> None:
+    # Hold both targets at the maximum so pinned coefficient smoothing settles.
+    phase = '0.25' if wave == 0 else '0'
     held = folder / 'held.sfz'
-    held.write_text(region + filters + 'lfo1_beats=2 lfo1_wave=0 lfo1_phase=0.25\n')
+    held.write_text(
+        region + filters + f'lfo1_beats=2 lfo1_wave={wave} lfo1_phase={phase}\n'
+    )
     static = folder / 'static.sfz'
     static.write_text(
         region + f'cutoff={1200 * np.sqrt(2)} cutoff2=2000 resonance=3 resonance2=6\n'
@@ -262,7 +297,7 @@ def test_fixed_beat_lfo_routes_to_both_filters(
             [probe, str(path), str(events), str(raw)], check=True, timeout=120
         )
         audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
-        soundfile.write(raw.with_suffix('.wav'), audio, rate, subtype='FLOAT')
+        soundfile.write(raw.with_suffix('.wav'), audio, harness.RATE, subtype='FLOAT')
         rendered.append(audio[2048:8192])
     assert np.max(np.abs(rendered[1])) > 0.005
     np.testing.assert_allclose(rendered[0], rendered[1], rtol=0, atol=harness.PCM_ERROR)
@@ -297,16 +332,24 @@ def _seek_tempo() -> TempoMap:
 
 
 def _seek_triangle(frames: np.ndarray) -> np.ndarray:
+    phase = _seek_phase_numerator(frames) / harness.RATE
+    return 1 - 4 * np.abs((phase + 0.25) % 1 - 0.5)
+
+
+def _seek_pulse(frames: np.ndarray) -> np.ndarray:
+    return _seek_phase_numerator(frames) % harness.RATE < harness.RATE // 2
+
+
+def _seek_phase_numerator(frames: np.ndarray) -> np.ndarray:
     rate = harness.RATE
     playing = ((frames >= PLAY) & (frames < STOP)) | (frames >= RESUME)
     stopped_frames = (
         np.minimum(frames, PLAY) - ONSET + np.clip(frames - STOP, 0, RESUME - STOP)
     )
-    # Host seeks go to absolute quarter-note positions in 4/4.
-    beat = np.select(
+    # Period two beats at 120 BPM gives one phase cycle per second.
+    phase = np.select(
         [frames < SEEK_PLAYING, frames < RESUME],
-        [0.125 + 2 * (frames - PLAY) / rate, 6.75 + 2 * (frames - SEEK_PLAYING) / rate],
-        9.5 + 2 * (frames - RESUME) / rate,
+        [rate // 16 + frames - PLAY, 27 * rate // 8 + frames - SEEK_PLAYING],
+        19 * rate // 4 + frames - RESUME,
     )
-    phase = np.where(playing, beat / 2, 3 * stopped_frames / rate)
-    return 1 - 4 * np.abs((phase + 0.25) % 1 - 0.5)
+    return np.where(playing, phase, 3 * stopped_frames)

@@ -573,7 +573,8 @@ def test_read_sfz_preserves_portable_paths_and_utf8(
             '*sine',
             10,
             False,
-            'Generated SFZ samples are not implemented',
+            'Generated SFZ samples require '
+            'generated_source_response="sfizz_fixed_phase"',
         ),
     ],
 )

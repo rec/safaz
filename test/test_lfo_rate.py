@@ -28,6 +28,15 @@ from safaz.modulators import (
             Fraction(0),
             Fraction(3, 8),
         ),
+        *(
+            (
+                f'lfo1_freq=3 lfo1_wave={n} lfo1_phase=0.125',
+                '2',
+                Fraction(3),
+                Fraction(1, 8),
+            )
+            for n in range(2, 6)
+        ),
     ],
 )
 def test_fixed_numbered_beat_lfo_round_trips_shared_pitch_and_volume(
@@ -95,7 +104,7 @@ def test_fixed_numbered_beat_lfo_round_trips_shared_pitch_and_volume(
         ('lfo1_beats=2 lfo1_volume_oncc20=2', 'lfo1_volume_oncc20'),
         ('lfo1_beats=2 lfo1_delay=0.1', 'lfo1_delay'),
         ('lfo1_beats=2 lfo1_wave2=0', 'lfo1_wave2'),
-        ('lfo1_beats=2 lfo1_wave=2', 'lfo1_wave'),
+        ('lfo1_beats=2 lfo1_wave=12', 'lfo1_wave'),
         ('lfo1_beats=2 lfo1_amplitude=30', 'lfo1_amplitude'),
     ],
 )
