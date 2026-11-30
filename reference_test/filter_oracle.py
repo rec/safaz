@@ -160,11 +160,16 @@ def apply_filters(
     filters: list[FilterSpec],
     trajectories: list[np.ndarray],
     rate: int,
+    *,
+    q_trajectories: list[np.ndarray] | None = None,
 ) -> np.ndarray:
-    """Apply the independent TPT solve to explicit cutoff trajectories."""
+    """Apply the independent TPT solve to explicit cutoff and Q trajectories."""
     result = audio.copy()
-    for spec, frequency in zip(filters, trajectories, strict=True):
-        q = 10 ** (spec.resonance / 20)
+    if q_trajectories is None:
+        q_trajectories = [
+            np.broadcast_to(10 ** (s.resonance / 20), (len(audio),)) for s in filters
+        ]
+    for spec, frequency, q in zip(filters, trajectories, q_trajectories, strict=True):
         g = np.tan(np.pi * frequency / rate)
         d = 1 + g / q + g * g
         s1 = np.zeros(audio.shape[1])
@@ -172,16 +177,16 @@ def apply_filters(
         for index in range(len(audio)):
             rhs = s1 + g[index] * result[index]
             band = (rhs - g[index] * s2) / d[index]
-            low = (g[index] * rhs + (1 + g[index] / q) * s2) / d[index]
+            low = (g[index] * rhs + (1 + g[index] / q[index]) * s2) / d[index]
             s1, s2 = 2 * band - s1, 2 * low - s2
             if spec.response == 'lpf_2p':
                 result[index] = low
             elif spec.response == 'hpf_2p':
-                result[index] -= band / q + low
+                result[index] -= band / q[index] + low
             elif spec.response == 'bpf_2p':
-                result[index] = band / q
+                result[index] = band / q[index]
             else:
-                result[index] -= band / q
+                result[index] -= band / q[index]
     return result
 
 

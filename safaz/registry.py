@@ -319,7 +319,8 @@ def support_table() -> str:
         'including an omitted base and changes crossing zero.',
         '',
         '`lfo_beat_response="portable_transport"` maps fixed positive '
-        '`lfoN_beats` periods for numbered pitch, volume and pan on a centered, '
+        '`lfoN_beats` periods for numbered pitch, volume, pan, filter cutoff and '
+        'resonance on a centered, '
         'untimed triangle wave with the corresponding waveform profiles. '
         'A host tempo map supplies playing phase. `lfoN_freq` supplies the '
         'per-voice Hz fallback while stopped and defaults to zero.',

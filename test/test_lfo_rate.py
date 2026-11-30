@@ -96,7 +96,7 @@ def test_fixed_numbered_beat_lfo_round_trips_shared_pitch_and_volume(
         ('lfo1_beats=2 lfo1_delay=0.1', 'lfo1_delay'),
         ('lfo1_beats=2 lfo1_wave2=0', 'lfo1_wave2'),
         ('lfo1_beats=2 lfo1_wave=2', 'lfo1_wave'),
-        ('lfo1_beats=2 lfo1_cutoff=30', 'lfo1_cutoff'),
+        ('lfo1_beats=2 lfo1_amplitude=30', 'lfo1_amplitude'),
     ],
 )
 def test_fixed_numbered_beat_lfo_diagnoses_unsupported_combinations(
