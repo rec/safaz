@@ -33,7 +33,7 @@ from .registry import (
     Support,
     diagnostic_reason,
     header_support,
-    lfo_rate_cc,
+    lfo_parameter_cc,
 )
 
 
@@ -316,7 +316,7 @@ def _parse(
             or CONTROLLER_TRIGGER.fullmatch(canonical)
             or CONTROLLER_CROSSFADE.fullmatch(canonical)
             or NUMBERED_LFO.fullmatch(canonical)
-            or lfo_rate_cc(canonical) is not None
+            or lfo_parameter_cc(canonical) is not None
             or FLEX_ENVELOPE.fullmatch(canonical)
             or CONTINUOUS_CC.fullmatch(canonical)
             or (

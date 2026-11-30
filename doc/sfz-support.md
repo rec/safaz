@@ -20,6 +20,8 @@ Numbered `lfoN_pitch` and `lfoN_volume` routes use the same explicit waveform ch
 
 `lfo_rate_response="portable_step"` maps plain frequency CCs for supported numbered and legacy single-wave LFOs without delay or fade. Legacy LFOs require a positive base frequency and accept `freqccK` aliases. It adds normalized MIDI CC values in Hz, with nonnegative rate bounds and event-timed steps. Export with the same profile preserves the rate routes. Pinned sfizz interpolates controls within its render block.
 
+`lfo_depth_response="portable_step"` maps plain `amplfo_depth_onccK` and legacy `amplfo_depthccK` for a single zero-centered wave, without delay or fade. It applies additive event-timed dB changes within one side of zero, including a zero base depth, and exports the same dB amounts.
+
 Pitch bend requires an explicit MIDI binding and `pitch_bend_response="sfizz_symmetric"`. `bend_up` and `bend_down` map signed cents with center zero; the bottom two MIDI wheel values share the negative endpoint, matching sfizz. Unsmoothed continuous bend (`bend_smooth=0`, `bend_step=1`) is supported. `pitch_bend_response="portable_ramp"` accepts integer `bend_smooth` times in milliseconds using a linear ramp in wheel position. This profile also truncates cents toward zero for `bend_step` above one. Nonordinary triggers and mixed channel ranges remain diagnosed. No bend is added to instruments without explicit bend declarations.
 Export with the MIDI binding preserves the verified bend curve.
 `pitch_cc_response="portable_ramp"` accepts `pitch_onccN` with the shared MIDI binding, predefined curves 0–6, and integer smoothing times in milliseconds. It also resolves sparse `<curve>` tables for pitch CCs. Positive depths support CC steps through a held-value lookup table.

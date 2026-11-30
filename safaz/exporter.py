@@ -42,17 +42,22 @@ from .model import (
     _channel_routes,
 )
 from .modulators import (
+    AMPLFO_DEPTH_SCALE_LIMIT,
+    AMPLFO_REFERENCE,
     CONTROLLER_DEPTHS,
     CONTROLLER_RATIOS,
     EQ_FIELDS,
     LEGACY_LFO_SOURCES,
     CcCrossfadeResponse,
+    LfoDepthResponse,
     LfoRateResponse,
     additive_parameter,
+    amplfo_depth_scale,
+    amplfo_gain_route,
     amplitude_parameter,
     cc_fade_points,
     controller_points,
-    lfo_rate_route,
+    lfo_cc_route,
     lfo_values,
     numbered_signal_minimum,
     numbered_source_extent,
@@ -81,6 +86,7 @@ def write(
     sequence_counter: Literal['reject', 'all_note_ons'] = 'reject',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     lfo_rate_response: LfoRateResponse = 'diagnose',
+    lfo_depth_response: LfoDepthResponse = 'diagnose',
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
     reverse_coordinates: Literal['source_frames', 'sfizz_stream'] = 'source_frames',
 ) -> SfzExportResult:
@@ -107,6 +113,8 @@ def write(
         raise ValueError(f'Unknown SFZ CC crossfade response: {cc_crossfade_response}')
     if lfo_rate_response not in ('diagnose', 'portable_step'):
         raise ValueError(f'Unknown SFZ LFO rate response: {lfo_rate_response}')
+    if lfo_depth_response not in ('diagnose', 'portable_step'):
+        raise ValueError(f'Unknown SFZ LFO depth response: {lfo_depth_response}')
     if variation_response not in ('diagnose', 'portable_seeded'):
         raise ValueError(f'Unknown SFZ variation response: {variation_response}')
     if reverse_coordinates not in ('source_frames', 'sfizz_stream'):
@@ -190,6 +198,7 @@ def write(
             curves,
             cc_crossfade_response,
             lfo_rate_response,
+            lfo_depth_response,
             sequence_counter,
             variation_response == 'portable_seeded',
             reverse_coordinates == 'sfizz_stream',
@@ -433,6 +442,7 @@ def _region(
     curves: dict[tuple[float, ...], int],
     cc_crossfade_response: CcCrossfadeResponse,
     lfo_rate_response: LfoRateResponse,
+    lfo_depth_response: LfoDepthResponse,
     sequence_counter: Literal['reject', 'all_note_ons'],
     seeded_variation: bool,
     sfizz_reverse_coordinates: bool,
@@ -584,6 +594,8 @@ def _region(
             bend_control,
             curves,
             cc_crossfade_response,
+            lfo_depth_enabled=lfo_depth_response == 'portable_step'
+            and slot.trigger == enums.TriggerKind.start,
         )
         if o not in filters and o not in equalizer and o not in envelopes
     )
@@ -864,7 +876,6 @@ def _midi_export(
                             and (
                                 r.target.name.startswith('eq-')
                                 or r.target.is_lfo_parameter()
-                                and r.target.parameter == 'rate'
                             )
                             for r in s.modulation.routes
                         )
@@ -2542,20 +2553,12 @@ def _lfo_rate_export(
             continue
         opcodes: dict[int, Opcode] = {}
         for route in routes:
-            binding = next(b for b in slot.bindings if b.name == route.source)
-            if not isinstance(binding, processing.ControlBinding) or binding.smoothing:
-                break
-            cc = controllers.get(binding.control)
+            cc = _lfo_control_number(slot, route, controllers)
             if cc is None or cc in opcodes:
                 break
             amount = route.points[-1].amount
-            if not 0 < abs(amount) <= 100 or route != lfo_rate_route(
-                reference, cc, amount
-            ):
-                break
-            if (
-                modulation.Source(name=route.source, scope='part', minimum=0, maximum=1)
-                not in slot.modulation.sources
+            if not 0 < abs(amount) <= 100 or route != lfo_cc_route(
+                reference, 'rate', cc, amount
             ):
                 break
             opcodes[cc] = Opcode(
@@ -2576,6 +2579,92 @@ def _lfo_rate_export(
         }
     )
     return slot.model_copy(update={'modulation': remaining}), exported
+
+
+def _lfo_control_number(
+    slot: SampleSlot, route: modulation.Route, controllers: dict[str, int]
+) -> int | None:
+    binding = next(b for b in slot.bindings if b.name == route.source)
+    if (
+        not isinstance(binding, processing.ControlBinding)
+        or binding.smoothing
+        or modulation.Source(name=route.source, scope='part', minimum=0, maximum=1)
+        not in slot.modulation.sources
+    ):
+        return None
+    return controllers.get(binding.control)
+
+
+def _amplfo_depth_export(
+    slot: SampleSlot,
+    gain: modulation.Route,
+    controllers: dict[str, int],
+    output_rate: float,
+) -> tuple[dict[str, str], list[modulation.Route]] | None:
+    if (
+        gain.source != LEGACY_LFO_SOURCES['amplfo']
+        or len(gain.points) != 2
+        or gain.points[1].amount <= 0
+        or not output_rate.is_integer()
+        or not 0 < output_rate < 2**32
+    ):
+        return None
+    body = slot.envelfos.get(AMPLFO_REFERENCE)
+    if not isinstance(body, envelfo.LFO) or body.center or body.delay or body.fade_in:
+        return None
+    binding = processing.GeneratorBinding(name=gain.source, reference=AMPLFO_REFERENCE)
+    if (
+        binding not in slot.bindings
+        or sum(
+            isinstance(b, processing.GeneratorBinding)
+            and b.reference == AMPLFO_REFERENCE
+            for b in slot.bindings
+        )
+        != 1
+    ):
+        return None
+    estimate = 20 * math.log10(gain.points[1].amount)
+    if not estimate or abs(estimate) > AMPLFO_DEPTH_SCALE_LIMIT:
+        return None
+    scale = math.copysign(2.0 ** round(math.log2(abs(estimate))), estimate)
+    if gain != amplfo_gain_route(scale):
+        return None
+    target = modulation.Target(name=f'envelfo-{AMPLFO_REFERENCE}', parameter='depth')
+    routes = [r for r in slot.modulation.routes if r.target == target]
+    if (
+        not routes
+        or additive_parameter(routes, body.depth) not in slot.modulation.parameters
+    ):
+        return None
+    base = body.depth * scale
+    if not -10 <= base <= 10:
+        return None
+    amounts: dict[int, float] = {}
+    for route in routes:
+        cc = _lfo_control_number(slot, route, controllers)
+        if cc is None or cc in amounts:
+            return None
+        normalized = route.points[-1].amount
+        amount = normalized * scale
+        if (
+            not amount
+            or not -144 <= amount <= 48
+            or amount / scale != normalized
+            or route != lfo_cc_route(AMPLFO_REFERENCE, 'depth', cc, normalized)
+        ):
+            return None
+        amounts[cc] = amount
+    if amplfo_depth_scale(base, list(amounts.values())) != scale:
+        return None
+    normalized_body = body.model_copy(update={'depth': 1.0})
+    values = lfo_values(normalized_body, 'amplfo', output_rate, extent=1)
+    if values is None:
+        return None
+    values['amplfo_depth'] = _number_text(base)
+    values.update(
+        {f'amplfo_depth_oncc{n}': _number_text(a) for n, a in amounts.items()}
+    )
+    return values, routes
 
 
 def _numbered_lfo_export(
@@ -3037,6 +3126,7 @@ def _amplitude_lfo_export(
     controllers: dict[str, int],
     cc_crossfade_response: CcCrossfadeResponse,
     curves: dict[tuple[float, ...], int],
+    lfo_depth_enabled: bool,
 ) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
     target = modulation.Target(name='processing', parameter='amplitude')
     routes = [r for r in slot.modulation.routes if r.target == target]
@@ -3072,7 +3162,20 @@ def _amplitude_lfo_export(
             values.update(cc)
             supported.append(route)
             continue
-        if route.source.startswith('numbered-lfo-'):
+        if (
+            lfo_depth_enabled
+            and 'amplfo_depth' not in values
+            and (
+                live := _amplfo_depth_export(
+                    slot, route, controllers, _output_rate(document)
+                )
+            )
+            is not None
+        ):
+            opcodes, depth_routes = live
+            reference = AMPLFO_REFERENCE
+            supported.extend(depth_routes)
+        elif route.source.startswith('numbered-lfo-'):
             if (
                 lfo := _numbered_lfo_export(slot, route, _output_rate(document))
             ) is None:
@@ -3168,13 +3271,15 @@ def _modulation_opcodes(
     bend_control: str | None,
     curves: dict[tuple[float, ...], int],
     cc_crossfade_response: CcCrossfadeResponse,
+    *,
+    lfo_depth_enabled: bool = False,
 ) -> list[Opcode]:
     supported: list[modulation.Route] = []
     pitch, pitch_routes, pitch_generators = _pitch_modulation_export(
         document, slot, controllers, bend_control, curves
     )
     volume, volume_routes, volume_generators = _amplitude_lfo_export(
-        document, slot, controllers, cc_crossfade_response, curves
+        document, slot, controllers, cc_crossfade_response, curves, lfo_depth_enabled
     )
     pan, pan_routes, pan_generators = _pan_modulation_export(
         document, slot, controllers, curves

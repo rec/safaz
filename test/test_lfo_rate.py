@@ -9,7 +9,7 @@ from ufor.time import Rate, Timebase
 
 from safaz import compiler, exporter, parser
 from safaz.model import SfzCompileResult, SfzMidiBindingRequest
-from safaz.modulators import LfoRateResponse
+from safaz.modulators import LfoDepthResponse, LfoRateResponse
 
 
 @pytest.mark.parametrize(
@@ -69,6 +69,97 @@ def test_numbered_lfo_rate_round_trips_shared_pitch_and_volume(
     assert restored.complete and restored.instrument and restored.binding
     assert restored.instrument.body == result.instrument.body
     assert restored.binding.body == result.binding.body
+
+
+@pytest.mark.parametrize(
+    ('base', 'amount', 'normalized', 'limits'),
+    [
+        (2, 4, 0.25, (0.25, 0.75)),
+        (-2, -4, 0.25, (0.25, 0.75)),
+        (-4, 4, 1, (0, 1)),
+        (0, 6, 0, (0, 0.75)),
+        (3, 40, 3 / 64, (3 / 64, 43 / 64)),
+    ],
+)
+def test_amplfo_depth_cc_round_trips_with_live_rate(
+    base: int, amount: int, normalized: float, limits: tuple[float, float]
+) -> None:
+    result = _compile(
+        '<group> amplfo_depth_oncc10=41\n'
+        '<region> sample=a.wav amplfo_freq=12 amplfo_wave=0 amplfo_freqcc10=4 '
+        + (f'amplfo_depth={base} ' if base else '')
+        + f'amplfo_depthcc10={amount}',
+        profile='portable_step',
+        depth_profile='portable_step',
+    )
+    assert result.complete and result.instrument and result.binding, (
+        result.unimplemented
+    )
+    slot = result.instrument.body.slots[0]
+    body = slot.envelfos['sfz-amplitude-lfo']
+    assert isinstance(body, envelfo.LFO) and body.depth == normalized
+    parameter = next(
+        p for p in slot.modulation.parameters if p.target.parameter == 'depth'
+    )
+    assert parameter.unit == modulation.Unit.ratio
+    assert (parameter.minimum, parameter.maximum, parameter.default) == (
+        *limits,
+        normalized,
+    )
+    assert {r.target.parameter for r in slot.modulation.routes} == {
+        'amplitude',
+        'rate',
+        'depth',
+    }
+    denied = exporter.write(
+        result.instrument,
+        midi_binding=result.binding,
+        lfo_rate_response='portable_step',
+    )
+    assert not denied.complete
+    assert 'amplfo_depth_oncc10=' not in denied.contents
+    output = exporter.write(
+        result.instrument,
+        midi_binding=result.binding,
+        lfo_rate_response='portable_step',
+        lfo_depth_response='portable_step',
+    )
+    assert output.complete, output.unimplemented
+    assert f'amplfo_depth={base}' in output.contents
+    assert f'amplfo_depth_oncc10={amount}' in output.contents
+    assert 'amplfo_freq_oncc10=4' in output.contents
+    assert 'set_cc10=' not in output.contents
+    restored = _compile(
+        output.contents, profile='portable_step', depth_profile='portable_step'
+    )
+    assert restored.complete and restored.instrument and restored.binding
+    assert restored.instrument.body == result.instrument.body
+    assert restored.binding.body == result.binding.body
+
+
+@pytest.mark.parametrize(
+    ('suffix', 'reason'),
+    [
+        ('amplfo_depth_oncc20=-4', 'side of zero'),
+        ('amplfo_depth_oncc20=-1.25 amplfo_depth_oncc21=-1.25', 'side of zero'),
+        ('amplfo_wave=3 amplfo_depth_oncc20=4', 'zero-centered'),
+        ('amplfo_delay=1 amplfo_depth_oncc20=4', 'without delay or fade'),
+        ('amplfo_depth_oncc20=4 amplfo_depth_stepcc20=1', 'no curve'),
+    ],
+)
+def test_amplfo_depth_cc_diagnoses_unrepresentable_shapes(
+    suffix: str, reason: str
+) -> None:
+    result = _compile(
+        '<region> sample=a.wav amplfo_freq=12 amplfo_depth=2 amplfo_wave=0 ' + suffix,
+        profile='diagnose',
+        depth_profile='portable_step',
+    )
+    assert not result.complete and result.instrument
+    assert all(reason in d.reason for d in result.unimplemented)
+    slot = result.instrument.body.slots[0]
+    assert 'sfz-amplitude-lfo' in slot.envelfos
+    assert all(p.target.parameter != 'depth' for p in slot.modulation.parameters)
 
 
 @pytest.mark.parametrize(
@@ -217,7 +308,11 @@ def test_numbered_rate_export_diagnoses_native_smoothing() -> None:
 
 
 def _compile(
-    text: str, *, profile: LfoRateResponse, bind_midi: bool = True
+    text: str,
+    *,
+    profile: LfoRateResponse,
+    bind_midi: bool = True,
+    depth_profile: LfoDepthResponse = 'diagnose',
 ) -> SfzCompileResult:
     return compiler.compile_instrument(
         parser.parse(text),
@@ -241,6 +336,7 @@ def _compile(
         filter_response='sfizz_rbj',
         filter_lfo_response='sfizz_waveforms',
         lfo_rate_response=profile,
+        lfo_depth_response=depth_profile,
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',

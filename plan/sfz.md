@@ -113,8 +113,13 @@ claim support.
   held CC rate. Numbered and legacy volume MIDI fixtures verify event-timed
   rate changes, zero-rate phase hold and resume, and snapshot restore across
   block partitions in both enge offline backends. Legacy oscillators with
-  an omitted or zero authored base rate, destination-specific depth, CC curves
-  and smoothing, and player-specific interpolation need explicit mappings.
+  an omitted or zero authored base rate, CC curves and smoothing, and
+  player-specific interpolation need explicit mappings. Plain `amplfo` depth
+  CCs have an event-step profile with a zero-centered wave, including zero
+  base depth and negative-only intervals. Both offline backends verify
+  independent rate and depth controls through a phase hold and snapshot
+  restore. Depths crossing zero, pressure, and per-destination numbered
+  depth still need portable mappings.
   Up to eight deterministic subwaves combine with per-wave frequency ratios,
   output scales and offsets before the shared delay and fade. A pinned sfizz
   fixture checks a static sum above unity against both enge backends. A second

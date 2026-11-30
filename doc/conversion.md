@@ -316,6 +316,18 @@ accepted on import. Export with the same profile writes `freq_onccK`.
 Pressure, CC curves, smoothing, quantization, and complex or timed waveforms
 retain diagnostics.
 
+`lfo_depth_response="portable_step"` imports `amplfo_depth_onccK` and its
+legacy alias `amplfo_depthccK` with a shared MIDI binding. Each CC adds its
+normalized value times an amount from −144 to +48 dB to the authored depth.
+Omitted depth starts at zero. The entire reachable interval must lie on one
+side of zero, including zero, and fit a finite gain ratio basis. This profile
+uses the selected zero-centered wave without delay or fade. A CC changes
+the amount of volume modulation at its event frame and preserves the
+oscillator phase. Rate and depth CCs can share the oscillator. Export with the
+same profile preserves the dB amounts. Depths that cross zero, destination-
+specific numbered depth, pressure, CC curves, smoothing, and quantization
+retain diagnostics.
+
 `lfoN_amplitude` uses the same amplitude response profiles and takes a depth
 of 0–10,000 percent. Its linear gain is `depth / 100 * signal` and multiplies
 with velocity gain and the dB-based volume LFO. Zero depth silences the region.

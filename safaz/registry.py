@@ -37,14 +37,14 @@ def opcode_support(name: str) -> tuple[Support, str | None, str | None]:
         )
         is not None
     )
-    rate_cc = lfo_rate_cc(canonical) is not None
+    lfo_cc = lfo_parameter_cc(canonical) is not None
     if (
         canonical in PARSABLE_OPCODES
         or CONTROLLER_CONDITION.fullmatch(canonical)
         or CONTROLLER_TRIGGER.fullmatch(canonical)
         or CONTROLLER_CROSSFADE.fullmatch(canonical)
         or continuous_cc
-        or rate_cc
+        or lfo_cc
         or _numbered_lfo_option(canonical)
         or _flex_envelope_option(canonical)
         or EQUALIZER_BAND.fullmatch(canonical)
@@ -62,7 +62,7 @@ def opcode_support(name: str) -> tuple[Support, str | None, str | None]:
             return Support.ambiguous, version, category
         if (
             canonical in CONDITIONAL_BINDING_OPCODES
-            or rate_cc
+            or lfo_cc
             or CONTROLLER_TRIGGER.fullmatch(canonical)
             or CONTROLLER_CROSSFADE.fullmatch(canonical)
             or continuous_cc
@@ -95,13 +95,17 @@ def header_support(name: str) -> Support:
     return HEADERS.get(name, Support.vendor_extension)
 
 
-def lfo_rate_cc(name: str) -> tuple[str, str, int] | None:
-    """Identify a frequency CC and normalize the legacy `freqcc` spelling."""
-    if match := LFO_RATE_CC.fullmatch(name):
-        prefix, kind, controller = match.groups()
-        return prefix, kind, int(controller)
-    if match := LEGACY_LFO_RATE_ALIAS.fullmatch(name):
-        return match[1], 'oncc', int(match[2])
+def lfo_parameter_cc(name: str) -> tuple[str, str, str, int] | None:
+    """Identify a supported LFO controller spelling, including legacy aliases."""
+    if match := LFO_PARAMETER_CC.fullmatch(name):
+        prefix, field, kind, controller = match.groups()
+    elif match := LEGACY_LFO_PARAMETER_ALIAS.fullmatch(name):
+        prefix, field, controller = match.groups()
+        kind = 'oncc'
+    else:
+        return None
+    if field == 'freq' or prefix == 'amplfo':
+        return prefix, field, kind, int(controller)
     return None
 
 
@@ -288,6 +292,12 @@ def support_table() -> str:
         'It adds normalized MIDI CC values in Hz, with nonnegative rate bounds '
         'and event-timed steps. Export with the same profile preserves the rate '
         'routes. Pinned sfizz interpolates controls within its render block.',
+        '',
+        '`lfo_depth_response="portable_step"` maps plain `amplfo_depth_onccK` '
+        'and legacy `amplfo_depthccK` for a single zero-centered wave, without '
+        'delay or fade. It applies additive event-timed dB changes within '
+        'one side of zero, including a zero base depth, and exports the '
+        'same dB amounts.',
         '',
         'Pitch bend requires an explicit MIDI binding and '
         '`pitch_bend_response="sfizz_symmetric"`. `bend_up` and `bend_down` '
@@ -1117,10 +1127,10 @@ TEMPLATES = {
     for k in STANDARD_OPCODES
     if any(c in k for c in 'NX*')
 }
-LFO_RATE_CC = re.compile(
-    r'(lfo\d+|amplfo|pitchlfo|fillfo)_freq_(oncc|curvecc|stepcc|smoothcc)(\d+)'
+LFO_PARAMETER_CC = re.compile(
+    r'(lfo\d+|amplfo|pitchlfo|fillfo)_(freq|depth)_(oncc|curvecc|stepcc|smoothcc)(\d+)'
 )
-LEGACY_LFO_RATE_ALIAS = re.compile(r'(amplfo|pitchlfo|fillfo)_freqcc(\d+)')
+LEGACY_LFO_PARAMETER_ALIAS = re.compile(r'(amplfo|pitchlfo|fillfo)_(freq|depth)cc(\d+)')
 NUMBERED_LFO = re.compile(
     r'lfo(\d+)_(freq\w*|phase\w*|delay\w*|fade\w*|wave\d*|pitch\w*|volume\w*|pan\w*|'
     r'cutoff\w*|resonance\w*|amplitude\w*|'

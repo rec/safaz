@@ -15,15 +15,24 @@ from safaz.reader import read
 
 
 @pytest.mark.parametrize(
-    'prefix,destination', [('lfo1', 'volume'), ('amplfo', 'depth')]
+    ('prefix', 'destination', 'base', 'amount'),
+    [
+        ('lfo1', 'volume', 6, 0),
+        ('amplfo', 'depth', 6, 0),
+        ('amplfo', 'depth', 0, 6),
+        ('amplfo', 'depth', -2, -4),
+    ],
+    ids=['numbered-rate', 'legacy-rate', 'zero-base-depth', 'negative-depth'],
 )
-def test_rate_cc_holds_phase_and_resumes_after_restore(
+def test_lfo_ccs_hold_phase_and_resume_after_restore(
     prefix: str,
     destination: str,
+    base: int,
+    amount: int,
     reference_paths: tuple[Path, Path, Path, Path],
 ) -> None:
     _, _, _, output = reference_paths
-    folder = output / f'portable-lfo-rate-cc-{prefix}'
+    folder = output / f'portable-lfo-cc-{prefix}-{amount}'
     folder.mkdir()
     rate = harness.RATE
     source = np.zeros((rate, 2))
@@ -33,13 +42,16 @@ def test_rate_cc_holds_phase_and_resumes_after_restore(
     frequency = rate / 4096
     sfz.write_text(
         '<region> sample=sample.wav key=60 amp_veltrack=0 pitch_keytrack=0 '
-        f'{prefix}_{destination}=6 {prefix}_wave=0 '
-        f'{prefix}_freq={frequency} {prefix}_freq_oncc20={-frequency}\n'
+        f'{prefix}_{destination}={base} {prefix}_wave=0 '
+        f'{prefix}_freq={frequency} {prefix}_freq_oncc20={-frequency}'
+        + (f' amplfo_depth_oncc21={amount}' if amount else '')
+        + '\n'
     )
     result = read(
         sfz,
         amplitude_lfo_response='sfizz_waveforms',
         lfo_rate_response='portable_step',
+        lfo_depth_response='portable_step',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -54,16 +66,23 @@ def test_rate_cc_holds_phase_and_resumes_after_restore(
         source='keys', binding=result.binding, instrument=document
     )
     onset, hold, resume = 256, 853, 2039
+    louder, quieter = 1157, 3013
+    messages = [
+        (onset, NoteOn(channel=1, note=60, velocity=127)),
+        (hold, ControlChange(channel=1, controller=20, value=127)),
+        (resume, ControlChange(channel=1, controller=20, value=0)),
+    ]
+    if amount:
+        messages.extend(
+            [
+                (louder, ControlChange(channel=1, controller=21, value=127)),
+                (quieter, ControlChange(channel=1, controller=21, value=0)),
+            ]
+        )
     events = [
-        *converter.feed(
-            NoteOn(channel=1, note=60, velocity=127), tick=onset, ordinal=0
-        ),
-        *converter.feed(
-            ControlChange(channel=1, controller=20, value=127), tick=hold, ordinal=1
-        ),
-        *converter.feed(
-            ControlChange(channel=1, controller=20, value=0), tick=resume, ordinal=2
-        ),
+        e
+        for i, (t, m) in enumerate(sorted(messages, key=lambda p: p[0]))
+        for e in converter.feed(m, tick=t, ordinal=i)
     ]
     actions = trace.prepare(document.body, events, seed=0).actions
     prepared = prepare(document, {document.assets[0].name: source})
@@ -71,9 +90,12 @@ def test_rate_cc_holds_phase_and_resumes_after_restore(
     running = (active_frames < hold) | (active_frames >= resume)
     phase = (0.25 + np.r_[0, np.cumsum(running[:-1]) / 4096]) % 1
     triangle = 1 - 4 * np.abs(phase - 0.5)
+    depth = base + amount * ((active_frames >= louder) & (active_frames < quieter))
     expected = np.zeros_like(source)
     center_balance = 10 ** (6 / 20) / 2
-    expected[onset:, 0] = center_balance * source[onset:, 0] * 10 ** (6 * triangle / 20)
+    expected[onset:, 0] = (
+        center_balance * source[onset:, 0] * 10 ** (depth * triangle / 20)
+    )
     split = resume - 39
     for backend in ('numpy', 'native'):
         sampler = OfflineSampler(prepared, backend)

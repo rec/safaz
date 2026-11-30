@@ -2,7 +2,18 @@
 
 from collections.abc import Sequence
 from fractions import Fraction
-from math import ceil, copysign, floor, inf, isfinite, nextafter, prod, sqrt, trunc
+from math import (
+    ceil,
+    copysign,
+    floor,
+    frexp,
+    inf,
+    isfinite,
+    nextafter,
+    prod,
+    sqrt,
+    trunc,
+)
 from typing import Literal
 
 from ufor import envelfo, modulation, oscillator, segments
@@ -14,7 +25,7 @@ from .registry import (
     NUMBERED_EQ_FIELDS,
     NUMBERED_LFO,
     NUMBERED_LFO_FIELDS,
-    lfo_rate_cc,
+    lfo_parameter_cc,
 )
 
 LfoResponse = Literal[
@@ -30,11 +41,15 @@ FilterLfoResponse = Literal[
 CcCrossfadeResponse = Literal['diagnose', 'portable_ramp', 'sfizz_endpoints']
 EqLfoResponse = Literal['diagnose', 'sfizz_waveforms', 'portable_seeded']
 LfoRateResponse = Literal['diagnose', 'portable_step']
+LfoDepthResponse = Literal['diagnose', 'portable_step']
 LEGACY_LFO_SOURCES = {
     'amplfo': 'amplitude-lfo',
     'pitchlfo': 'pitch-lfo',
     'fillfo': 'filter-lfo',
 }
+AMPLFO_REFERENCE = 'sfz-amplitude-lfo'
+# The next power of two produces nonfinite binary64 gain endpoints.
+AMPLFO_DEPTH_SCALE_LIMIT = 4096
 
 
 def selected_wave(
@@ -88,7 +103,7 @@ def numbered_lfos(
     step_groups: dict[int, list[tuple[str, ParsedOpcode]]] = {}
     for declaration in declarations:
         if match := NUMBERED_LFO.fullmatch(declaration.opcode):
-            if lfo_rate_cc(declaration.opcode) is not None:
+            if lfo_parameter_cc(declaration.opcode) is not None:
                 continue
             number = int(match[1])
             field = {
@@ -260,14 +275,16 @@ def numbered_lfos(
     return result
 
 
-def lfo_rate_route(reference: str, controller: int, amount: float) -> modulation.Route:
-    name = f'{reference}-rate-cc-{controller}'
+def lfo_cc_route(
+    reference: str, field: Literal['rate', 'depth'], controller: int, amount: float
+) -> modulation.Route:
+    name = f'{reference}-{field}-cc-{controller}'
     return modulation.Route(
         name=name,
         source=name,
-        target=modulation.Target(name=f'envelfo-{reference}', parameter='rate'),
+        target=modulation.Target(name=f'envelfo-{reference}', parameter=field),
         operation=modulation.Operation.add,
-        unit=modulation.Unit.hz,
+        unit=modulation.Unit.hz if field == 'rate' else modulation.Unit.ratio,
         points=[
             modulation.Point(input=0, amount=0),
             modulation.Point(input=1, amount=amount),
@@ -285,8 +302,8 @@ def lfo_rate_modulation(
 ) -> tuple[modulation.Modulation, list[ControlBinding]]:
     groups: dict[str, dict[tuple[int, str], ParsedOpcode]] = {}
     for declaration in declarations:
-        if match := lfo_rate_cc(declaration.opcode):
-            prefix, kind, controller = match
+        if (match := lfo_parameter_cc(declaration.opcode)) and match[1] == 'freq':
+            prefix, _, kind, controller = match
             source = LEGACY_LFO_SOURCES.get(prefix)
             reference = f'sfz-{source}' if source else f'numbered-lfo-{int(prefix[3:])}'
             groups.setdefault(reference, {})[controller, kind] = declaration
@@ -312,33 +329,10 @@ def lfo_rate_modulation(
                 _add_unimplemented(unimplemented, declaration, reason)
             continue
         assert isinstance(body, envelfo.LFO) and isinstance(body.rate, Fraction)
-        modified = {n for n, kind in group if kind != 'oncc'}
-        admitted: list[tuple[int, ParsedOpcode, modulation.Route]] = []
-        for (controller, _), declaration in group.items():
-            if controller > 127:
-                _add_unimplemented(
-                    unimplemented,
-                    declaration,
-                    'SFZ LFO rate CC must be 0 to 127',
-                )
-            elif controller in modified:
-                _add_unimplemented(
-                    unimplemented,
-                    declaration,
-                    'SFZ LFO rate supports plain CCs with no curve, '
-                    'smoothing or step modifier',
-                )
-            elif amount := _numbered_value(declaration, -100, 100, unimplemented):
-                admitted.append(
-                    (
-                        controller,
-                        declaration,
-                        lfo_rate_route(reference, controller, amount),
-                    )
-                )
+        admitted = _plain_lfo_ccs(group, 'LFO rate', -100, 100, unimplemented)
         if not admitted:
             continue
-        group_routes = [r for _, _, r in admitted]
+        group_routes = [lfo_cc_route(reference, 'rate', n, a) for n, _, a in admitted]
         minimum, maximum = additive_bounds(group_routes, float(body.rate))
         if minimum < 0:
             for _, declaration, _ in admitted:
@@ -359,20 +353,159 @@ def lfo_rate_modulation(
             )
         )
         routes.extend(group_routes)
-        for controller, _, route in admitted:
-            sources.append(
-                modulation.Source(name=route.source, scope='part', minimum=0, maximum=1)
-            )
-            bindings.append(
-                ControlBinding(
-                    name=route.source,
-                    control='sustain' if controller == 64 else f'cc-{controller}',
-                    smoothing=0,
-                )
-            )
+        for (controller, _, _), route in zip(admitted, group_routes, strict=True):
+            source, binding = _lfo_cc_source(route, controller)
+            sources.append(source)
+            bindings.append(binding)
     return modulation.Modulation(
         parameters=parameters, sources=sources, routes=routes
     ), bindings
+
+
+def amplfo_depth_scale(base: float, amounts: list[float]) -> float | None:
+    low = base + sum(min(0, a) for a in amounts)
+    high = base + sum(max(0, a) for a in amounts)
+    extent = max(abs(low), abs(high))
+    if low < 0 < high or not 0 < extent <= AMPLFO_DEPTH_SCALE_LIMIT:
+        return None
+    # A power of two preserves authored binary float amounts across normalization.
+    fraction, exponent = frexp(extent)
+    exponent -= fraction == 0.5
+    return copysign(2.0 ** max(0, exponent), low or high)
+
+
+def amplfo_gain_route(depth: float) -> modulation.Route:
+    return modulation.Route(
+        name='amplitude-lfo',
+        source='amplitude-lfo',
+        target=modulation.Target(name='processing', parameter='amplitude'),
+        operation=modulation.Operation.multiply,
+        unit=modulation.Unit.ratio,
+        interpolation=modulation.Interpolation.exponential,
+        points=[
+            modulation.Point(input=-1, amount=10 ** (-depth / 20)),
+            modulation.Point(input=1, amount=10 ** (depth / 20)),
+        ],
+    )
+
+
+def amplfo_depth_modulation(
+    declarations: list[ParsedOpcode],
+    body: envelfo.LFO | envelfo.Patch | None,
+    base: float,
+    response: LfoDepthResponse,
+    midi_available: bool,
+    output_rate: float,
+    unimplemented: list[UnimplementedFeature],
+) -> tuple[float, modulation.Modulation, list[ControlBinding]] | None:
+    group = {
+        (m[3], m[2]): d
+        for d in declarations
+        if (m := lfo_parameter_cc(d.opcode)) and m[:2] == ('amplfo', 'depth')
+    }
+    if not group:
+        return None
+    reason = None
+    if response == 'diagnose':
+        reason = 'SFZ amplifier LFO depth requires lfo_depth_response="portable_step"'
+    elif not midi_available:
+        reason = (
+            'SFZ amplifier LFO depth requires a shared MIDI channel binding request'
+        )
+    elif not output_rate.is_integer() or not 0 < output_rate < 2**32:
+        reason = (
+            'SFZ amplifier LFO depth requires a positive 32-bit integer sample rate'
+        )
+    elif not isinstance(body, envelfo.LFO) or body.center or body.delay or body.fade_in:
+        reason = (
+            'SFZ amplifier LFO depth requires a zero-centered single wave '
+            'without delay or fade'
+        )
+    if reason:
+        for declaration in group.values():
+            _add_unimplemented(unimplemented, declaration, reason)
+        return None
+    admitted = _plain_lfo_ccs(group, 'amplifier LFO depth', -144, 48, unimplemented)
+    if not admitted:
+        return None
+    scale = amplfo_depth_scale(base, [a for _, _, a in admitted])
+    if scale is None:
+        for _, declaration, _ in admitted:
+            _add_unimplemented(
+                unimplemented,
+                declaration,
+                'Combined SFZ amplifier LFO depth must stay on one side of zero '
+                f'and within ±{AMPLFO_DEPTH_SCALE_LIMIT} dB',
+            )
+        return None
+    depth = base / scale
+    normalized = [a / scale for _, _, a in admitted]
+    if depth * scale != base or any(
+        n * scale != a for n, (_, _, a) in zip(normalized, admitted, strict=True)
+    ):
+        for _, declaration, _ in admitted:
+            _add_unimplemented(
+                unimplemented, declaration, 'SFZ amplifier LFO depth loses precision'
+            )
+        return None
+    routes = [
+        lfo_cc_route(AMPLFO_REFERENCE, 'depth', c, n)
+        for n, (c, _, _) in zip(normalized, admitted, strict=True)
+    ]
+    sources: list[modulation.Source] = []
+    bindings: list[ControlBinding] = []
+    for (controller, _, _), route in zip(admitted, routes, strict=True):
+        source, binding = _lfo_cc_source(route, controller)
+        sources.append(source)
+        bindings.append(binding)
+    return (
+        scale,
+        modulation.Modulation(
+            parameters=[additive_parameter(routes, depth)],
+            sources=sources,
+            routes=routes,
+        ),
+        bindings,
+    )
+
+
+def _plain_lfo_ccs(
+    group: dict[tuple[int, str], ParsedOpcode],
+    feature: str,
+    minimum: int,
+    maximum: int,
+    unimplemented: list[UnimplementedFeature],
+) -> list[tuple[int, ParsedOpcode, float]]:
+    modified = {n for n, kind in group if kind != 'oncc'}
+    admitted: list[tuple[int, ParsedOpcode, float]] = []
+    for (controller, _), declaration in group.items():
+        if controller > 127:
+            _add_unimplemented(
+                unimplemented, declaration, f'SFZ {feature} CC must be 0 to 127'
+            )
+        elif controller in modified:
+            _add_unimplemented(
+                unimplemented,
+                declaration,
+                f'SFZ {feature} supports plain CCs with no curve, '
+                'smoothing or step modifier',
+            )
+        elif amount := _numbered_value(declaration, minimum, maximum, unimplemented):
+            admitted.append((controller, declaration, amount))
+    return admitted
+
+
+def _lfo_cc_source(
+    route: modulation.Route, controller: int
+) -> tuple[modulation.Source, ControlBinding]:
+    return (
+        modulation.Source(name=route.source, scope='part', minimum=0, maximum=1),
+        ControlBinding(
+            name=route.source,
+            control='sustain' if controller == 64 else f'cc-{controller}',
+            smoothing=0,
+        ),
+    )
 
 
 def _step_levels(
@@ -634,6 +767,8 @@ def accepted_lfo(
     depth_limit: float,
     control_triggered: bool,
     unimplemented: list[UnimplementedFeature],
+    *,
+    allow_zero_depth: bool = False,
 ) -> bool:
     invalid = False
     for suffix, low, high in [
@@ -655,7 +790,7 @@ def accepted_lfo(
             invalid = True
     if (
         invalid
-        or not float(values.get(f'{prefix}_depth', '0'))
+        or not (allow_zero_depth or float(values.get(f'{prefix}_depth', '0')))
         or not float(values.get(f'{prefix}_freq', '0'))
     ):
         return False
@@ -672,7 +807,8 @@ def accepted_lfo(
             'to accept waveform, phase and depth conventions'
         )
     if reason is not None:
-        _add_unimplemented(unimplemented, declarations[f'{prefix}_depth'], reason)
+        if declaration := declarations.get(f'{prefix}_depth'):
+            _add_unimplemented(unimplemented, declaration, reason)
         return False
     return True
 

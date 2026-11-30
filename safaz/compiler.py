@@ -60,11 +60,14 @@ from .modulators import (
     CcCrossfadeResponse,
     EqLfoResponse,
     FilterLfoResponse,
+    LfoDepthResponse,
     LfoRateResponse,
     LfoResponse,
     accepted_lfo,
     additive_bounds,
     additive_parameter,
+    amplfo_depth_modulation,
+    amplfo_gain_route,
     amplitude_parameter,
     cc_fade_points,
     controller_points,
@@ -95,7 +98,7 @@ from .registry import (
     INITIAL_CONTROLLER,
     NUMBERED_EQ_FIELDS,
     OPCODE_ALIASES,
-    lfo_rate_cc,
+    lfo_parameter_cc,
 )
 from .release import TimedChokeResponse, release_stage
 from .spatial import stereo_routes
@@ -127,6 +130,7 @@ def compile_instrument(
     pitch_lfo_response: LfoResponse = 'diagnose',
     amplitude_lfo_response: LfoResponse = 'diagnose',
     lfo_rate_response: LfoRateResponse = 'diagnose',
+    lfo_depth_response: LfoDepthResponse = 'diagnose',
     pan_lfo_response: Literal[
         'diagnose', 'sfizz_waveforms', 'portable_seeded'
     ] = 'diagnose',
@@ -175,6 +179,8 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ EQ LFO response: {eq_lfo_response}')
     if lfo_rate_response not in ('diagnose', 'portable_step'):
         raise ValueError(f'Unknown SFZ LFO rate response: {lfo_rate_response}')
+    if lfo_depth_response not in ('diagnose', 'portable_step'):
+        raise ValueError(f'Unknown SFZ LFO depth response: {lfo_depth_response}')
     if flex_envelope_response not in ('diagnose', 'portable_linear'):
         raise ValueError(
             f'Unknown SFZ flexible envelope response: {flex_envelope_response}'
@@ -304,13 +310,16 @@ def compile_instrument(
         and int(m[3]) <= 127
         and live_cc_responses[CONTINUOUS_CC_ALIASES.get(m[1], m[1])] == 'portable_ramp'
     }
-    if lfo_rate_response == 'portable_step':
-        sfizz_cc_numbers.update(
-            m[2]
-            for r in source.regions
-            for d in r.opcodes
-            if (m := lfo_rate_cc(d.opcode)) and m[1] == 'oncc' and m[2] <= 127
-        )
+    sfizz_cc_numbers.update(
+        m[3]
+        for r in source.regions
+        for d in r.opcodes
+        if (m := lfo_parameter_cc(d.opcode))
+        and m[2] == 'oncc'
+        and m[3] <= 127
+        and (lfo_rate_response if m[1] == 'freq' else lfo_depth_response)
+        == 'portable_step'
+    )
     controller_numbers.update(sfizz_cc_numbers)
     release_history_triggers: set[str] = set()
     if release_key_response == 'sfizz_live':
@@ -378,6 +387,7 @@ def compile_instrument(
                 pitch_lfo_response,
                 amplitude_lfo_response,
                 lfo_rate_response,
+                lfo_depth_response,
                 pan_lfo_response,
                 binding is not None,
                 pitch_bend_response,
@@ -1006,6 +1016,7 @@ def _slot(
     pitch_lfo_response: LfoResponse,
     amplitude_lfo_response: LfoResponse,
     lfo_rate_response: LfoRateResponse,
+    lfo_depth_response: LfoDepthResponse,
     pan_lfo_response: Literal['diagnose', 'sfizz_waveforms', 'portable_seeded'],
     midi_available: bool,
     pitch_bend_response: Literal['diagnose', 'sfizz_symmetric', 'portable_ramp'],
@@ -1767,12 +1778,18 @@ def _slot(
             )
             routes.append(route)
         bindings.append(processing.EventBinding(name='key', kind='key'))
+    has_depth_cc = any(
+        m[:2] == ('amplfo', 'depth')
+        for d in region.opcodes
+        if (m := lfo_parameter_cc(d.opcode))
+    )
     for prefix, source, response, limit in (
         ('pitchlfo', 'pitch-lfo', pitch_lfo_response, 1200),
         ('amplfo', 'amplitude-lfo', amplitude_lfo_response, 10),
     ):
+        amplitude = prefix == 'amplfo'
         wave = selected_wave(declarations, prefix, response, unimplemented)
-        if wave is None or not accepted_lfo(
+        admitted = wave is not None and accepted_lfo(
             values,
             declarations,
             prefix,
@@ -1780,9 +1797,40 @@ def _slot(
             limit,
             control_trigger is not None,
             unimplemented,
+            allow_zero_depth=amplitude
+            and has_depth_cc
+            and lfo_depth_response == 'portable_step',
+        )
+        oscillator = (
+            waveform_lfo(values, prefix, output_rate, wave)
+            if admitted and wave is not None
+            else None
+        )
+        depth = (
+            float(values.get(f'{prefix}_depth', '0')) if oscillator is not None else 0
+        )
+        if amplitude and (
+            live := amplfo_depth_modulation(
+                region.opcodes,
+                oscillator,
+                depth,
+                lfo_depth_response,
+                midi_available,
+                output_rate,
+                unimplemented,
+            )
         ):
+            assert isinstance(oscillator, envelfo.LFO)
+            depth, live_modulation, live_bindings = live
+            oscillator = oscillator.model_copy(
+                update={'depth': live_modulation.parameters[0].default}
+            )
+            sources.extend(live_modulation.sources)
+            routes.extend(live_modulation.routes)
+            parameters.extend(live_modulation.parameters)
+            bindings.extend(live_bindings)
+        if oscillator is None or not depth:
             continue
-        oscillator = waveform_lfo(values, prefix, output_rate, wave)
         generators[f'sfz-{source}'] = oscillator
         extent = 2 if wave == 1 else 1
         sources.append(
@@ -1798,8 +1846,6 @@ def _slot(
                 output='signal' if isinstance(oscillator, envelfo.Patch) else None,
             )
         )
-        depth = float(values[f'{prefix}_depth'])
-        amplitude = prefix == 'amplfo'
         if amplitude:
             target = modulation.Target(name='processing', parameter='amplitude')
             existing = next((p for p in parameters if p.target == target), None)
@@ -1815,29 +1861,22 @@ def _slot(
                     default=1,
                 )
             )
+            routes.append(amplfo_gain_route(depth))
+            continue
         routes.append(
             modulation.Route(
                 name=source,
                 source=source,
                 target=modulation.Target(
                     name='processing',
-                    parameter='amplitude' if amplitude else 'tuning_cents',
+                    parameter='tuning_cents',
                 ),
-                operation=modulation.Operation.multiply
-                if amplitude
-                else modulation.Operation.add,
-                unit=modulation.Unit.ratio if amplitude else modulation.Unit.cents,
+                operation=modulation.Operation.add,
+                unit=modulation.Unit.cents,
                 points=[
-                    modulation.Point(
-                        input=-1, amount=10 ** (-depth / 20) if amplitude else -depth
-                    ),
-                    modulation.Point(
-                        input=1, amount=10 ** (depth / 20) if amplitude else depth
-                    ),
+                    modulation.Point(input=-1, amount=-depth),
+                    modulation.Point(input=1, amount=depth),
                 ],
-                interpolation=modulation.Interpolation.exponential
-                if amplitude
-                else modulation.Interpolation.linear,
             )
         )
     gain_modulated = False

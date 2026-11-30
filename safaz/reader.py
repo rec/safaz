@@ -22,6 +22,7 @@ from .modulators import (
     CcCrossfadeResponse,
     EqLfoResponse,
     FilterLfoResponse,
+    LfoDepthResponse,
     LfoRateResponse,
     LfoResponse,
 )
@@ -53,6 +54,7 @@ def read(
     pitch_lfo_response: LfoResponse = 'diagnose',
     amplitude_lfo_response: LfoResponse = 'diagnose',
     lfo_rate_response: LfoRateResponse = 'diagnose',
+    lfo_depth_response: LfoDepthResponse = 'diagnose',
     pan_lfo_response: Literal[
         'diagnose', 'sfizz_waveforms', 'portable_seeded'
     ] = 'diagnose',
@@ -124,6 +126,7 @@ def read(
         pitch_lfo_response=pitch_lfo_response,
         amplitude_lfo_response=amplitude_lfo_response,
         lfo_rate_response=lfo_rate_response,
+        lfo_depth_response=lfo_depth_response,
         pan_lfo_response=pan_lfo_response,
         pitch_bend_response=pitch_bend_response,
         variation_response=variation_response,
