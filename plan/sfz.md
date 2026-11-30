@@ -103,11 +103,11 @@ claim support.
   per-part state and snapshot coverage. Stepped held levels match pinned
   sfizz. Matching its block-interpolated step timing and cents smoothing
   remains open.
-  Live pitch and volume CCs support seven predefined curves, sparse custom
-  tables, and portable per-part smoothing. Volume uses dB interpolation and
-  multiplies the other gain terms. CC steps are verified at held MIDI values
-  and use portable interpolation during a ramp. Additional controller
-  destinations and sfizz's within-block CC step timing remain open.
+  Live pitch, volume, and nonnegative amplitude CCs support predefined curves,
+  sparse custom tables, and portable per-part smoothing. Volume uses dB
+  interpolation and amplitude uses linear gain. CC steps are verified at held
+  MIDI values and use portable interpolation during a ramp. Signed amplitude,
+  additional destinations, and sfizz's within-block CC step timing remain open.
   Live CCs also modulate both cutoffs and resonances through the filter
   bounds shared with tracking, envelopes, and LFOs. The reference fixtures
   check held filter values against pinned sfizz and verify portable ramp

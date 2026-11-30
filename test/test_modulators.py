@@ -24,6 +24,7 @@ def compile_modulation(
     document: bool = False,
     pitch_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     volume_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    amplitude_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
 ) -> SfzCompileResult:
     return compiler.compile_instrument(
         parser.parse(
@@ -50,6 +51,7 @@ def compile_modulation(
         pitch_bend_response=bend,
         pitch_cc_response=pitch_cc,
         volume_cc_response=volume_cc,
+        amplitude_cc_response=amplitude_cc,
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -225,6 +227,55 @@ def test_controller_steps_quantize_held_levels_and_preserve_the_effective_curve(
     )
     assert restored.complete and restored.instrument is not None
     assert restored.instrument.body.slots[0].modulation == slot.modulation
+
+
+@pytest.mark.parametrize(
+    ('amplitude', 'gain'),
+    [
+        ('amplitude_cc1=125', 1.25),
+        ('amplitude_oncc1=0', 0),
+        ('amplitude_curvecc1=0', 0),
+    ],
+)
+def test_amplitude_cc_multiplies_volume_gain_and_round_trips(
+    amplitude: str, gain: float
+) -> None:
+    imported = compile_modulation(
+        f'{amplitude} volume_oncc1=-6 amp_veltrack=0',
+        midi=True,
+        volume_cc='portable_ramp',
+        amplitude_cc='portable_ramp',
+    )
+    assert imported.complete and imported.instrument is not None
+    slot = imported.instrument.body.slots[0]
+    resolved = modulation.evaluate(
+        slot.modulation,
+        {s.name: modulation.SourceValue(value=1) for s in slot.modulation.sources},
+    )
+    assert len(resolved) == 1
+    assert resolved[0].value == pytest.approx(gain * 10 ** (-6 / 20))
+    exported = exporter.write(imported.instrument, midi_binding=imported.binding)
+    assert exported.complete, exported.unimplemented
+    restored = compile_modulation(
+        exported.contents,
+        document=True,
+        midi=True,
+        volume_cc='portable_ramp',
+        amplitude_cc='portable_ramp',
+    )
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[0].modulation == slot.modulation
+
+
+def test_amplitude_cc_diagnoses_a_curve_that_requires_signed_sample_gain() -> None:
+    imported = compile_modulation(
+        'amplitude_oncc1=100 amplitude_curvecc1=1',
+        midi=True,
+        amplitude_cc='portable_ramp',
+    )
+    assert [(d.location.opcode, d.reason) for d in imported.unimplemented] == [
+        ('amplitude_curvecc1', 'SFZ amplitude CC curve requires signed sample gain'),
+    ]
 
 
 def test_sparse_pitch_cc_curves_keep_sfizz_indexing_and_round_trip() -> None:

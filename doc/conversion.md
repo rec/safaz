@@ -592,6 +592,15 @@ add in dB and multiply velocity gain, crossfades, and other amplitude routes.
 The portable ramp interpolates the volume curve in dB before converting to
 linear gain. Export preserves representable curves and smoothing times.
 
+`amplitude_cc_response="portable_ramp"` maps sfizz's `amplitude_onccN`
+and `amplitude_ccN` to linear gain. It accepts depths from 0 to 10000 percent
+and uses the same MIDI defaults, controller curves, and part-local smoothing.
+Each route multiplies the other gain terms, including dB volume CC routes.
+An explicit zero depth gives zero gain. `amplitude_stepccN` truncates the
+held levels in percent before conversion to gain. Curves that require negative
+gain retain a source-located diagnostic. Export preserves the effective
+curve and smoothing with the MIDI binding.
+
 `pitch_stepccN` and `volume_stepccN` truncate the 128 held MIDI levels toward
 zero to a multiple of the step in cents or dB. As in pinned sfizz, the step
 applies only when the modulation depth is positive. The portable ramp

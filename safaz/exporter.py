@@ -2605,10 +2605,11 @@ def _continuous_cc_export(
     target: str,
 ) -> dict[str, str] | None:
     ratio = CONTROLLER_RATIOS.get(target)
+    amplitude = target == 'amplitude'
     eq = EQ_FIELDS.get(target.partition('_')[2])
     if eq is None:
         low, high, _, limit = CONTROLLER_DEPTHS[target]
-        unit = modulation.Unit.ratio if ratio else modulation.Unit.cents
+        unit = modulation.Unit.ratio if ratio or amplitude else modulation.Unit.cents
     else:
         _, unit, limit, _ = eq
         low, high = -limit, limit
@@ -2628,7 +2629,11 @@ def _continuous_cc_export(
             else modulation.Interpolation.linear
         )
         or route.operation
-        != (modulation.Operation.multiply if ratio else modulation.Operation.add)
+        != (
+            modulation.Operation.multiply
+            if ratio or amplitude
+            else modulation.Operation.add
+        )
         or route.unit != unit
         or modulation.Source(name=route.source, scope='part', minimum=0, maximum=1)
         not in slot.modulation.sources
@@ -2640,14 +2645,25 @@ def _continuous_cc_export(
     candidates = range(4) if len(route.points) == 2 else range(4, 7)
     for curve in candidates:
         amount = route.points[0 if curve in (2, 3, 6) else -1].amount
-        depths = _ratio_amount_candidates(amount, *ratio) if ratio else [amount]
+        if ratio:
+            depths = _ratio_amount_candidates(amount, *ratio)
+        elif amplitude:
+            estimate = amount * 100
+            depths = [
+                estimate,
+                math.nextafter(estimate, -math.inf),
+                math.nextafter(estimate, math.inf),
+            ]
+        else:
+            depths = [amount]
         depth = next(
             (
                 d
                 for d in depths
-                if d
+                if (d or amplitude)
                 and low <= d <= high
-                and controller_points(d, curve, ratio=ratio) == route.points
+                and controller_points(d, curve, ratio=ratio, percent=amplitude)
+                == route.points
             ),
             None,
         )
@@ -2674,6 +2690,10 @@ def _continuous_cc_export(
                     return None
                 amounts.append(value)
             levels = tuple(amounts)
+        elif amplitude:
+            levels = tuple(p.amount for p in route.points)
+            if any(not 0 <= v <= limit / 100 for v in levels):
+                return None
         else:
             levels = tuple(p.amount for p in route.points)
             if any(abs(v) > limit for v in levels):
@@ -2682,7 +2702,7 @@ def _continuous_cc_export(
         if curve > 255:
             return None
         curves[levels] = curve
-        depth = 1.0
+        depth = 100.0 if amplitude else 1.0
     values = {f'{target}_oncc{number}': _number_text(depth)}
     if curve:
         values[f'{target}_curvecc{number}'] = str(curve)
@@ -2864,6 +2884,8 @@ def _amplitude_lfo_export(
             continue
         if cc := _continuous_cc_export(
             slot, route, controllers, pending_curves, 'volume'
+        ) or _continuous_cc_export(
+            slot, route, controllers, pending_curves, 'amplitude'
         ):
             if values.keys() & cc.keys():
                 return {}, [], set()

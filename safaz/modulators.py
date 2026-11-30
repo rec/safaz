@@ -331,6 +331,7 @@ def controller_points(
     *,
     ratio: tuple[int, int] | None = None,
     step: float = 0,
+    percent: bool = False,
 ) -> list[modulation.Point]:
     grid = Fraction(repr(step)) if step > 0 and depth > 0 else None
     factors: Sequence[float | Fraction]
@@ -348,7 +349,8 @@ def controller_points(
             x * x if curve == 4 else sqrt(x if curve == 5 else 1 - x) for x in positions
         ]
     if grid is None:
-        amounts = [depth * float(v) for v in factors]
+        scale = depth / 100 if percent else depth
+        amounts = [scale * float(v) for v in factors]
     else:
         exact_depth = Fraction(repr(depth))
         amounts = [
@@ -365,6 +367,8 @@ def controller_points(
     if ratio is not None:
         base, scale = ratio
         amounts = [base ** (v / scale) for v in amounts]
+    elif percent and grid is not None:
+        amounts = [v / 100 for v in amounts]
     return [
         modulation.Point(input=i / (len(amounts) - 1), amount=v)
         for i, v in enumerate(amounts)
@@ -1138,6 +1142,7 @@ EQ_FIELDS = {
 CONTROLLER_DEPTHS = {
     'pitch': (-12000, 12000, 'cents', 120000),
     'volume': (-144, 48, 'dB', 6000),
+    'amplitude': (0, 10000, 'percent', 10000),
     'cutoff': (-12000, 12000, 'cents', 1_000_000),
     'cutoff2': (-12000, 12000, 'cents', 1_000_000),
     'resonance': (0, 96, 'dB', 6000),

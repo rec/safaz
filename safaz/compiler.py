@@ -132,6 +132,7 @@ def compile_instrument(
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     volume_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    amplitude_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     filter_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
     eq_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
@@ -208,6 +209,8 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ pitch CC response: {pitch_cc_response}')
     if volume_cc_response not in ('diagnose', 'portable_ramp'):
         raise ValueError(f'Unknown SFZ volume CC response: {volume_cc_response}')
+    if amplitude_cc_response not in ('diagnose', 'portable_ramp'):
+        raise ValueError(f'Unknown SFZ amplitude CC response: {amplitude_cc_response}')
     if filter_cc_response not in ('diagnose', 'portable_ramp'):
         raise ValueError(f'Unknown SFZ filter CC response: {filter_cc_response}')
     if filter_pressure_response not in ('diagnose', 'portable_step'):
@@ -268,6 +271,7 @@ def compile_instrument(
     live_cc_responses = {
         'pitch': pitch_cc_response,
         'volume': volume_cc_response,
+        'amplitude': amplitude_cc_response,
         'cutoff': filter_cc_response,
         'cutoff2': filter_cc_response,
         'resonance': filter_cc_response,
@@ -279,7 +283,7 @@ def compile_instrument(
         for r in source.regions
         for d in r.opcodes
         if (m := CONTINUOUS_CC.fullmatch(d.opcode))
-        and m[2] in ('cc', 'oncc')
+        and (m[2] in ('cc', 'oncc') or m[1] == 'amplitude')
         and int(m[3]) <= 127
         and live_cc_responses[CONTINUOUS_CC_ALIASES.get(m[1], m[1])] == 'portable_ramp'
     }
@@ -2986,6 +2990,7 @@ def _continuous_cc(
     result: list[tuple[ParsedOpcode, modulation.Route, processing.ControlBinding]] = []
     for (target, number), group in sorted(groups.items()):
         ratio = CONTROLLER_RATIOS.get(target)
+        amplitude = target == 'amplitude'
         eq_band, _, eq_field = target.partition('_')
         eq = EQ_FIELDS.get(eq_field)
         if eq is None:
@@ -3034,15 +3039,24 @@ def _continuous_cc(
             for declaration in group.values():
                 _add_unimplemented(unimplemented, declaration, reason)
             continue
-        if not depth:
+        if not (depth or amplitude):
             continue
+        declaration = group.get('oncc') or next(iter(group.values()))
         points = controller_points(
             depth,
             curve if curve <= 6 else 0,
             custom_curves.get(curve),
             ratio=ratio,
             step=step,
+            percent=amplitude,
         )
+        if amplitude and any(p.amount < 0 for p in points):
+            _add_unimplemented(
+                unimplemented,
+                group.get('curvecc', declaration),
+                'SFZ amplitude CC curve requires signed sample gain',
+            )
+            continue
         name = f'{target}-cc-{number}'
         if eq is not None:
             address = modulation.Target(
@@ -3050,7 +3064,8 @@ def _continuous_cc(
             )
         elif filter_name is None:
             address = modulation.Target(
-                name='processing', parameter='amplitude' if ratio else 'tuning_cents'
+                name='processing',
+                parameter='amplitude' if ratio or amplitude else 'tuning_cents',
             )
         else:
             address = modulation.Target(
@@ -3059,18 +3074,18 @@ def _continuous_cc(
             )
         result.append(
             (
-                group['oncc'],
+                declaration,
                 modulation.Route(
                     name=name,
                     source=name,
                     target=address,
                     operation=modulation.Operation.multiply
-                    if ratio
+                    if ratio or amplitude
                     else modulation.Operation.add,
                     unit=eq[1]
                     if eq is not None
                     else modulation.Unit.ratio
-                    if ratio
+                    if ratio or amplitude
                     else modulation.Unit.cents,
                     points=points,
                     interpolation=modulation.Interpolation.exponential

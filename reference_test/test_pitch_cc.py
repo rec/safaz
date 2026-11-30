@@ -17,7 +17,7 @@ from safaz.reader import read
 
 
 @pytest.mark.parametrize('custom', [False, True], ids=['predefined', 'custom'])
-@pytest.mark.parametrize('target', ['pitch', 'volume'])
+@pytest.mark.parametrize('target', ['pitch', 'volume', 'amplitude'])
 @pytest.mark.parametrize('stepped', [False, True], ids=['continuous', 'stepped'])
 def test_cc_curve_matches_held_sfizz_and_resumes_a_portable_ramp(
     reference_paths: tuple[Path, Path, Path, Path],
@@ -31,14 +31,19 @@ def test_cc_curve_matches_held_sfizz_and_resumes_a_portable_ramp(
     case = harness.Case(name='unity', notes=[note], end_tick=2500, source_channels=1)
     harness.create_inputs(case, folder)
     sfz = folder / 'instrument.sfz'
-    depth = 800 if target == 'pitch' else 6 if stepped else -12
-    step = 37.5 if target == 'pitch' else 0.25
+    depth = {'pitch': 800, 'volume': 6 if stepped else -12, 'amplitude': 125}[target]
+    step = {'pitch': 37.5, 'volume': 0.25, 'amplitude': 12.5}[target]
+    curve_start = 0.125 if target == 'amplitude' else -0.5
     sfz.write_text(
         sfz.read_text()
         + f'\n{target}_oncc1={depth} {target}_curvecc1={7 if custom else 4} '
         + f'{target}_smoothcc1=8\n'
         + (f'{target}_stepcc1={step}\n' if stepped else '')
-        + ('<curve> curve_index=7 v000=-0.5 v064=0.75 v127=0.25\n' if custom else '')
+        + (
+            f'<curve> curve_index=7 v000={curve_start} v064=0.75 v127=0.25\n'
+            if custom
+            else ''
+        )
         + '<control> set_cc1=32\n'
     )
     rate = harness.RATE
@@ -51,6 +56,7 @@ def test_cc_curve_matches_held_sfizz_and_resumes_a_portable_ramp(
         sfz,
         pitch_cc_response='portable_ramp' if target == 'pitch' else 'diagnose',
         volume_cc_response='portable_ramp' if target == 'volume' else 'diagnose',
+        amplitude_cc_response='portable_ramp' if target == 'amplitude' else 'diagnose',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -81,7 +87,7 @@ def test_cc_curve_matches_held_sfizz_and_resumes_a_portable_ramp(
     # The curve is piecewise linear between the 128 MIDI levels.
     wheel = 32 + (96 - 32) * np.clip((part - changed) / 384, 0, 1)
     values = (
-        np.interp(np.arange(128), [0, 64, 127], [-0.5, 0.75, 0.25])
+        np.interp(np.arange(128), [0, 64, 127], [curve_start, 0.75, 0.25])
         if custom
         else (np.arange(128) / 127) ** 2
     )
@@ -94,7 +100,7 @@ def test_cc_curve_matches_held_sfizz_and_resumes_a_portable_ramp(
         gain = np.ones_like(amount)
     else:
         position = part - onset
-        gain = 10 ** (amount / 20)
+        gain = amount / 100 if target == 'amplitude' else 10 ** (amount / 20)
     expected = np.zeros((rate, 2))
     expected[onset:] = (
         (np.interp(position, np.arange(rate), source[:, 0], right=0) * gain)[:, None]
