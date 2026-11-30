@@ -287,6 +287,9 @@ def support_table() -> str:
         'with the same curves and portable controller ramp.',
         '`filter_cc_response="portable_ramp"` maps live CCs to cutoff and Q '
         'on both supported filters, subject to the combined modulation bounds.',
+        '`filter_pressure_response="portable_step"` maps the sfizz opcodes '
+        '`cutoff_chanaft` and `cutoff2_chanaft` with event-timed steps '
+        'and verified sfizz held values.',
         '',
         '`set_ccN` imports under `<control>` as a named-control default, '
         'including sustain for CC 64. It remains classified as '
@@ -392,6 +395,8 @@ PARSABLE_OPCODES = {
     'amp_keytrack',
     'amp_random',
     'count',
+    'cutoff_chanaft',
+    'cutoff2_chanaft',
     'cutoff',
     'cutoff2',
     'delay',
@@ -495,6 +500,7 @@ PARSABLE_OPCODES = {
     'xfout_lovel',
 }
 OPCODE_ALIASES = {
+    'cutoff1_chanaft': 'cutoff_chanaft',
     'amp_attack': 'ampeg_attack',
     'amp_decay': 'ampeg_decay',
     'amp_delay': 'ampeg_delay',
@@ -568,6 +574,8 @@ AMBIGUOUS_OPCODES = {
     'seq_position',
 }
 CONDITIONAL_BINDING_OPCODES = {
+    'cutoff_chanaft',
+    'cutoff2_chanaft',
     'lochanaft',
     'hichanaft',
     'lopolyaft',

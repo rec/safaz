@@ -58,6 +58,7 @@ def read(
     pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     volume_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    filter_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
     eq_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     midi_binding: SfzMidiBindingRequest | None = None,
 ) -> SfzCompileResult:
@@ -116,6 +117,7 @@ def read(
         pitch_cc_response=pitch_cc_response,
         volume_cc_response=volume_cc_response,
         filter_cc_response=filter_cc_response,
+        filter_pressure_response=filter_pressure_response,
         eq_cc_response=eq_cc_response,
         midi_binding=midi_binding,
     )

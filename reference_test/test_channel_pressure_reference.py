@@ -129,6 +129,128 @@ def test_pressure_selects_layers_at_the_trigger_boundary(
         assets[asset.name] = soundfile.read(
             folder / asset.location.path, always_2d=True
         )[0]
+    reference = _render_pressure(probe, path, track)
+    assert [
+        np.max(np.abs(reference[window])) > 100 * harness.PCM_ERROR
+        for window in windows
+    ] == [window.start - 64 in expected for window in windows]
+    prepared = sample_instrument.prepare(document, assets)
+    for backend in ('numpy', 'native'):
+        audio = sample_instrument.OfflineSampler(prepared, backend).advance(
+            actions, 0, 2 * rate
+        )
+        soundfile.write(folder / f'{backend}.wav', audio, rate, subtype='FLOAT')
+        for window in windows:
+            np.testing.assert_allclose(
+                audio[window] * harness.MASTER_GAIN,
+                reference[window],
+                rtol=0,
+                atol=2 * harness.PCM_ERROR,
+            )
+
+
+@pytest.mark.parametrize(
+    ('filters', 'direction'),
+    [
+        ('cutoff=900 cutoff_chanaft=1200 fil_type=lpf_2p', 1),
+        (
+            'cutoff=9000 fil_type=lpf_2p '
+            'cutoff2=2200 cutoff2_chanaft=-1200 fil2_type=lpf_2p',
+            -1,
+        ),
+    ],
+    ids=['first-positive', 'second-negative'],
+)
+def test_channel_pressure_changes_live_cutoff(
+    filters: str,
+    direction: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    _, _, _, output = reference_paths
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Aftertouch requires the pinned sfizz pressure probe')
+    folder = output / f'pressure-cutoff-{direction}'
+    folder.mkdir()
+    rate = harness.RATE
+    sample = folder / 'tone.wav'
+    tone = 0.125 * np.sin(2 * np.pi * 1500 * np.arange(rate) / rate)
+    soundfile.write(
+        sample, np.column_stack([tone, np.zeros_like(tone)]), rate, subtype='PCM_16'
+    )
+    path = folder / 'instrument.sfz'
+    path.write_text(
+        '<control> set_cc7=127\n'
+        '<region> sample=tone.wav key=60 amp_veltrack=0 pitch_keytrack=0 '
+        'loop_mode=loop_continuous loop_start=0 loop_end=1023 ' + filters + '\n'
+    )
+    performance = mido.MidiFile(type=0, ticks_per_beat=960)
+    track = performance.add_track()
+    track.append(mido.MetaMessage('set_tempo', tempo=500_000))
+    track.append(mido.Message('note_on', note=60, velocity=127))
+    track.append(mido.Message('aftertouch', value=64, time=320))
+    track.append(mido.Message('aftertouch', value=127, time=320))
+    track.append(mido.Message('note_off', note=60, time=640))
+    midi_path = folder / 'performance.mid'
+    performance.save(midi_path)
+    compiled = read(
+        path,
+        filter_response='sfizz_rbj',
+        filter_pressure_response='portable_step',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert compiled.complete and compiled.instrument is not None, compiled.unimplemented
+    assert compiled.binding is not None
+    document = compiled.instrument
+    converter = MidiConverter(
+        source='pressure-cutoff', binding=compiled.binding, instrument=document
+    )
+    events = midi.read_midi(midi_path, converters=[converter]).parts['main']
+    actions = sample_instrument.prepare_trace(document.body, events, seed=0).actions
+    reference = _render_pressure(probe, path, track)
+    windows = [slice(start, start + 3200) for start in (2048, 10048, 18048)]
+    levels = [np.sqrt(np.mean(reference[w, 0] ** 2)) for w in windows]
+    assert all(
+        direction * (b - a) > 0.001 for a, b in zip(levels, levels[1:], strict=False)
+    ), levels
+    decoded = soundfile.read(sample, always_2d=True)[0]
+    definition = sample_instrument.prepare(document, {document.assets[0].name: decoded})
+    for backend in ('numpy', 'native'):
+        renderer = sample_instrument.OfflineSampler(definition, backend)
+        audio = renderer.advance(actions, 0, rate)
+        soundfile.write(folder / f'{backend}.wav', audio, rate, subtype='FLOAT')
+        for window, level in zip(windows, levels, strict=True):
+            assert np.sqrt(np.mean(audio[window, 0] ** 2)) * harness.MASTER_GAIN == (
+                pytest.approx(level, abs=2 * harness.PCM_ERROR)
+            )
+        renderer = sample_instrument.OfflineSampler(definition, backend)
+        split = 8021
+        first = renderer.advance([a for a in actions if a.tick < split], 0, split)
+        saved = sample_instrument.SamplerSnapshot.model_validate_json(
+            renderer.snapshot().model_dump_json()
+        )
+        renderer = sample_instrument.OfflineSampler(definition, backend)
+        renderer.restore(saved)
+        np.testing.assert_array_equal(
+            np.concatenate(
+                [
+                    first,
+                    renderer.advance(
+                        [a for a in actions if a.tick >= split], split, rate
+                    ),
+                ]
+            ),
+            audio,
+        )
+
+
+def _render_pressure(probe: str, path: Path, track: mido.MidiTrack) -> np.ndarray:
+    folder = path.parent
     direct_events = []
     tick = 0
     for message in track:
@@ -153,22 +275,6 @@ def test_pressure_selects_layers_at_the_trigger_boundary(
         timeout=120,
     )
     reference = np.fromfile(reference_path, dtype=np.float32).reshape(-1, 2)
-    assert reference.shape == (2 * rate, 2)
-    soundfile.write(folder / 'reference.wav', reference, rate, subtype='FLOAT')
-    assert [
-        np.max(np.abs(reference[window])) > 100 * harness.PCM_ERROR
-        for window in windows
-    ] == [window.start - 64 in expected for window in windows]
-    prepared = sample_instrument.prepare(document, assets)
-    for backend in ('numpy', 'native'):
-        audio = sample_instrument.OfflineSampler(prepared, backend).advance(
-            actions, 0, 2 * rate
-        )
-        soundfile.write(folder / f'{backend}.wav', audio, rate, subtype='FLOAT')
-        for window in windows:
-            np.testing.assert_allclose(
-                audio[window] * harness.MASTER_GAIN,
-                reference[window],
-                rtol=0,
-                atol=2 * harness.PCM_ERROR,
-            )
+    assert reference.shape == (2 * harness.RATE, 2)
+    soundfile.write(folder / 'reference.wav', reference, harness.RATE, subtype='FLOAT')
+    return reference

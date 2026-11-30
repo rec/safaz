@@ -59,10 +59,12 @@ claim support.
   and snapshot state. Channel pressure binds to a part control and supports
   note and profiled release selection. Polyphonic pressure uses the latest
   value for the triggering part and key, with the same release profiles.
-  Live aftertouch modulation and additional controller destinations need verified
-  endpoints, defaults and inheritance. Pinned sfizz interpolates channel and key
-  pressure over the events in each render block. The live profile still needs
-  a portable timing contract and render coverage for cutoff and LFO modulation.
+  The `portable_step` filter pressure profile matches held sfizz channel
+  pressure on both cutoffs and preserves state across render snapshots.
+  Matching sfizz's within-block pressure interpolation, polyphonic cutoff
+  modulation, and pressure-driven LFO frequency and depth remain open.
+  Additional controller destinations need verified endpoints, defaults
+  and inheritance.
   The deterministic legacy LFO waveforms
   and seeded random sample-and-hold have explicit profiles. Numbered LFOs
   now support fixed deterministic pitch, volume, and two-filter cutoff and

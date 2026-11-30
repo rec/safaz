@@ -2172,6 +2172,80 @@ def test_explicit_release_velocity_round_trips(trigger: str) -> None:
     assert restored.instrument.body == compiled.instrument.body
 
 
+def test_channel_pressure_cutoff_round_trips_both_filters() -> None:
+    source = (
+        '<group> cutoff_chanaft=2400 cutoff2_chanaft=-1200\n'
+        '<region> sample=audio/glass.wav cutoff=900 cutoff2=3600 '
+        'fil_type=lpf_2p fil2_type=lpf_2p cutoff1_chanaft=1200'
+    )
+    binding = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+    diagnosed = _compile(source, filter_response='sfizz_rbj', midi_binding=binding)
+    assert len(diagnosed.unimplemented) == 2
+    assert all('filter_pressure_response' in d.reason for d in diagnosed.unimplemented)
+    missing_binding = _compile(
+        source, filter_response='sfizz_rbj', filter_pressure_response='portable_step'
+    )
+    assert len(missing_binding.unimplemented) == 2
+    assert all(
+        'MIDI channel binding' in d.reason for d in missing_binding.unimplemented
+    )
+    result = _compile(
+        source,
+        filter_response='sfizz_rbj',
+        filter_pressure_response='portable_step',
+        midi_binding=binding,
+    )
+    assert (
+        result.complete and result.instrument is not None and result.binding is not None
+    )
+    assert result.binding.body.midi[0].channel_pressure == 'channel-pressure'
+    assert [
+        r.points[-1].amount
+        for r in result.instrument.body.slots[0].modulation.routes
+        if r.target.parameter == 'cutoff_hz'
+    ] == [2, 0.5]
+    assert not exporter.write(result.instrument).complete
+    exported = exporter.write(result.instrument, midi_binding=result.binding)
+    assert exported.complete, exported.unimplemented
+    restored = _compile(
+        exported.contents,
+        filter_response='sfizz_rbj',
+        filter_pressure_response='portable_step',
+        midi_binding=binding,
+    )
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body == result.instrument.body
+
+
+def test_channel_pressure_and_cc_share_the_cutoff_limit() -> None:
+    result = _compile(
+        '<region> sample=audio/glass.wav cutoff=4000 fil_type=lpf_2p '
+        'cutoff_oncc1=1200 cutoff_chanaft=2400',
+        filter_response='sfizz_rbj',
+        filter_cc_response='portable_ramp',
+        filter_pressure_response='portable_step',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert result.instrument is not None and result.binding is not None
+    assert result.binding.body.midi[0].channel_pressure is None
+    assert all(
+        r.target.parameter != 'cutoff_hz'
+        for r in result.instrument.body.slots[0].modulation.routes
+    )
+    assert {d.location.opcode for d in result.unimplemented} == {
+        'cutoff_oncc1',
+        'cutoff_chanaft',
+    }
+
+
 def _compile(
     text: str,
     filter_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
@@ -2184,6 +2258,7 @@ def _compile(
     pitch_lfo_response: LfoResponse = 'diagnose',
     amplitude_lfo_response: LfoResponse = 'diagnose',
     filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    filter_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
     midi_binding: SfzMidiBindingRequest | None = None,
     timed_choke_response: Literal['diagnose', 'portable_fade'] = 'diagnose',
     release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
@@ -2214,6 +2289,7 @@ def _compile(
         pitch_lfo_response=pitch_lfo_response,
         amplitude_lfo_response=amplitude_lfo_response,
         filter_cc_response=filter_cc_response,
+        filter_pressure_response=filter_pressure_response,
         midi_binding=midi_binding,
         timed_choke_response=timed_choke_response,
         release_key_response=release_key_response,

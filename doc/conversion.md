@@ -575,6 +575,16 @@ envelope, or LFO. If their combined range exceeds the verified bounds,
 safaz retains the static setting and diagnoses the affected routes.
 Export preserves the effective CC curve and ramp with a MIDI binding.
 
+`filter_pressure_response="portable_step"` maps `cutoff_chanaft` and
+`cutoff2_chanaft` with `filter_response="sfizz_rbj"` and the shared MIDI
+binding. The default pressure is zero. A value of 127 applies the full
+declared cutoff depth, from −12000 to 12000 cents, and intermediate
+values scale that depth linearly in cents. The routes multiply with
+other cutoff modifiers and share their bounds. The portable profile
+applies each change at its event frame. Pinned sfizz interpolates pressure
+within the render block. Held levels agree on both enge backends, and
+the MIDI binding lets export preserve the cutoff depths.
+
 ## Live CC layer crossfades
 
 `xfin_loccN`/`xfin_hiccN` and `xfout_loccN`/`xfout_hiccN` can

@@ -171,6 +171,7 @@ def write(
             victims,
             controllers,
             bend_control,
+            pressure_control,
             curves,
             cc_crossfade_response,
             sequence_counter,
@@ -311,7 +312,9 @@ def write(
             issues, 'midi_binding', bend_control, 'No region can export the MIDI bend'
         )
     if pressure_control is not None and not any(
-        line.startswith('lochanaft=') for region in regions for line in region
+        line.startswith(('lochanaft=', 'cutoff_chanaft=', 'cutoff2_chanaft='))
+        for region in regions
+        for line in region
     ):
         _issue(
             issues,
@@ -406,6 +409,7 @@ def _region(
     victims: dict[str, ChokeTarget],
     controllers: dict[str, int],
     bend_control: str | None,
+    pressure_control: str | None,
     curves: dict[tuple[float, ...], int],
     cc_crossfade_response: CcCrossfadeResponse,
     sequence_counter: Literal['reject', 'all_note_ons'],
@@ -472,6 +476,7 @@ def _region(
             path,
             controllers,
             bend_control,
+            pressure_control,
             cc_crossfade_response,
             issues,
         )
@@ -522,7 +527,7 @@ def _region(
     envelopes, envelope_routes = _envelope_opcodes(document, slot, path, issues)
     opcodes.extend(envelopes)
     filters, filter_routes, generators = _filter_opcodes(
-        document, slot, path, issues, controllers, curves
+        document, slot, path, issues, controllers, curves, pressure_control
     )
     opcodes.extend(o for o in filters if o not in envelopes)
     equalizer, eq_routes, eq_generators = _eq_opcodes(
@@ -556,6 +561,7 @@ def _diagnose_omitted_slot(
     path: str,
     controllers: dict[str, int],
     bend_control: str | None,
+    pressure_control: str | None,
     cc_crossfade_response: CcCrossfadeResponse,
     issues: list[UnimplementedFeature],
 ) -> None:
@@ -584,7 +590,7 @@ def _diagnose_omitted_slot(
     )
     _, envelope_routes = _envelope_opcodes(document, slot, path, issues)
     _, filter_routes, generators = _filter_opcodes(
-        document, slot, path, issues, controllers, {}
+        document, slot, path, issues, controllers, {}, pressure_control
     )
     generators.update(eq_generators)
     _modulation_opcodes(
@@ -1778,6 +1784,7 @@ def _filter_opcodes(
     issues: list[UnimplementedFeature],
     controllers: dict[str, int],
     curves: dict[tuple[float, ...], int],
+    pressure_control: str | None = None,
 ) -> tuple[list[Opcode], list[modulation.Route], set[str]]:
     local = slot.processing
     common = document.body.settings.processing
@@ -1848,6 +1855,7 @@ def _filter_opcodes(
                     controllers,
                     curves,
                     resonance=resonance,
+                    pressure_control=pressure_control,
                 )
                 values.update(tracking)
                 exported_routes.extend(routes)
@@ -1868,6 +1876,7 @@ def _filter_modulation_opcodes(
     curves: dict[tuple[float, ...], int],
     *,
     resonance: bool,
+    pressure_control: str | None,
 ) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
     target = modulation.Target(
         name=f'filter-{filter.name}', parameter='q' if resonance else 'cutoff_hz'
@@ -1920,6 +1929,13 @@ def _filter_modulation_opcodes(
                 return {}, [], set()
             values.update(cc)
             kind = route.source
+        elif (
+            not resonance
+            and (depth := _filter_pressure_depth(slot, route, pressure_control))
+            is not None
+        ):
+            values[f'{destination}_chanaft'] = _number_text(depth)
+            kind = 'pressure'
         elif resonance:
             return {}, [], set()
         elif _filter_exponential_route(route):
@@ -1957,6 +1973,7 @@ def _filter_modulation_opcodes(
         'lfo',
         *(k for k in bounds if k.startswith('numbered-lfo-')),
         *(k for k in bounds if k.startswith(f'{destination}-cc-')),
+        'pressure',
         *(k for k in bounds if k.startswith('flex-envelope-')),
     ):
         if kind in bounds:
@@ -1977,6 +1994,33 @@ def _filter_modulation_opcodes(
         return {}, [], set()
     curves.update(pending_curves)
     return values, routes, generators
+
+
+def _filter_pressure_depth(
+    slot: SampleSlot, route: modulation.Route, pressure_control: str | None
+) -> float | None:
+    if (
+        pressure_control is None
+        or processing.ControlBinding(name=route.source, control=pressure_control)
+        not in slot.bindings
+        or modulation.Source(name=route.source, scope='part', minimum=0, maximum=1)
+        not in slot.modulation.sources
+        or route.operation != modulation.Operation.multiply
+        or route.unit != modulation.Unit.ratio
+        or route.interpolation != modulation.Interpolation.exponential
+        or len(route.points) != 2
+    ):
+        return None
+    return next(
+        (
+            d
+            for d in _ratio_amount_candidates(route.points[-1].amount, 2, 1200)
+            if d
+            and -12000 <= d <= 12000
+            and controller_points(d, 0, ratio=(2, 1200)) == route.points
+        ),
+        None,
+    )
 
 
 def _filter_key_tracking(

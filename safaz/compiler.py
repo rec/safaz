@@ -129,6 +129,7 @@ def compile_instrument(
     pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     volume_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    filter_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
     eq_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     midi_binding: SfzMidiBindingRequest | None = None,
 ) -> SfzCompileResult:
@@ -201,6 +202,10 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ volume CC response: {volume_cc_response}')
     if filter_cc_response not in ('diagnose', 'portable_ramp'):
         raise ValueError(f'Unknown SFZ filter CC response: {filter_cc_response}')
+    if filter_pressure_response not in ('diagnose', 'portable_step'):
+        raise ValueError(
+            f'Unknown SFZ filter pressure response: {filter_pressure_response}'
+        )
     if eq_cc_response not in ('diagnose', 'portable_ramp'):
         raise ValueError(f'Unknown SFZ EQ CC response: {eq_cc_response}')
     paths = sample_paths(source)
@@ -341,6 +346,7 @@ def compile_instrument(
                 variation_response,
                 cc_crossfade_response,
                 live_cc_responses,
+                filter_pressure_response,
                 custom_curves,
             )
         ) is not None:
@@ -373,6 +379,10 @@ def compile_instrument(
     has_bend = any(b.name == 'pitch-bend' for s in slots for b in s.bindings)
     has_pressure = any(
         c.control == 'channel-pressure' for s in slots for c in s.control_conditions
+    ) or any(
+        isinstance(b, processing.ControlBinding) and b.control == 'channel-pressure'
+        for s in slots
+        for b in s.bindings
     )
     has_key_pressure = any(s.key_pressure is not None for s in slots)
     if (has_bend or has_pressure or has_key_pressure) and binding is not None:
@@ -945,6 +955,7 @@ def _slot(
     variation_response: Literal['diagnose', 'portable_seeded'],
     cc_crossfade_response: CcCrossfadeResponse,
     live_cc_responses: dict[str, Literal['diagnose', 'portable_ramp']],
+    filter_pressure_response: Literal['diagnose', 'portable_step'],
     custom_curves: dict[int, list[float] | None],
 ) -> tuple[SampleSlot, playback.Slice, tuple[str, selection.Choke] | None] | None:
     control_trigger = None
@@ -1253,6 +1264,49 @@ def _slot(
         {f.name for f in filters},
         unimplemented,
     )
+    for number in (1, 2):
+        target = 'cutoff' if number == 1 else 'cutoff2'
+        opcode = f'{target}_chanaft'
+        if (declaration := declarations.get(opcode)) is None:
+            continue
+        filter_name = f'sfz-filter-{number}'
+        depth = _number(declaration.value, opcode)
+        reason = None
+        if filter_pressure_response == 'diagnose':
+            reason = (
+                'SFZ filter pressure requires filter_pressure_response="portable_step"'
+            )
+        elif not midi_available:
+            reason = (
+                'SFZ filter pressure requires a shared MIDI channel binding request'
+            )
+        elif control_trigger is not None:
+            reason = 'SFZ filter pressure requires a note or release region'
+        elif not any(f.name == filter_name for f in filters):
+            reason = 'SFZ filter pressure requires a supported static filter'
+        elif not -12000 <= depth <= 12000:
+            reason = 'SFZ filter pressure depth must be between -12000 and 12000 cents'
+        if reason is not None:
+            _add_unimplemented(unimplemented, declaration, reason)
+        elif depth:
+            name = f'{target}-channel-pressure'
+            controller_routes.append(
+                (
+                    declaration,
+                    modulation.Route(
+                        name=name,
+                        source=name,
+                        target=modulation.Target(
+                            name=f'filter-{filter_name}', parameter='cutoff_hz'
+                        ),
+                        operation=modulation.Operation.multiply,
+                        unit=modulation.Unit.ratio,
+                        points=controller_points(depth, 0, ratio=(2, 1200)),
+                        interpolation=modulation.Interpolation.exponential,
+                    ),
+                    processing.ControlBinding(name=name, control='channel-pressure'),
+                )
+            )
     ordinary_attack = (
         control_trigger is None and values.get('trigger', 'attack') == 'attack'
     )
