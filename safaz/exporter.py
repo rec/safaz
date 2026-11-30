@@ -2757,7 +2757,8 @@ def _lfo_beat_export(slot: SampleSlot) -> tuple[SampleSlot, dict[str, Opcode]]:
         routes = [r for r in slot.modulation.routes if r.source == reference]
         if not routes or any(
             r.target.name != 'processing'
-            or r.target.parameter not in ('tuning_cents', 'amplitude')
+            or r.target.parameter
+            not in ('tuning_cents', 'amplitude', 'pan', 'stereo_balance')
             or r.target.parameter == 'amplitude'
             and r.interpolation != modulation.Interpolation.exponential
             for r in routes

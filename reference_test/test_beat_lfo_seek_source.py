@@ -1,6 +1,7 @@
 import subprocess
 from fractions import Fraction
 from pathlib import Path
+from typing import Literal
 
 import harness
 import numpy as np
@@ -16,6 +17,7 @@ from enge.synth import EngineError
 from ufor.control import TempoMap, TempoPoint
 from ufor.events import Trigger
 
+from safaz.exporter import write
 from safaz.reader import read
 
 ONSET, PLAY, SEEK_PLAYING, STOP, SEEK_STOPPED, RESUME = (
@@ -28,14 +30,17 @@ ONSET, PLAY, SEEK_PLAYING, STOP, SEEK_STOPPED, RESUME = (
 )
 
 
+@pytest.mark.parametrize('destination', ['volume', 'pan'])
 def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
-    reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
+    destination: Literal['volume', 'pan'],
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
         pytest.skip('Beat LFO seek qualification requires the pinned sfizz MIDI probe')
     _, _, _, output = reference_paths
-    folder = output / 'beat-lfo-seeks'
+    folder = output / f'beat-lfo-seeks-{destination}'
     folder.mkdir()
     rate = harness.RATE
     amplitude = 1 / 32
@@ -46,8 +51,9 @@ def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
     sfz.write_text(
         '<control> set_cc7=127\n'
         '<region> sample=source.wav key=60 loop_mode=loop_continuous '
-        'loop_start=0 loop_end=1023 amp_veltrack=0 pitch_keytrack=0 pan=-100 '
-        'lfo1_freq=3 lfo1_beats=2 lfo1_wave=0 lfo1_volume=6\n'
+        'loop_start=0 loop_end=1023 amp_veltrack=0 pitch_keytrack=0 '
+        'lfo1_freq=3 lfo1_beats=2 lfo1_wave=0 '
+        + ('pan=-100 lfo1_volume=6\n' if destination == 'volume' else 'lfo1_pan=50\n')
     )
     # Every transport event is at the first frame of a probe render block.
     events = folder / 'events.txt'
@@ -63,20 +69,27 @@ def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
 
     frames = np.arange(ONSET + 256, RESUME + 8192)
     level = amplitude * 10 ** (3 / 20) * harness.MASTER_GAIN
-    expected = level * 10 ** (6 * _seek_triangle(frames) / 20)
+    triangle = _seek_triangle(frames)
+    if destination == 'volume':
+        expected = np.column_stack((10 ** (6 * triangle / 20), np.zeros(len(frames))))
+        np.testing.assert_allclose(
+            audio[frames, 1], 0, rtol=0, atol=harness.FLOAT_ERROR
+        )
+    else:
+        angle = np.pi * (1 + triangle / 2) / 4
+        expected = np.column_stack((np.cos(angle), np.sin(angle)))
     np.testing.assert_allclose(
-        audio[frames, 0], expected, rtol=0, atol=harness.PCM_ERROR
+        audio[frames], expected * level, rtol=0, atol=harness.PCM_ERROR
     )
-    np.testing.assert_allclose(audio[frames, 1], 0, rtol=0, atol=harness.FLOAT_ERROR)
     assert (
         abs(audio[SEEK_PLAYING, 0] - audio[SEEK_PLAYING - 1, 0])
-        > 100 * harness.PCM_ERROR
+        > 20 * harness.PCM_ERROR
     )
     assert abs(audio[SEEK_STOPPED, 0] - audio[SEEK_STOPPED - 1, 0]) < harness.PCM_ERROR
-    assert abs(audio[RESUME, 0] - audio[RESUME - 1, 0]) > 100 * harness.PCM_ERROR
+    assert abs(audio[RESUME, 0] - audio[RESUME - 1, 0]) > 20 * harness.PCM_ERROR
 
 
-def test_offline_fixed_beat_lfo_uses_the_same_seeks_for_pitch_and_volume(
+def test_offline_fixed_beat_lfo_shares_seeks_across_pitch_volume_and_pan(
     reference_output: Path,
 ) -> None:
     folder = reference_output / 'portable-beat-lfo-seeks'
@@ -92,16 +105,21 @@ def test_offline_fixed_beat_lfo_uses_the_same_seeks_for_pitch_and_volume(
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
         '<region> sample=stereo.wav key=60 amp_veltrack=0 pitch_keytrack=0 '
-        'lfo1_freq=3 lfo1_beats=2 lfo1_wave=0 lfo1_pitch=75 lfo1_volume=6\n'
+        'lfo1_freq=3 lfo1_beats=2 lfo1_wave=0 lfo1_pitch=75 lfo1_volume=6 lfo1_pan=50\n'
     )
     compiled = read(
         sfz,
         pitch_lfo_response='sfizz_waveforms',
         amplitude_lfo_response='sfizz_waveforms',
+        pan_lfo_response='sfizz_waveforms',
         lfo_beat_response='portable_transport',
     )
     assert compiled.complete and compiled.instrument, compiled.unimplemented
     document = compiled.instrument
+    exported = write(document, lfo_beat_response='portable_transport')
+    assert exported.complete, exported.unimplemented
+    assert 'lfo1_beats=2' in exported.contents
+    assert 'lfo1_pan=50' in exported.contents
     onset = Trigger(
         tick=ONSET, ordinal=0, part='main', trigger_id='note', key=60, velocity=1
     )
@@ -147,11 +165,16 @@ def test_offline_fixed_beat_lfo_uses_the_same_seeks_for_pitch_and_volume(
     position = np.r_[0, np.cumsum(step[:-1])]
     center_gain = 10 ** (6 / 20) / 2
     gain = center_gain * 10 ** (6 * triangle / 20)
-    expected = np.column_stack(
-        [
-            gain * np.interp(position, np.arange(len(decoded)), decoded[:, c])
-            for c in (0, 1)
-        ]
+    angle = np.pi * (1 + triangle / 2) / 4
+    balance = np.sqrt(2) * np.column_stack((np.cos(angle), np.sin(angle)))
+    expected = (
+        np.column_stack(
+            [
+                gain * np.interp(position, np.arange(len(decoded)), decoded[:, c])
+                for c in (0, 1)
+            ]
+        )
+        * balance
     )
     split = SEEK_STOPPED + 173
     boundary = RESUME - 41

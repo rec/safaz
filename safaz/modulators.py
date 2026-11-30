@@ -392,7 +392,7 @@ def _fixed_beat_rate(
         return None
     unsupported = []
     for name, declaration in group.items():
-        if name in ('beats', 'freq', 'wave', 'phase', 'pitch', 'volume'):
+        if name in ('beats', 'freq', 'wave', 'phase', 'pitch', 'volume', 'pan'):
             continue
         if name in ('delay', 'fade'):
             try:
@@ -406,7 +406,7 @@ def _fixed_beat_rate(
             _add_unimplemented(
                 unimplemented,
                 declaration,
-                'SFZ beat LFO supports only fixed pitch and volume on one untimed wave',
+                'SFZ beat LFO supports fixed pitch, volume and pan on one untimed wave',
             )
         return None
     wave = group.get('wave')
