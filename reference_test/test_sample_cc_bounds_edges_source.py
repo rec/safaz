@@ -128,14 +128,17 @@ def _render_portable_choke(
 
 
 @pytest.mark.parametrize(
-    'end_depth',
+    ('initial_offset', 'end_depth', 'release'),
     [
-        pytest.param(-1536, id='end-before-loop-start'),
-        pytest.param(-1024, id='end-inside-loop'),
+        pytest.param(0, -1536, False, id='end-before-loop-start'),
+        pytest.param(0, -1024, False, id='end-inside-loop'),
+        pytest.param(128, -1984, True, id='end-before-offset-through-release'),
     ],
 )
 def test_controller_sample_end_keeps_the_authored_continuous_loop(
+    initial_offset: int,
     end_depth: int,
+    release: bool,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -155,23 +158,36 @@ def test_controller_sample_end_keeps_the_authored_continuous_loop(
         '<control> set_cc7=127\n'
         '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
         'loop_mode=loop_continuous loop_start=768 loop_end=1279 '
-        f'end=2047 end_oncc21={end_depth}\n'
+        f'offset={initial_offset} end=2047 end_oncc21={end_depth} ampeg_release=0.1\n'
     )
-    original = _render(probe, sfz, '256 n 60 127\n', 'full')
-    shortened = _render(probe, sfz, '0 c 21 127\n256 n 60 127\n', 'shortened')
+    events = '256 n 60 127\n' + ('2304 f 60 0\n' if release else '')
+    original = _render(probe, sfz, events, 'full')
+    shortened = _render(probe, sfz, f'0 c 21 127\n{events}', 'shortened')
     np.testing.assert_array_equal(shortened, original)
     gain = (10 ** (6 / 20) / 2) * harness.MASTER_GAIN
     # Review the second traversal. Stay clear of the 1 ms crossfade at wrap.
-    for window, marker in (
-        (slice(1616, 1680), (0, 0.125)),
-        (slice(1872, 1936), (0.25, 0.125)),
+    for frame, marker in (
+        (1616 - initial_offset, (0, 0.125)),
+        (1872 - initial_offset, (0.25, 0.125)),
     ):
+        held = np.mean(shortened[frame : frame + 64], axis=0)
         np.testing.assert_allclose(
-            np.mean(shortened[window], axis=0),
+            held,
             np.asarray(marker) * gain,
             rtol=0,
             atol=harness.PCM_ERROR,
         )
+        if release:
+            # Two wraps later both loop markers still sound under the release
+            # envelope, despite the adjusted end preceding the initial offset.
+            after_release = frame + 1024
+            left, right = shortened[after_release : after_release + 64].T
+            assert 0 < np.min(right) <= np.max(right) < held[1]
+            np.testing.assert_allclose(
+                left / right, held[0] / held[1], rtol=0, atol=1e-6
+            )
+    if release:
+        assert np.max(np.abs(shortened[8000:8256])) < harness.PCM_ERROR
 
 
 def _render(probe: str, sfz: Path, event_text: str, name: str) -> np.ndarray:
