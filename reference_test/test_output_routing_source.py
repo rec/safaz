@@ -132,6 +132,60 @@ def test_sfizz_routes_dry_voices_to_inherited_stereo_pairs(
             )
 
 
+def test_sfizz_live_mono_pan_stays_within_the_selected_auxiliary_pair(
+    reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Live output panning requires the pinned sfizz MIDI probe')
+    _, _, _, output = reference_paths
+    folder = output / 'auxiliary-mono-cc-pan'
+    folder.mkdir()
+
+    amplitude = 1 / 32
+    soundfile.write(
+        folder / 'source.wav',
+        np.full(harness.RATE, amplitude),
+        harness.RATE,
+        subtype='PCM_16',
+    )
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127 set_cc1=0\n'
+        '<global> sample=source.wav loop_mode=one_shot amp_veltrack=0 '
+        'pitch_keytrack=0\n'
+        '<region> key=60 output=0 pan=-100\n'
+        '<region> key=61 output=1 pan=-100 pan_oncc1=200 pan_smoothcc1=8\n'
+    )
+    # Keep all observations within the probe's preloaded source frames.
+    onset, right, left = 512, 2560, 5120
+    events = folder / 'events.txt'
+    events.write_text(
+        f'{onset} n 60 127\n{onset} n 61 127\n{right} c 1 127\n{left} c 1 0\n'
+    )
+    audio = _render(probe, sfz, events, 4)
+    level = amplitude * 10 ** (3 / 20) * harness.MASTER_GAIN
+    for start, gains in (
+        (onset + 1024, [1, 0, 1, 0]),
+        (right + 2048, [1, 0, 0, 1]),
+        (left + 2048, [1, 0, 1, 0]),
+    ):
+        np.testing.assert_allclose(
+            audio[start : start + 256],
+            np.broadcast_to(level * np.asarray(gains), (256, 4)),
+            rtol=0,
+            atol=2 * harness.PCM_ERROR,
+        )
+    active_main = audio[onset + 1024 : left + 2304, :2]
+    np.testing.assert_allclose(
+        active_main,
+        np.broadcast_to(active_main[0], active_main.shape),
+        rtol=0,
+        atol=harness.FLOAT_ERROR,
+    )
+    assert np.any(np.min(audio[right : right + 1024, 2:], axis=1) > level / 10)
+
+
 def _render(probe: str, sfz: Path, events: Path, channels: int) -> np.ndarray:
     raw = sfz.parent / f'output-{channels}.f32'
     command = [probe, str(sfz), str(events), str(raw)]
