@@ -380,6 +380,72 @@ def test_pitch_and_filter_lfo_pressure_rates_round_trip(
 
 
 @pytest.mark.parametrize(
+    ('prefix', 'name', 'target', 'setup'),
+    [
+        ('pitchlfo', 'pitch-lfo', 'tuning_cents', ''),
+        ('fillfo', 'filter-lfo', 'cutoff_hz', 'cutoff=2500 fil_type=lpf_2p'),
+    ],
+)
+@pytest.mark.parametrize(('base', 'amount'), [(0, 600), (-200, -400)])
+@pytest.mark.parametrize('control', ['_oncc10', 'polyaft'])
+def test_legacy_pitch_and_filter_depth_controls_round_trip(
+    prefix: str,
+    name: str,
+    target: str,
+    setup: str,
+    base: int,
+    amount: int,
+    control: str,
+) -> None:
+    result = _compile(
+        f'<region> sample=a.wav {prefix}_wave=0 {prefix}_freq_oncc20=12 '
+        f'{prefix}_depth{control}={amount} {setup}'
+        + (f' {prefix}_depth={base}' if base else ''),
+        profile='portable_step',
+        depth_profile='portable_step',
+    )
+    assert result.complete and result.instrument and result.binding, (
+        result.unimplemented
+    )
+    slot = result.instrument.body.slots[0]
+    lfo = slot.envelfos[f'sfz-{name}']
+    assert isinstance(lfo, envelfo.LFO) and lfo.depth == abs(base) / 1024
+    assert any(
+        r.source == name and r.target.parameter == target
+        for r in slot.modulation.routes
+    )
+    output = exporter.write(
+        result.instrument,
+        midi_binding=result.binding,
+        lfo_rate_response='portable_step',
+        lfo_depth_response='portable_step',
+    )
+    assert output.complete, output.unimplemented
+    assert f'{prefix}_depth{control}={amount}' in output.contents
+    restored = _compile(
+        output.contents, profile='portable_step', depth_profile='portable_step'
+    )
+    assert restored.complete and restored.instrument and restored.binding
+    assert restored.instrument.body == result.instrument.body
+    assert restored.binding.body == result.binding.body
+
+
+def test_filter_lfo_depth_retains_located_diagnostics_for_out_of_range_cutoff() -> None:
+    result = _compile(
+        '<region> sample=a.wav cutoff=16000 fil_type=lpf_2p fillfo_wave=0 '
+        'fillfo_freq=12 fillfo_depth_oncc20=1200',
+        profile='diagnose',
+        depth_profile='portable_step',
+    )
+    assert not result.complete and result.instrument
+    assert result.unimplemented[0].location.opcode == 'fillfo_depth_oncc20'
+    assert 'unclamped filter range' in result.unimplemented[0].reason
+    slot = result.instrument.body.slots[0]
+    assert 'sfz-filter-lfo' not in slot.envelfos
+    assert not any(p.target.parameter == 'depth' for p in slot.modulation.parameters)
+
+
+@pytest.mark.parametrize(
     ('suffix', 'reason'),
     [
         ('amplfo_freqcc20=-13', 'negative'),

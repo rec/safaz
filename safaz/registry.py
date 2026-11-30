@@ -102,14 +102,12 @@ def lfo_parameter_control(name: str) -> tuple[str, str, str, LfoControlInput] | 
     """Identify supported LFO controls, including legacy aliases and pressure."""
     if match := LEGACY_LFO_PRESSURE.fullmatch(name):
         prefix, field, pressure = match.groups()
-        if field == 'freq' or prefix == 'amplfo':
-            return (
-                prefix,
-                field,
-                'amount',
-                'chanaft' if pressure == 'chanaft' else 'polyaft',
-            )
-        return None
+        return (
+            prefix,
+            field,
+            'amount',
+            'chanaft' if pressure == 'chanaft' else 'polyaft',
+        )
     if match := LFO_PARAMETER_CC.fullmatch(name):
         prefix, field, kind, controller = match.groups()
     elif match := LEGACY_LFO_PARAMETER_ALIAS.fullmatch(name):
@@ -117,7 +115,7 @@ def lfo_parameter_control(name: str) -> tuple[str, str, str, LfoControlInput] | 
         kind = 'oncc'
     else:
         return None
-    if field == 'freq' or prefix == 'amplfo':
+    if field == 'freq' or not prefix.startswith('lfo'):
         return prefix, field, 'amount' if kind == 'oncc' else kind, int(controller)
     return None
 
@@ -308,12 +306,11 @@ def support_table() -> str:
         'and event-timed steps. Export with the same profile preserves the rate '
         'routes. Pinned sfizz interpolates controls within its render block.',
         '',
-        '`lfo_depth_response="portable_step"` maps plain `amplfo_depth_onccK` '
-        'and legacy `amplfo_depthccK`, `amplfo_depthchanaft`, and '
-        '`amplfo_depthpolyaft` for a single zero-centered wave, without '
-        'delay or fade. It applies additive event-timed dB changes within '
-        'one side of zero, including a zero base depth, and exports the '
-        'same dB amounts.',
+        '`lfo_depth_response="portable_step"` maps legacy depth CCs and '
+        'pressure for `amplfo`, `pitchlfo`, and `fillfo` with a single '
+        'zero-centered wave without delay or fade. It applies additive '
+        'event-timed dB or cents changes on one side of zero, including '
+        'a zero base depth. First-filter cutoff keeps the verified bounds.',
         '',
         'Pitch bend requires an explicit MIDI binding and '
         '`pitch_bend_response="sfizz_symmetric"`. `bend_up` and `bend_down` '

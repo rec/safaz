@@ -67,12 +67,12 @@ from .modulators import (
     accepted_lfo,
     additive_bounds,
     additive_parameter,
-    amplfo_depth_modulation,
-    amplfo_gain_route,
     amplitude_parameter,
     cc_fade_points,
     controller_points,
     legacy_lfo_can_start_from_zero,
+    legacy_lfo_depth_modulation,
+    legacy_lfo_depth_route,
     lfo_rate_controls,
     lfo_rate_modulation,
     numbered_lfos,
@@ -1477,6 +1477,10 @@ def _slot(
     rate_controls = lfo_rate_controls(
         region.opcodes, lfo_rate_response, midi_available, output_rate, unimplemented
     )
+    depth_controls: dict[str, list[ParsedOpcode]] = {}
+    for declaration in region.opcodes:
+        if (m := lfo_parameter_control(declaration.opcode)) and m[1] == 'depth':
+            depth_controls.setdefault(m[0], []).append(declaration)
     numbered = numbered_lfos(
         region.opcodes,
         pitch_lfo_response,
@@ -1715,6 +1719,49 @@ def _slot(
     filter_wave = selected_wave(
         declarations, 'fillfo', filter_lfo_response, unimplemented
     )
+    fillfo_controls = depth_controls.get('fillfo', [])
+    legacy_filter = (
+        _filter_lfo_modulation(
+            values,
+            declarations,
+            next((f for f in filters if f.name == 'sfz-filter-1'), None),
+            cutoff_limit(output_rate),
+            control_trigger is not None,
+            filter_lfo_response,
+            unimplemented,
+            allow_zero_rate=legacy_lfo_can_start_from_zero(
+                'fillfo', filter_wave, rate_controls, values
+            ),
+            allow_zero_depth=bool(fillfo_controls)
+            and lfo_depth_response == 'portable_step',
+        )
+        if filter_wave is not None
+        else None
+    )
+    filter_oscillator = (
+        waveform_lfo(values, 'fillfo', output_rate, filter_wave)
+        if filter_wave is not None and legacy_filter is not None
+        else None
+    )
+    filter_depth = (
+        _number(values.get('fillfo_depth', '0'), 'fillfo_depth')
+        if filter_oscillator is not None
+        else 0
+    )
+    live_filter = legacy_lfo_depth_modulation(
+        'fillfo',
+        fillfo_controls,
+        filter_oscillator,
+        filter_depth,
+        lfo_depth_response,
+        midi_available,
+        output_rate,
+        unimplemented,
+    )
+    if live_filter is not None:
+        legacy_filter = legacy_lfo_depth_route('fillfo', live_filter[0])
+    elif not filter_depth:
+        legacy_filter = None
     numbered_filters: dict[str, tuple[ParsedOpcode, modulation.Route]] = {}
     for number, extent, depths, _ in numbered:
         for field, filter_index in (
@@ -1781,14 +1828,11 @@ def _slot(
         mapping,
         output_rate,
         control_trigger is not None,
-        filter_lfo_response,
-        filter_wave,
+        legacy_filter,
         envelope,
         filter_modulators,
         unimplemented,
-        allow_zero_lfo_rate=legacy_lfo_can_start_from_zero(
-            'fillfo', filter_wave, rate_controls, values
-        ),
+        live_depth_declarations=fillfo_controls if live_filter is not None else [],
     )
     parameters.extend(filter_parameters)
     if envelope_routes := [r for r in filter_routes if r.source == 'filter-envelope']:
@@ -1808,8 +1852,18 @@ def _slot(
         )
         routes.extend(envelope_routes)
     if lfo_routes := [r for r in filter_routes if r.source == 'filter-lfo']:
-        assert filter_wave is not None
-        oscillator = waveform_lfo(values, 'fillfo', output_rate, filter_wave)
+        assert filter_oscillator is not None
+        oscillator = filter_oscillator
+        if live_filter is not None:
+            _, live_modulation, live_bindings = live_filter
+            assert isinstance(oscillator, envelfo.LFO)
+            oscillator = oscillator.model_copy(
+                update={'depth': live_modulation.parameters[0].default}
+            )
+            sources.extend(live_modulation.sources)
+            routes.extend(live_modulation.routes)
+            parameters.extend(live_modulation.parameters)
+            bindings.extend(live_bindings)
         generators['sfz-filter-lfo'] = oscillator
         # The two correlated triangles in the parabolic patch have a conservative bound.
         extent = 2 if filter_wave == 1 else 1
@@ -1865,16 +1919,12 @@ def _slot(
             )
             routes.append(route)
         bindings.append(processing.EventBinding(name='key', kind='key'))
-    has_depth_cc = any(
-        m[:2] == ('amplfo', 'depth')
-        for d in region.opcodes
-        if (m := lfo_parameter_control(d.opcode))
-    )
     for prefix, source, response, limit in (
         ('pitchlfo', 'pitch-lfo', pitch_lfo_response, 1200),
         ('amplfo', 'amplitude-lfo', amplitude_lfo_response, 10),
     ):
         amplitude = prefix == 'amplfo'
+        live_depth_controls = depth_controls.get(prefix, [])
         wave = selected_wave(declarations, prefix, response, unimplemented)
         admitted = wave is not None and accepted_lfo(
             values,
@@ -1884,8 +1934,7 @@ def _slot(
             limit,
             control_trigger is not None,
             unimplemented,
-            allow_zero_depth=amplitude
-            and has_depth_cc
+            allow_zero_depth=bool(live_depth_controls)
             and lfo_depth_response == 'portable_step',
             allow_zero_rate=legacy_lfo_can_start_from_zero(
                 prefix, wave, rate_controls, values
@@ -1899,16 +1948,15 @@ def _slot(
         depth = (
             float(values.get(f'{prefix}_depth', '0')) if oscillator is not None else 0
         )
-        if amplitude and (
-            live := amplfo_depth_modulation(
-                region.opcodes,
-                oscillator,
-                depth,
-                lfo_depth_response,
-                midi_available,
-                output_rate,
-                unimplemented,
-            )
+        if live := legacy_lfo_depth_modulation(
+            prefix,
+            live_depth_controls,
+            oscillator,
+            depth,
+            lfo_depth_response,
+            midi_available,
+            output_rate,
+            unimplemented,
         ):
             assert isinstance(oscillator, envelfo.LFO)
             depth, live_modulation, live_bindings = live
@@ -1951,24 +1999,7 @@ def _slot(
                     default=1,
                 )
             )
-            routes.append(amplfo_gain_route(depth))
-            continue
-        routes.append(
-            modulation.Route(
-                name=source,
-                source=source,
-                target=modulation.Target(
-                    name='processing',
-                    parameter='tuning_cents',
-                ),
-                operation=modulation.Operation.add,
-                unit=modulation.Unit.cents,
-                points=[
-                    modulation.Point(input=-1, amount=-depth),
-                    modulation.Point(input=1, amount=depth),
-                ],
-            )
-        )
+        routes.append(legacy_lfo_depth_route(prefix, depth))
     gain_modulated = False
     for number, extent, depths, oscillator in numbered:
         source = f'numbered-lfo-{number}'
@@ -2832,13 +2863,12 @@ def _filter_tracking_modulation(
     mapping: playback.Mapping,
     output_rate: float,
     control_triggered: bool,
-    filter_lfo_response: FilterLfoResponse,
-    filter_wave: int | None,
+    legacy_lfo: modulation.Route | None,
     envelope: envelfo.Envelope | None,
     filter_modulators: dict[str, tuple[ParsedOpcode, modulation.Route]],
     unimplemented: list[UnimplementedFeature],
     *,
-    allow_zero_lfo_rate: bool,
+    live_depth_declarations: list[ParsedOpcode],
 ) -> tuple[list[modulation.Parameter], list[modulation.Route]]:
     parameters: list[modulation.Parameter] = []
     routes: list[modulation.Route] = []
@@ -2951,23 +2981,8 @@ def _filter_tracking_modulation(
                         ],
                     )
                 )
-            if (
-                filter_wave is not None
-                and (
-                    lfo_route := _filter_lfo_modulation(
-                        values,
-                        declarations,
-                        filter,
-                        upper,
-                        control_triggered,
-                        filter_lfo_response,
-                        unimplemented,
-                        allow_zero_rate=allow_zero_lfo_rate,
-                    )
-                )
-                is not None
-            ):
-                candidates.append(lfo_route)
+            if legacy_lfo is not None:
+                candidates.append(legacy_lfo)
         if filter is None:
             continue
         extra = [
@@ -2998,17 +3013,22 @@ def _filter_tracking_modulation(
                         if route.source == 'filter-envelope'
                         else 'fillfo_depth'
                     )
-                    declaration = (
-                        filter_modulators[route.name][0]
-                        if route.name in filter_modulators
-                        else declarations[name]
+                    affected = (
+                        live_depth_declarations
+                        if route.source == 'filter-lfo' and live_depth_declarations
+                        else [
+                            filter_modulators[route.name][0]
+                            if route.name in filter_modulators
+                            else declarations[name]
+                        ]
                     )
-                    _add_unimplemented(
-                        unimplemented,
-                        declaration,
-                        f'Combined SFZ {label} modulation exceeds the verified '
-                        'unclamped filter range; retaining only the static filter',
-                    )
+                    for declaration in affected:
+                        _add_unimplemented(
+                            unimplemented,
+                            declaration,
+                            f'Combined SFZ {label} modulation exceeds the verified '
+                            'unclamped filter range; retaining only the static filter',
+                        )
                 continue
             parameters.append(
                 modulation.Parameter(
@@ -3034,6 +3054,7 @@ def _filter_lfo_modulation(
     unimplemented: list[UnimplementedFeature],
     *,
     allow_zero_rate: bool,
+    allow_zero_depth: bool,
 ) -> modulation.Route | None:
     settings = {
         n: _number(values.get(n, '0'), n)
@@ -3059,7 +3080,7 @@ def _filter_lfo_modulation(
             invalid = True
     if (
         invalid
-        or settings['fillfo_depth'] == 0
+        or (settings['fillfo_depth'] == 0 and not allow_zero_depth)
         or (settings['fillfo_freq'] == 0 and not allow_zero_rate)
     ):
         return None
@@ -3076,31 +3097,21 @@ def _filter_lfo_modulation(
             'to select its waveform'
         )
     if reason is not None:
-        _add_unimplemented(unimplemented, declarations['fillfo_depth'], reason)
+        if declaration := declarations.get('fillfo_depth'):
+            _add_unimplemented(unimplemented, declaration, reason)
         return None
     if filter is None:
         return None
     depth = settings['fillfo_depth']
-    points = [
-        modulation.Point(input=-1, amount=2 ** (-depth / 1200)),
-        modulation.Point(input=1, amount=2 ** (depth / 1200)),
-    ]
-    if any(not 1 <= filter.cutoff_hz * p.amount <= upper for p in points):
+    route = legacy_lfo_depth_route('fillfo', depth)
+    if any(not 1 <= filter.cutoff_hz * p.amount <= upper for p in route.points):
         _add_unimplemented(
             unimplemented,
             declarations['fillfo_depth'],
             'SFZ filter LFO cutoff exceeds the verified unclamped filter range',
         )
         return None
-    return modulation.Route(
-        name=f'lfo-{filter.name}-cutoff',
-        source='filter-lfo',
-        target=modulation.Target(name=f'filter-{filter.name}', parameter='cutoff_hz'),
-        operation=modulation.Operation.multiply,
-        unit=modulation.Unit.ratio,
-        points=points,
-        interpolation=modulation.Interpolation.exponential,
-    )
+    return route
 
 
 def _control_trigger(

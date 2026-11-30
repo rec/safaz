@@ -52,6 +52,8 @@ LEGACY_LFO_SOURCES = {
 AMPLFO_REFERENCE = 'sfz-amplitude-lfo'
 # The next power of two produces nonfinite binary64 gain endpoints.
 AMPLFO_DEPTH_SCALE_LIMIT = 4096
+# The next power of two produces nonfinite cents-to-ratio endpoints.
+PITCH_FILTER_DEPTH_SCALE_LIMIT = 2**20
 
 
 def selected_wave(
@@ -409,11 +411,18 @@ def lfo_rate_modulation(
     ), bindings
 
 
-def amplfo_depth_scale(base: float, amounts: list[float]) -> float | None:
+def legacy_lfo_depth_scale(
+    prefix: str, base: float, amounts: list[float]
+) -> float | None:
     low = base + sum(min(0, a) for a in amounts)
     high = base + sum(max(0, a) for a in amounts)
     extent = max(abs(low), abs(high))
-    if low < 0 < high or not 0 < extent <= AMPLFO_DEPTH_SCALE_LIMIT:
+    limit = (
+        AMPLFO_DEPTH_SCALE_LIMIT
+        if prefix == 'amplfo'
+        else PITCH_FILTER_DEPTH_SCALE_LIMIT
+    )
+    if low < 0 < high or not 0 < extent <= limit:
         return None
     # A power of two preserves authored binary float amounts across normalization.
     fraction, exponent = frexp(extent)
@@ -421,22 +430,41 @@ def amplfo_depth_scale(base: float, amounts: list[float]) -> float | None:
     return copysign(2.0 ** max(0, exponent), low or high)
 
 
-def amplfo_gain_route(depth: float) -> modulation.Route:
+def legacy_lfo_depth_route(prefix: str, depth: float) -> modulation.Route:
+    source = LEGACY_LFO_SOURCES[prefix]
+    if prefix == 'pitchlfo':
+        return modulation.Route(
+            name=source,
+            source=source,
+            target=modulation.Target(name='processing', parameter='tuning_cents'),
+            operation=modulation.Operation.add,
+            unit=modulation.Unit.cents,
+            points=[
+                modulation.Point(input=-1, amount=-depth),
+                modulation.Point(input=1, amount=depth),
+            ],
+        )
+    amplitude = prefix == 'amplfo'
+    base, unit = (10, 20) if amplitude else (2, 1200)
     return modulation.Route(
-        name='amplitude-lfo',
-        source='amplitude-lfo',
-        target=modulation.Target(name='processing', parameter='amplitude'),
+        name=source if amplitude else 'lfo-sfz-filter-1-cutoff',
+        source=source,
+        target=modulation.Target(
+            name='processing' if amplitude else 'filter-sfz-filter-1',
+            parameter='amplitude' if amplitude else 'cutoff_hz',
+        ),
         operation=modulation.Operation.multiply,
         unit=modulation.Unit.ratio,
         interpolation=modulation.Interpolation.exponential,
         points=[
-            modulation.Point(input=-1, amount=10 ** (-depth / 20)),
-            modulation.Point(input=1, amount=10 ** (depth / 20)),
+            modulation.Point(input=-1, amount=base ** (-depth / unit)),
+            modulation.Point(input=1, amount=base ** (depth / unit)),
         ],
     )
 
 
-def amplfo_depth_modulation(
+def legacy_lfo_depth_modulation(
+    prefix: str,
     declarations: list[ParsedOpcode],
     body: envelfo.LFO | envelfo.Patch | None,
     base: float,
@@ -448,43 +476,38 @@ def amplfo_depth_modulation(
     group = {
         (m[3], m[2]): d
         for d in declarations
-        if (m := lfo_parameter_control(d.opcode)) and m[:2] == ('amplfo', 'depth')
+        if (m := lfo_parameter_control(d.opcode)) and m[:2] == (prefix, 'depth')
     }
     if not group:
         return None
+    feature = f'{prefix} depth'
     reason = None
     if response == 'diagnose':
-        reason = 'SFZ amplifier LFO depth requires lfo_depth_response="portable_step"'
+        reason = f'SFZ {feature} requires lfo_depth_response="portable_step"'
     elif not midi_available:
-        reason = (
-            'SFZ amplifier LFO depth requires a shared MIDI channel binding request'
-        )
+        reason = f'SFZ {feature} requires a shared MIDI channel binding request'
     elif not output_rate.is_integer() or not 0 < output_rate < 2**32:
-        reason = (
-            'SFZ amplifier LFO depth requires a positive 32-bit integer sample rate'
-        )
+        reason = f'SFZ {feature} requires a positive 32-bit integer sample rate'
     elif not isinstance(body, envelfo.LFO) or body.center or body.delay or body.fade_in:
         reason = (
-            'SFZ amplifier LFO depth requires a zero-centered single wave '
-            'without delay or fade'
+            f'SFZ {feature} requires a zero-centered single wave without delay or fade'
         )
     if reason:
         for declaration in group.values():
             _add_unimplemented(unimplemented, declaration, reason)
         return None
-    admitted = _plain_lfo_controls(
-        group, 'amplifier LFO depth', -144, 48, unimplemented
-    )
+    low, high = (-144, 48) if prefix == 'amplfo' else (-12000, 12000)
+    admitted = _plain_lfo_controls(group, feature, low, high, unimplemented)
     if not admitted:
         return None
-    scale = amplfo_depth_scale(base, [a for _, _, a in admitted])
+    scale = legacy_lfo_depth_scale(prefix, base, [a for _, _, a in admitted])
     if scale is None:
         for _, declaration, _ in admitted:
             _add_unimplemented(
                 unimplemented,
                 declaration,
-                'Combined SFZ amplifier LFO depth must stay on one side of zero '
-                f'and within ±{AMPLFO_DEPTH_SCALE_LIMIT} dB',
+                f'Combined SFZ {feature} must stay on one side of zero '
+                'and fit the finite modulation basis',
             )
         return None
     depth = base / scale
@@ -494,11 +517,11 @@ def amplfo_depth_modulation(
     ):
         for _, declaration, _ in admitted:
             _add_unimplemented(
-                unimplemented, declaration, 'SFZ amplifier LFO depth loses precision'
+                unimplemented, declaration, f'SFZ {feature} loses precision'
             )
         return None
     routes = [
-        lfo_control_route(AMPLFO_REFERENCE, 'depth', c, n)
+        lfo_control_route(f'sfz-{LEGACY_LFO_SOURCES[prefix]}', 'depth', c, n)
         for n, (c, _, _) in zip(normalized, admitted, strict=True)
     ]
     sources: list[modulation.Source] = []

@@ -348,18 +348,22 @@ accepted on import. Export with the same profile writes `freq_onccK`.
 CC curves, smoothing, quantization, and complex or timed waveforms
 retain diagnostics.
 
-`lfo_depth_response="portable_step"` imports `amplfo_depth_onccK`, its legacy
-alias `amplfo_depthccK`, and `amplfo_depthchanaft` and `amplfo_depthpolyaft`
-with a shared MIDI binding. Each control adds its normalized value times
-an amount from −144 to +48 dB to the authored depth.
+`lfo_depth_response="portable_step"` imports legacy `depth_onccK`, its
+`depthccK` alias, and `depthchanaft` and `depthpolyaft` on the `amplfo`,
+`pitchlfo`, and `fillfo` prefixes with a shared MIDI binding. Each
+control adds its normalized value times the authored amount. Amplifier
+modifiers range from −144 to +48 dB. Pitch and filter modifiers range from
+−12,000 to +12,000 cents.
 Omitted depth starts at zero. The entire reachable interval must lie on one
 side of zero, including zero, and fit a finite gain ratio basis. This profile
-uses the selected zero-centered wave without delay or fade. A control changes
-the amount of volume modulation at its event frame and preserves the
-oscillator phase. Rate and depth controls can share the oscillator. Export
-with the same profile preserves the dB amounts. Depths that cross zero, destination-
-specific numbered depth, CC curves, smoothing, and quantization
-retain diagnostics.
+uses the selected zero-centered wave without delay or fade. It changes the
+destination depth at the event frame and preserves oscillator phase. The
+pitch route adds cents, the amplifier route changes volume in dB, and the
+filter route changes the first cutoff by the corresponding cents ratio.
+The filter modulation basis must fit the verified unclamped cutoff range.
+Rate and depth controls can share the oscillator. Export with the same
+profile preserves the amounts. Depths that cross zero, per-destination
+numbered depth, CC curves, smoothing, and quantization retain diagnostics.
 
 `lfoN_amplitude` uses the same amplitude response profiles and takes a depth
 of 0–10,000 percent. Its linear gain is `depth / 100 * signal` and multiplies
@@ -388,7 +392,8 @@ share an oscillator and are checked independently.
 
 `fillfo_freq` imports fixed frequency from 0 to 20 Hz; `fillfo_depth` imports
 signed depth from -1200 to 1200 cents. Both default to zero, which makes the
-LFO inactive without creating an envelfo. Both waveforms start at zero rising
+LFO inactive unless the live rate and depth profiles can advance and scale
+it. Both waveforms start at zero rising
 after the delay, and the parabolic profile maps the triangle signal `u` to
 `u * (2 - abs(u))`. Negative depth inverts its cutoff effect. The cutoff
 ratio is `2^(depth * signal / 1200)`, represented

@@ -49,16 +49,17 @@ from .modulators import (
     CONTROLLER_RATIOS,
     EQ_FIELDS,
     LEGACY_LFO_SOURCES,
+    PITCH_FILTER_DEPTH_SCALE_LIMIT,
     CcCrossfadeResponse,
     LfoDepthResponse,
     LfoRateResponse,
     additive_bounds,
     additive_parameter,
-    amplfo_depth_scale,
-    amplfo_gain_route,
     amplitude_parameter,
     cc_fade_points,
     controller_points,
+    legacy_lfo_depth_route,
+    legacy_lfo_depth_scale,
     lfo_control_route,
     lfo_values,
     numbered_signal_minimum,
@@ -658,6 +659,10 @@ def _region(
             hold,
             'Held sample end differs from the selected SFZ sample_end_response',
         )
+    lfo_depth_enabled = (
+        lfo_depth_response == 'portable_step'
+        and slot.trigger == enums.TriggerKind.start
+    )
     filters, filter_routes, generators = _filter_opcodes(
         document,
         slot,
@@ -668,6 +673,8 @@ def _region(
         pressure_control,
         key_pressure_control,
         allow_zero_lfo_rate=f'sfz-{LEGACY_LFO_SOURCES["fillfo"]}' in lfo_rates,
+        lfo_depth_enabled=lfo_depth_enabled,
+        lfo_inputs=lfo_inputs,
     )
     opcodes.extend(o for o in filters if o not in envelopes)
     equalizer, eq_routes, eq_generators = _eq_opcodes(
@@ -688,8 +695,7 @@ def _region(
             bend_control,
             curves,
             cc_crossfade_response,
-            lfo_depth_enabled=lfo_depth_response == 'portable_step'
-            and slot.trigger == enums.TriggerKind.start,
+            lfo_depth_enabled=lfo_depth_enabled,
             active_lfo_rates=lfo_rates.keys(),
             lfo_inputs=lfo_inputs,
         )
@@ -2075,6 +2081,8 @@ def _filter_opcodes(
     key_pressure_control: str | None = None,
     *,
     allow_zero_lfo_rate: bool = False,
+    lfo_depth_enabled: bool = False,
+    lfo_inputs: Mapping[str, LfoControlInput] | None = None,
 ) -> tuple[list[Opcode], list[modulation.Route], set[str]]:
     local = slot.processing
     common = document.body.settings.processing
@@ -2148,6 +2156,8 @@ def _filter_opcodes(
                     pressure_control=pressure_control,
                     key_pressure_control=key_pressure_control,
                     allow_zero_lfo_rate=allow_zero_lfo_rate,
+                    lfo_depth_enabled=lfo_depth_enabled,
+                    lfo_inputs=controllers if lfo_inputs is None else lfo_inputs,
                 )
                 values.update(tracking)
                 exported_routes.extend(routes)
@@ -2171,6 +2181,8 @@ def _filter_modulation_opcodes(
     pressure_control: str | None,
     key_pressure_control: str | None,
     allow_zero_lfo_rate: bool,
+    lfo_depth_enabled: bool,
+    lfo_inputs: Mapping[str, LfoControlInput],
 ) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
     target = modulation.Target(
         name=f'filter-{filter.name}', parameter='q' if resonance else 'cutoff_hz'
@@ -2182,6 +2194,7 @@ def _filter_modulation_opcodes(
     values: dict[str, str] = {}
     pending_curves = curves.copy()
     bounds: dict[str, tuple[float, float]] = {}
+    depth_routes: list[modulation.Route] = []
     base = filter.q if resonance else filter.cutoff_hz
     low = high = base
     floor, upper = (0.001, 1000) if resonance else (1, cutoff_limit(output_rate))
@@ -2236,6 +2249,26 @@ def _filter_modulation_opcodes(
             values[f'{destination}_{kind}'] = _number_text(depth)
         elif resonance:
             return {}, [], set()
+        elif (
+            lfo_depth_enabled
+            and prefix == 'fil'
+            and (
+                live := _legacy_lfo_depth_export(
+                    slot,
+                    route,
+                    'fillfo',
+                    lfo_inputs,
+                    output_rate,
+                    allow_zero_rate=allow_zero_lfo_rate,
+                )
+            )
+            is not None
+        ):
+            opcodes, consumed = live
+            depth_routes.extend(consumed)
+            values.update(opcodes)
+            generators.add(f'sfz-{route.source}')
+            kind = 'lfo'
         elif _filter_exponential_route(route):
             if slot.trigger != enums.TriggerKind.start:
                 return {}, [], set()
@@ -2301,7 +2334,7 @@ def _filter_modulation_opcodes(
     if parameter not in slot.modulation.parameters:
         return {}, [], set()
     curves.update(pending_curves)
-    return values, routes, generators
+    return values, [*routes, *depth_routes], generators
 
 
 def _filter_pressure_export(
@@ -2739,43 +2772,58 @@ def _lfo_control_input(
     return None
 
 
-def _amplfo_depth_export(
+def _legacy_lfo_depth_export(
     slot: SampleSlot,
-    gain: modulation.Route,
+    carrier: modulation.Route,
+    prefix: str,
     inputs: Mapping[str, LfoControlInput],
     output_rate: float,
     *,
     allow_zero_rate: bool,
 ) -> tuple[dict[str, str], list[modulation.Route]] | None:
     if (
-        gain.source != LEGACY_LFO_SOURCES['amplfo']
-        or len(gain.points) != 2
-        or gain.points[1].amount <= 0
+        carrier.source != LEGACY_LFO_SOURCES[prefix]
+        or len(carrier.points) != 2
         or not output_rate.is_integer()
         or not 0 < output_rate < 2**32
     ):
         return None
-    body = slot.envelfos.get(AMPLFO_REFERENCE)
+    reference = f'sfz-{carrier.source}'
+    body = slot.envelfos.get(reference)
     if not isinstance(body, envelfo.LFO) or body.center or body.delay or body.fade_in:
         return None
-    binding = processing.GeneratorBinding(name=gain.source, reference=AMPLFO_REFERENCE)
+    binding = processing.GeneratorBinding(name=carrier.source, reference=reference)
     if (
         binding not in slot.bindings
         or sum(
-            isinstance(b, processing.GeneratorBinding)
-            and b.reference == AMPLFO_REFERENCE
+            isinstance(b, processing.GeneratorBinding) and b.reference == reference
             for b in slot.bindings
         )
         != 1
     ):
         return None
-    estimate = 20 * math.log10(gain.points[1].amount)
-    if not estimate or abs(estimate) > AMPLFO_DEPTH_SCALE_LIMIT:
+    endpoint = carrier.points[1].amount
+    limit = (
+        AMPLFO_DEPTH_SCALE_LIMIT
+        if prefix == 'amplfo'
+        else PITCH_FILTER_DEPTH_SCALE_LIMIT
+    )
+    if prefix == 'pitchlfo':
+        estimate = endpoint
+    elif endpoint <= 0:
+        return None
+    else:
+        estimate = (
+            20 * math.log10(endpoint)
+            if prefix == 'amplfo'
+            else 1200 * math.log2(endpoint)
+        )
+    if not estimate or abs(estimate) > limit:
         return None
     scale = math.copysign(2.0 ** round(math.log2(abs(estimate))), estimate)
-    if gain != amplfo_gain_route(scale):
+    if carrier != legacy_lfo_depth_route(prefix, scale):
         return None
-    target = modulation.Target(name=f'envelfo-{AMPLFO_REFERENCE}', parameter='depth')
+    target = modulation.Target(name=f'envelfo-{reference}', parameter='depth')
     routes = [r for r in slot.modulation.routes if r.target == target]
     if (
         not routes
@@ -2783,9 +2831,11 @@ def _amplfo_depth_export(
     ):
         return None
     base = body.depth * scale
-    if not -10 <= base <= 10:
+    base_limit = 10 if prefix == 'amplfo' else 1200
+    if not -base_limit <= base <= base_limit:
         return None
     amounts: dict[LfoControlInput, float] = {}
+    low, high = (-144, 48) if prefix == 'amplfo' else (-12000, 12000)
     for route in routes:
         control = _lfo_control_input(slot, route, inputs)
         if control is None or control in amounts:
@@ -2794,29 +2844,28 @@ def _amplfo_depth_export(
         amount = normalized * scale
         if (
             not amount
-            or not -144 <= amount <= 48
+            or not low <= amount <= high
             or amount / scale != normalized
-            or route
-            != lfo_control_route(AMPLFO_REFERENCE, 'depth', control, normalized)
+            or route != lfo_control_route(reference, 'depth', control, normalized)
         ):
             return None
         amounts[control] = amount
-    if amplfo_depth_scale(base, list(amounts.values())) != scale:
+    if legacy_lfo_depth_scale(prefix, base, list(amounts.values())) != scale:
         return None
     normalized_body = body.model_copy(update={'depth': 1.0})
     values = lfo_values(
         normalized_body,
-        'amplfo',
+        prefix,
         output_rate,
         extent=1,
         allow_zero_rate=allow_zero_rate,
     )
     if values is None:
         return None
-    values['amplfo_depth'] = _number_text(base)
+    values[f'{prefix}_depth'] = _number_text(base)
     values.update(
         {
-            _lfo_control_opcode('amplfo_depth', n): _number_text(a)
+            _lfo_control_opcode(f'{prefix}_depth', n): _number_text(a)
             for n, a in amounts.items()
         }
     )
@@ -2872,6 +2921,8 @@ def _pitch_modulation_export(
     curves: dict[tuple[float, ...], int],
     *,
     allow_zero_rate: bool,
+    lfo_depth_enabled: bool,
+    lfo_inputs: Mapping[str, LfoControlInput],
 ) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
     target = modulation.Target(name='processing', parameter='tuning_cents')
     routes = [r for r in slot.modulation.routes if r.target == target]
@@ -2886,6 +2937,7 @@ def _pitch_modulation_export(
     values: dict[str, str] = {}
     generators: set[str] = set()
     pending_curves = curves.copy()
+    depth_routes: list[modulation.Route] = []
     for route in routes:
         if (
             route.operation != modulation.Operation.add
@@ -2957,6 +3009,25 @@ def _pitch_modulation_export(
                 return {}, [], set()
             values['pitch_keytrack'] = str(tracking)
         elif (
+            lfo_depth_enabled
+            and 'pitchlfo_depth' not in values
+            and (
+                live := _legacy_lfo_depth_export(
+                    slot,
+                    route,
+                    'pitchlfo',
+                    lfo_inputs,
+                    _output_rate(document),
+                    allow_zero_rate=allow_zero_rate,
+                )
+            )
+            is not None
+        ):
+            opcodes, consumed = live
+            depth_routes.extend(consumed)
+            values.update(opcodes)
+            generators.add(f'sfz-{route.source}')
+        elif (
             'pitchlfo_depth' not in values
             and (
                 lfo := _lfo_export(
@@ -2980,7 +3051,7 @@ def _pitch_modulation_export(
     ):
         return {}, [], set()
     curves.update(pending_curves)
-    return values, routes, generators
+    return values, [*routes, *depth_routes], generators
 
 
 def _pitch_bend_export(
@@ -3335,9 +3406,10 @@ def _amplitude_lfo_export(
             lfo_depth_enabled
             and 'amplfo_depth' not in values
             and (
-                live := _amplfo_depth_export(
+                live := _legacy_lfo_depth_export(
                     slot,
                     route,
+                    'amplfo',
                     lfo_inputs,
                     _output_rate(document),
                     allow_zero_rate=allow_zero_rate,
@@ -3465,6 +3537,8 @@ def _modulation_opcodes(
         bend_control,
         curves,
         allow_zero_rate=f'sfz-{LEGACY_LFO_SOURCES["pitchlfo"]}' in active_lfo_rates,
+        lfo_depth_enabled=lfo_depth_enabled,
+        lfo_inputs=controllers if lfo_inputs is None else lfo_inputs,
     )
     volume, volume_routes, volume_generators = _amplitude_lfo_export(
         document,
