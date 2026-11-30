@@ -59,6 +59,7 @@ from .modulators import (
     subwave_extent,
 )
 from .polyphony import MAX_NOTE_VOICES, oversized_batch
+from .release import TimedChokeResponse
 from .spatial import stereo_opcodes
 
 ChokeTarget = tuple[int, enums.ChokeMode, float | None]
@@ -70,7 +71,7 @@ def write(
     midi_binding: PerformanceBindingScore | None = None,
     polyphony_overflow: Literal['diagnose', 'oldest_immediate'] = 'diagnose',
     note_polyphony_response: Literal['diagnose', 'portable_release'] = 'diagnose',
-    timed_choke_response: Literal['diagnose', 'portable_fade'] = 'diagnose',
+    timed_choke_response: TimedChokeResponse = 'diagnose',
     release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
     logical_release_response: Literal['diagnose', 'sfizz_note_off'] = 'diagnose',
     release_velocity_response: Literal[
@@ -89,7 +90,7 @@ def write(
         raise ValueError(
             f'Unknown SFZ note polyphony response: {note_polyphony_response}'
         )
-    if timed_choke_response not in ('diagnose', 'portable_fade'):
+    if timed_choke_response not in ('diagnose', 'portable_fade', 'portable_captured'):
         raise ValueError(f'Unknown SFZ timed choke response: {timed_choke_response}')
     if release_key_response not in ('diagnose', 'sfizz_live'):
         raise ValueError(f'Unknown SFZ release-key response: {release_key_response}')
@@ -151,9 +152,10 @@ def write(
         control_lines,
         global_lines,
     ) = _midi_export(instrument, midi_binding, issues)
-    timed_fades = timed_choke_response == 'portable_fade'
-    limits = _polyphony_limits(instrument, polyphony_overflow, timed_fades, issues)
-    groups, victims = _choke_groups(instrument, limits, timed_fades, issues)
+    limits = _polyphony_limits(
+        instrument, polyphony_overflow, timed_choke_response, issues
+    )
+    groups, victims = _choke_groups(instrument, limits, timed_choke_response, issues)
     note_pool_opcodes = _note_pool_opcodes(instrument, note_polyphony_response, issues)
     if note_pool_opcodes:
         global_lines.append('off_mode=normal')
@@ -1146,7 +1148,7 @@ def _keyswitch_opcodes(
 def _polyphony_limits(
     document: SampleInstrumentScore,
     overflow: Literal['diagnose', 'oldest_immediate'],
-    timed_fades: bool,
+    timed_choke_response: TimedChokeResponse,
     issues: list[UnimplementedFeature],
 ) -> dict[str, int]:
     result: dict[str, int] = {}
@@ -1160,7 +1162,8 @@ def _polyphony_limits(
         ):
             reason = 'SFZ group polyphony requires stacked notes and oldest replacement'
         elif (
-            not members or len({_choke_signature(s, timed_fades) for s in members}) != 1
+            not members
+            or len({_choke_signature(s, timed_choke_response) for s in members}) != 1
         ):
             reason = 'SFZ polyphony requires one shared group per used voice pool'
         elif oversized_batch(members, maximum):
@@ -1224,34 +1227,52 @@ def _note_pool_opcodes(
 
 
 def _choke_signature(
-    slot: SampleSlot, timed_fades: bool
-) -> tuple[tuple[str, str, float], ...]:
+    slot: SampleSlot, response: TimedChokeResponse
+) -> tuple[tuple[str, enums.ChokeMode, float | None], ...]:
     return tuple(
         sorted(
-            (c.group, c.mode.value, c.fade_seconds or 0)
+            (c.group, *target)
             for c in slot.chokes
-            if c.mode != enums.ChokeMode.fade or _timed_choke(c, timed_fades)
+            if (target := _choke_target(c, response)) is not None
         )
     )
 
 
-def _timed_choke(choke: selection.Choke, timed_fades: bool) -> bool:
-    return (
-        timed_fades and choke.fade_seconds is not None and 0 < choke.fade_seconds <= 100
-    )
+def _choke_target(
+    choke: selection.Choke, response: TimedChokeResponse
+) -> tuple[enums.ChokeMode, float | None] | None:
+    if (constant := choke.release_time_constant_seconds) is not None:
+        seconds = constant * 9
+        if (
+            response == 'portable_captured'
+            and seconds <= 100
+            and seconds / 9 == constant
+        ):
+            return choke.mode, seconds
+        return None
+    if choke.mode == enums.ChokeMode.fade:
+        seconds = choke.fade_seconds
+        if response == 'portable_fade' and seconds is not None and 0 < seconds <= 100:
+            return choke.mode, seconds
+        return None
+    if choke.mode == enums.ChokeMode.immediate and response == 'portable_captured':
+        return None
+    return choke.mode, None
 
 
 def _choke_groups(
     document: SampleInstrumentScore,
     limits: dict[str, int],
-    timed_fades: bool,
+    response: TimedChokeResponse,
     issues: list[UnimplementedFeature],
 ) -> tuple[dict[str, int], dict[str, ChokeTarget]]:
-    signatures: dict[tuple[str | None, tuple[tuple[str, str, float], ...]], int] = {}
+    signatures: dict[
+        tuple[str | None, tuple[tuple[str, enums.ChokeMode, float | None], ...]], int
+    ] = {}
     groups: dict[str, int] = {}
     for slot in document.body.slots:
         pool = slot.voice_pool if slot.voice_pool in limits else None
-        signature = _choke_signature(slot, timed_fades)
+        signature = _choke_signature(slot, response)
         if pool is not None or signature:
             key = pool, signature
             if key not in signatures:
@@ -1260,20 +1281,28 @@ def _choke_groups(
     incoming: dict[str, set[ChokeTarget]] = {}
     for i, slot in enumerate(document.body.slots):
         for j, choke in enumerate(slot.chokes):
-            if choke.mode == enums.ChokeMode.fade and not _timed_choke(
-                choke, timed_fades
-            ):
+            if (target := _choke_target(choke, response)) is None:
+                if choke.release_time_constant_seconds is not None:
+                    reason = (
+                        'Captured choke export requires timed_choke_response='
+                        '"portable_captured" and a duration representable '
+                        'within 0 to 100 seconds'
+                    )
+                elif choke.mode == enums.ChokeMode.fade:
+                    reason = (
+                        'Timed fade export requires timed_choke_response='
+                        '"portable_fade" and a duration up to 100 seconds'
+                    )
+                else:
+                    reason = 'Instant choking cannot round-trip under portable_captured'
                 _issue(
                     issues,
                     f'body.slots[{i}].chokes[{j}]',
                     choke,
-                    'Timed fade export requires timed_choke_response="portable_fade" '
-                    'and a duration up to 100 seconds',
+                    reason,
                 )
                 continue
-            incoming.setdefault(choke.group, set()).add(
-                (groups[slot.name], choke.mode, choke.fade_seconds)
-            )
+            incoming.setdefault(choke.group, set()).add((groups[slot.name], *target))
     victims: dict[str, ChokeTarget] = {}
     for group, rules in incoming.items():
         if len(rules) == 1:
@@ -1673,6 +1702,7 @@ def _envelope_opcodes(
             and value.polarity == 'unipolar'
             and all(
                 c.mode == enums.ChokeMode.release
+                and c.release_time_constant_seconds is None
                 for s in document.body.slots
                 for c in s.chokes
                 if c.group == slot.choke_group

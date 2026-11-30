@@ -25,6 +25,7 @@ from safaz.model import (
     SfzMidiBindingRequest,
 )
 from safaz.modulators import EqLfoResponse, FilterLfoResponse, LfoResponse
+from safaz.release import TimedChokeResponse
 
 
 @pytest.mark.parametrize('rate', [44100, 48000, 96000])
@@ -2078,6 +2079,56 @@ def test_zero_timed_choke_keeps_an_explicit_diagnostic() -> None:
     assert compiled.instrument.body.slots[0].choke_group is None
 
 
+@pytest.mark.parametrize(
+    ('opcodes', 'seconds'),
+    [
+        ('off_time=0.04', 0.04),
+        ('off_time=0.001', 0.001),
+        ('off_time=0', 0.0),
+        ('off_mode=time', 0.006),
+        ('off_time=0.04 off_mode=fast', 0.006),
+        ('off_time=0.04 off_mode=normal', None),
+        ('', 0.006),
+    ],
+)
+def test_captured_timed_choke_round_trips_the_victim_override(
+    opcodes: str, seconds: float | None
+) -> None:
+    result = _compile(
+        '<region> sample=audio/glass.wav key=60 off_by=7 ampeg_release=0.3 '
+        f'{opcodes}\n<region> sample=audio/glass.wav key=61 group=7',
+        timed_choke_response='portable_captured',
+    )
+    assert result.complete and result.instrument is not None, result.unimplemented
+    expected = None if seconds is None else seconds / 9
+    instrument = result.instrument
+    choke = instrument.body.slots[1].chokes[0]
+    assert choke.mode == 'release'
+    assert choke.release_time_constant_seconds == expected
+    assert choke.fade_seconds is None
+    assert exporter.write(instrument).complete is (expected is None)
+    exported = exporter.write(instrument, timed_choke_response='portable_captured')
+    assert exported.complete, exported.unimplemented
+    restored = _compile(exported.contents, timed_choke_response='portable_captured')
+    assert restored.complete and restored.instrument is not None, restored.unimplemented
+    assert restored.instrument.body.slots[1].chokes[
+        0
+    ].release_time_constant_seconds == (expected)
+
+
+def test_native_immediate_choke_cannot_export_under_the_captured_profile() -> None:
+    compiled = _compile(
+        '<region> sample=audio/glass.wav key=60 off_by=7 off_mode=fast '
+        '<region> sample=audio/glass.wav key=61 group=7'
+    )
+    assert compiled.complete and compiled.instrument is not None
+    exported = exporter.write(
+        compiled.instrument, timed_choke_response='portable_captured'
+    )
+    assert not exported.complete
+    assert 'off_mode=fast' not in exported.contents
+
+
 @pytest.mark.parametrize('held', [False, True])
 def test_release_key_conditions_round_trip_with_live_state_profile(held: bool) -> None:
     request = SfzMidiBindingRequest(
@@ -2288,7 +2339,7 @@ def _compile(
     filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     filter_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
     midi_binding: SfzMidiBindingRequest | None = None,
-    timed_choke_response: Literal['diagnose', 'portable_fade'] = 'diagnose',
+    timed_choke_response: TimedChokeResponse = 'diagnose',
     release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
     logical_release_response: Literal['diagnose', 'sfizz_note_off'] = 'diagnose',
     release_velocity_response: Literal[

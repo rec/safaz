@@ -1,6 +1,10 @@
 """SFZ release law shared by amplitude and filter-envelope conversion."""
 
+from typing import Literal
+
 from ufor.approach import ExponentialApproach
+
+TimedChokeResponse = Literal['diagnose', 'portable_fade', 'portable_captured']
 
 
 def release_stage(seconds: float) -> ExponentialApproach:

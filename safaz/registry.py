@@ -183,8 +183,10 @@ def support_table() -> str:
         '',
         '`off_time` preserves a conventional release when its duration matches '
         '`ampeg_release`. The explicit `timed_choke_response="portable_fade"` '
-        'profile round-trips positive durations as linear fades. Flexible '
-        'amplitude envelopes keep their authored release under timed choking.',
+        'profile round-trips positive durations as linear fades. '
+        '`timed_choke_response="portable_captured"` maps timed and fast chokes '
+        'to captured amplitude releases with the victim envelope minimum '
+        'and tail. Flexible amplitude envelopes keep their authored release.',
         '',
         'Static two-pole `lpf_2p`, `hpf_2p`, `bpf_2p`, and `brf_2p` filters '
         'require `filter_response="sfizz_rbj"` to accept the verified sfizz '

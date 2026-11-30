@@ -474,8 +474,8 @@ uses the last declared `off_time`, or 0.006 seconds if it is omitted.
 For a conventional amplitude envelope, safaz preserves sfizz's captured
 release when both positive times resolve to the same duration after the
 0.006-second minimum and the release has no velocity time modifier.
-Export expresses this as `off_mode=normal`. A zero timed release
-retains a diagnostic.
+With the default profile, export expresses this as `off_mode=normal` and
+a zero timed release retains a diagnostic.
 
 With `timed_choke_response="portable_fade"`, positive times up to 100
 seconds use a linear fade to silence. The fade starts when the choking
@@ -483,6 +483,17 @@ region triggers and playback continues along its current traversal during
 the fade. Use the same profile for export and re-import. Pinned sfizz
 uses an exponential amplitude release and releases sample traversal.
 Flexible-envelope victims keep their authored release in either profile.
+
+With `timed_choke_response="portable_captured"`, independent timed chokes
+capture the current amplitude and override the first exponential release
+stage. Positive values retain the 6 ms minimum. Zero skips the exponential
+and enters the 50 ms linear tail. Fast choking uses the 6 ms release and
+normal choking uses the authored release. SFZ declaration order determines
+which mode applies. Export with the same profile writes the time override
+as `off_time`. Flexible-envelope victims retain their authored release.
+Playback requires a consumer that supports the uFor captured choke release.
+enge outputs the captured level on the choking frame. The pinned sfizz
+envelope applies its first release decrement on that frame.
 
 ## Amplifier envelope velocity
 

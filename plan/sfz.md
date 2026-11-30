@@ -184,8 +184,13 @@ claim support.
   note-release times match. The explicit portable fade covers other
   positive durations with a linear gain ramp. uFor now defines a retirement
   action that overrides the captured amplitude release and releases sample
-  traversal. Qualify enge's playback and map independent conventional choke
-  durations against pinned sfizz.
+  traversal. `timed_choke_response="portable_captured"` imports and exports
+  fast and independently timed conventional releases. Pinned sfizz fixtures
+  confirm attack-level capture, the minimum for positive durations, the zero
+  duration tail and declaration precedence. The local enge build matches the
+  release laws in both offline backends, with the captured level on the
+  choking frame. Pinned sfizz applies the first decrement on that frame.
+  Update the frozen enge pin once captured choking lands on its main branch.
 - **CC crossfade compatibility.** The `sfizz_endpoints` profile verifies held
   gain and square-root power fades, omitted bounds, incoming steps, and
   degenerate outgoing unity against pinned sfizz. Its portable 5 ms

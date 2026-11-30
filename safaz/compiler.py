@@ -97,7 +97,7 @@ from .registry import (
     NUMBERED_LFO_RATE_CC,
     OPCODE_ALIASES,
 )
-from .release import release_stage
+from .release import TimedChokeResponse, release_stage
 from .spatial import stereo_routes
 
 
@@ -112,7 +112,7 @@ def compile_instrument(
     sequence_counter: Literal['reject', 'all_note_ons'] = 'reject',
     polyphony_overflow: Literal['diagnose', 'oldest_immediate'] = 'diagnose',
     note_polyphony_response: Literal['diagnose', 'portable_release'] = 'diagnose',
-    timed_choke_response: Literal['diagnose', 'portable_fade'] = 'diagnose',
+    timed_choke_response: TimedChokeResponse = 'diagnose',
     release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
     logical_release_response: Literal['diagnose', 'sfizz_note_off'] = 'diagnose',
     release_velocity_response: Literal[
@@ -157,7 +157,7 @@ def compile_instrument(
         raise ValueError(
             f'Unknown SFZ note polyphony response: {note_polyphony_response}'
         )
-    if timed_choke_response not in ('diagnose', 'portable_fade'):
+    if timed_choke_response not in ('diagnose', 'portable_fade', 'portable_captured'):
         raise ValueError(f'Unknown SFZ timed choke response: {timed_choke_response}')
     if release_key_response not in ('diagnose', 'sfizz_live'):
         raise ValueError(f'Unknown SFZ release-key response: {release_key_response}')
@@ -995,7 +995,7 @@ def _slot(
     region: ParsedRegion,
     unimplemented: list[UnimplementedFeature],
     sequence_counter: Literal['reject', 'all_note_ons'],
-    timed_choke_response: Literal['diagnose', 'portable_fade'],
+    timed_choke_response: TimedChokeResponse,
     release_history_triggers: set[str],
     articulations: selection.Articulations | None,
     output_rate: float,
@@ -2057,6 +2057,10 @@ def _slot(
         if flex_amplitude is not None:
             mode = 'normal'
         seconds: float | None = None
+        release_time_constant: float | None = None
+        if mode == 'fast' and timed_choke_response == 'portable_captured':
+            mode = 'captured'
+            release_time_constant = 0.006 / 9
         if mode == 'time':
             assert setter is not None
             seconds = _number(values.get('off_time', '0.006'), 'off_time')
@@ -2066,6 +2070,10 @@ def _slot(
                     unimplemented, setter, 'SFZ off_time must be 0 to 100 seconds'
                 )
                 mode = ''
+            elif timed_choke_response == 'portable_captured':
+                mode = 'captured'
+                release_time_constant = seconds / 9
+                seconds = None
             elif (
                 timed_choke_response != 'portable_fade'
                 and seconds > 0
@@ -2084,11 +2092,11 @@ def _slot(
                     unimplemented,
                     setter,
                     'SFZ timed release requires a positive duration and matching '
-                    'effective ampeg_release or timed_choke_response="portable_fade"',
+                    'effective ampeg_release, or select a timed_choke_response profile',
                 )
                 mode = ''
         if mode:
-            suffix = f'time-{index}' if mode == 'time' else mode
+            suffix = f'{mode}-{index}' if mode in ('time', 'captured') else mode
             choke_group = f'{off_by}-{suffix}'
             kwargs['choke_group'] = choke_group
             victim = (
@@ -2099,8 +2107,10 @@ def _slot(
                         'fast': enums.ChokeMode.immediate,
                         'normal': enums.ChokeMode.release,
                         'time': enums.ChokeMode.fade,
+                        'captured': enums.ChokeMode.release,
                     }[mode],
                     fade_seconds=seconds,
+                    release_time_constant_seconds=release_time_constant,
                 ),
             )
     return SampleSlot.model_validate(kwargs), sample_slice, victim

@@ -26,6 +26,7 @@ from .modulators import (
     LfoResponse,
 )
 from .parser import parse, sample_paths
+from .release import TimedChokeResponse
 
 
 def read(
@@ -37,7 +38,7 @@ def read(
     sequence_counter: Literal['reject', 'all_note_ons'] = 'reject',
     polyphony_overflow: Literal['diagnose', 'oldest_immediate'] = 'diagnose',
     note_polyphony_response: Literal['diagnose', 'portable_release'] = 'diagnose',
-    timed_choke_response: Literal['diagnose', 'portable_fade'] = 'diagnose',
+    timed_choke_response: TimedChokeResponse = 'diagnose',
     release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
     logical_release_response: Literal['diagnose', 'sfizz_note_off'] = 'diagnose',
     release_velocity_response: Literal[
