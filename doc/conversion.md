@@ -180,13 +180,18 @@ and sample byte-for-byte. The pure parser can resolve the same layout through
 `parse(text, include_loader=inventory.__getitem__, source_name="instrument.sfz")`.
 
 Select `preprocessor_response="sfizz_inline"` in `parse`, `read`, or `package`
-for the pinned player's one-word values on leading `#define` directives.
-A header or opcode can follow a leading definition or quoted include on the
-same line. The included file runs before the parent line resumes, so macros
-it defines are available to the continuation. Diagnostics retain the authored
-file, line, and column when resolving includes. Quoted include loading still
-requires an explicit loader or `resolve_includes=True`.
-Structured diagnostics identify the original file, line, and column.
+for the pinned player's one-word `#define` values.
+A space or tab after an opcode value can introduce a `#define` or a quoted
+`#include` on the same line. An attached hash stays in the opcode value.
+Definitions affect subsequent tokens, including on the same line. A header,
+opcode, or another directive can follow a definition or quoted include.
+The included file runs before the parent line resumes, so its definitions
+are available to the continuation. Diagnostics retain the authored file,
+line, and column across included files and parent line fragments. Quoted
+include loading still requires an explicit loader or `resolve_includes=True`.
+The profile uses the shortest defined macro prefix in values, include paths,
+and opcode names that begin with an identifier character. For example, an
+opcode written `p$An` expands to `pan` when `$A` is `a`, even if `$An` is defined.
 Export writes the compiled regions into one SFZ document. Other preprocessing
 directives and vendor opcodes retain diagnostics.
 

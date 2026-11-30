@@ -1160,6 +1160,81 @@ def test_inline_directive_suffix_keeps_its_original_location(tmp_path: Path) -> 
         read(path, resolve_includes=True, preprocessor_response='sfizz_inline')
 
 
+def test_inline_directive_fragments_keep_their_authored_positions(
+    tmp_path: Path,
+) -> None:
+    root_line = (
+        '<region> key=$KEY unknown_prefix=1 #define $KEY 61 #include "child.sfzh"'
+        '#include "last.sfzh" <region> key=$LAST unknown_suffix=1'
+    )
+    child_line = (
+        '<region> key=$KEY unknown_child=1 #include "nested.sfzh" '
+        '<region> key=$RETURN unknown_return=1'
+    )
+    nested_line = '#define $RETURN 63 <region> key=62 unknown_nested=1'
+    path = tmp_path / 'instrument.sfz'
+    path.write_text(f'<global> sample=a#define.wav\n#define $KEY 60\n{root_line}\n')
+    (tmp_path / 'child.sfzh').write_text(child_line + '\n')
+    (tmp_path / 'nested.sfzh').write_text(nested_line + '\n')
+    (tmp_path / 'last.sfzh').write_text('#define $LAST 64\n')
+    _write_wav(tmp_path / 'a#define.wav')
+
+    result = read(path, resolve_includes=True, preprocessor_response='sfizz_inline')
+    assert result.instrument is not None
+    assert [s.mapping.lowest_key for s in result.instrument.body.slots] == list(
+        range(60, 65)
+    )
+    origins = [
+        ('instrument.sfz', 3, root_line, 'unknown_prefix'),
+        ('child.sfzh', 1, child_line, 'unknown_child'),
+        ('nested.sfzh', 1, nested_line, 'unknown_nested'),
+        ('child.sfzh', 1, child_line, 'unknown_return'),
+        ('instrument.sfz', 3, root_line, 'unknown_suffix'),
+    ]
+    assert [
+        (i.location.file, i.location.line, i.location.column, i.location.opcode)
+        for i in result.unimplemented
+        if isinstance(i.location, SfzLocation)
+    ] == [(f, n, s.index(o) + 1, o) for f, n, s, o in origins]
+
+
+def test_unresolved_inline_include_points_to_its_hash(tmp_path: Path) -> None:
+    line = '<region> sample=a.wav #include "missing.sfzh" key=61'
+    path = tmp_path / 'instrument.sfz'
+    path.write_text(line + '\n')
+    _write_wav(tmp_path / 'a.wav')
+
+    result = read(path, preprocessor_response='sfizz_inline')
+    assert result.instrument is not None
+    assert result.instrument.body.slots[0].mapping.lowest_key == 61
+    (issue,) = result.unimplemented
+    assert isinstance(issue.location, SfzLocation)
+    assert issue.location.opcode == '#include'
+    assert (issue.location.line, issue.location.column) == (1, line.index('#') + 1)
+
+
+@pytest.mark.parametrize(
+    ('response', 'location'), [('line', 'exact.wav'), ('sfizz_inline', 'prefix1.wav')]
+)
+def test_macro_prefix_resolution_uses_the_selected_profile(
+    tmp_path: Path, response: PreprocessorResponse, location: str
+) -> None:
+    instrument = tmp_path / 'instrument.sfz'
+    instrument.write_text(
+        '#define $S prefix\n#define $S1 exact\n<region> sample=$S1.wav\n'
+    )
+    _write_wav(tmp_path / location)
+    compiled = read(instrument, preprocessor_response=response)
+    assert compiled.complete and compiled.instrument is not None, compiled.unimplemented
+
+
+def test_inline_macro_prefix_reports_recursive_expansion(tmp_path: Path) -> None:
+    instrument = tmp_path / 'instrument.sfz'
+    instrument.write_text('#define $S $S$S\n<region> sample=$S1.wav\n')
+    with pytest.raises(ValueError, match=r'Recursive SFZ variable \$S on line 2'):
+        read(instrument, preprocessor_response='sfizz_inline')
+
+
 @pytest.mark.parametrize('response', ['line', 'sfizz_inline'])
 def test_package_preserves_include_bytes_and_sample_closure(
     tmp_path: Path, response: PreprocessorResponse
