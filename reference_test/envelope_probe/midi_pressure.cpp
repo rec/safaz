@@ -41,8 +41,13 @@ int main(int argc, char** argv)
         return 1;
 
     int frame, first, second;
+    double beat;
     char type;
-    auto readEvent = [&] { return bool(events >> frame >> type >> first >> second); };
+    auto readEvent = [&] {
+        if (!(events >> frame >> type >> first))
+            return false;
+        return type == 'B' ? bool(events >> beat) : bool(events >> second);
+    };
     bool pending = readEvent();
     std::vector<std::array<float, blockSize>> planar(channelCount);
     std::vector<float*> channels(channelCount);
@@ -60,6 +65,9 @@ int main(int argc, char** argv)
                 case 'c': sfizz_send_cc(synth, offset, first, second); break;
                 case 'p': sfizz_send_channel_aftertouch(synth, offset, first); break;
                 case 'k': sfizz_send_poly_aftertouch(synth, offset, first, second); break;
+                case 'T': sfizz_send_bpm_tempo(synth, offset, first); break;
+                case 'B': sfizz_send_time_position(synth, offset, first, beat); break;
+                case 'S': sfizz_send_playback_state(synth, offset, first); break;
                 default: return 1;
             }
             pending = readEvent();
