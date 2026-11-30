@@ -49,7 +49,14 @@ as unsupported, including the former normalized release curve. Other SFZ decimal
 durations remain exact fractions. Velocity response becomes the shared typed
 multiplier route.
 SFZ inclusive endpoints become exclusive native slice/loop ends and reverse on
-export. Imported channel maps are identity or the standard mono-to-stereo law.
+export. Positive `count` is the total number of sample plays. `loop_count`
+counts wraps before playback continues through the suffix. At 48 kHz with no
+transposition, both enge offline backends agree with pinned sfizz on these
+counts in the reference fixtures. The tested `loop_count` cases use continuous
+loops starting at frame zero. For the tested explicit sample bounds, pinned
+sfizz's nominal whole-sample repeat period is two source frames shorter than
+the native slice length. Imported channel maps are identity or the standard
+mono-to-stereo law.
 Each imported instrument selects `body.pan_law="sfizz"`. Mono `pan` and stereo
 `stereo_balance` positions retain SFZ `pan / 100`; the selected law supplies the
 audited cosine/sine gains and +3/+6 dB compensation once at rendering. Static
