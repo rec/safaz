@@ -71,6 +71,8 @@ from .modulators import (
     amplitude_parameter,
     cc_fade_points,
     controller_points,
+    legacy_lfo_can_start_from_zero,
+    lfo_rate_controls,
     lfo_rate_modulation,
     numbered_lfos,
     numbered_source_extent,
@@ -1416,6 +1418,9 @@ def _slot(
     ordinary_attack = (
         control_trigger is None and values.get('trigger', 'attack') == 'attack'
     )
+    rate_controls = lfo_rate_controls(
+        region.opcodes, lfo_rate_response, midi_available, output_rate, unimplemented
+    )
     numbered = numbered_lfos(
         region.opcodes,
         pitch_lfo_response,
@@ -1725,6 +1730,9 @@ def _slot(
         envelope,
         filter_modulators,
         unimplemented,
+        allow_zero_lfo_rate=legacy_lfo_can_start_from_zero(
+            'fillfo', filter_wave, rate_controls, values
+        ),
     )
     parameters.extend(filter_parameters)
     if envelope_routes := [r for r in filter_routes if r.source == 'filter-envelope']:
@@ -1823,6 +1831,9 @@ def _slot(
             allow_zero_depth=amplitude
             and has_depth_cc
             and lfo_depth_response == 'portable_step',
+            allow_zero_rate=legacy_lfo_can_start_from_zero(
+                prefix, wave, rate_controls, values
+            ),
         )
         oscillator = (
             waveform_lfo(values, prefix, output_rate, wave)
@@ -2075,11 +2086,9 @@ def _slot(
             amplitude_parameter([r for r in routes if r.target == volume_target])
         )
     lfo_rates, rate_bindings = lfo_rate_modulation(
-        region.opcodes,
+        rate_controls,
         generators,
-        lfo_rate_response,
-        midi_available,
-        output_rate,
+        values,
         unimplemented,
     )
     parameters.extend(lfo_rates.parameters)
@@ -2762,6 +2771,8 @@ def _filter_tracking_modulation(
     envelope: envelfo.Envelope | None,
     filter_modulators: dict[str, tuple[ParsedOpcode, modulation.Route]],
     unimplemented: list[UnimplementedFeature],
+    *,
+    allow_zero_lfo_rate: bool,
 ) -> tuple[list[modulation.Parameter], list[modulation.Route]]:
     parameters: list[modulation.Parameter] = []
     routes: list[modulation.Route] = []
@@ -2885,6 +2896,7 @@ def _filter_tracking_modulation(
                         control_triggered,
                         filter_lfo_response,
                         unimplemented,
+                        allow_zero_rate=allow_zero_lfo_rate,
                     )
                 )
                 is not None
@@ -2954,6 +2966,8 @@ def _filter_lfo_modulation(
     control_triggered: bool,
     response: FilterLfoResponse,
     unimplemented: list[UnimplementedFeature],
+    *,
+    allow_zero_rate: bool,
 ) -> modulation.Route | None:
     settings = {
         n: _number(values.get(n, '0'), n)
@@ -2977,7 +2991,11 @@ def _filter_lfo_modulation(
                 f'{name} is outside the verified {low}-{high} range',
             )
             invalid = True
-    if invalid or settings['fillfo_depth'] == 0 or settings['fillfo_freq'] == 0:
+    if (
+        invalid
+        or settings['fillfo_depth'] == 0
+        or (settings['fillfo_freq'] == 0 and not allow_zero_rate)
+    ):
         return None
     reason = None
     if control_triggered or values.get('trigger', 'attack') != 'attack':

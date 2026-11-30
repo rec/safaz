@@ -112,11 +112,13 @@ claim support.
   Plain numbered and legacy `freq_onccK` rates import and export under
   `lfo_rate_response="portable_step"` for a single deterministic wave with
   fixed zero delay and fade. Pinned sfizz reference audio verifies additive
-  held CC rate. Numbered and legacy volume MIDI fixtures verify event-timed
-  rate changes, zero-rate phase hold and resume, and snapshot restore across
-  block partitions in both enge offline backends. Legacy oscillators with
-  an omitted or zero authored base rate, CC curves and smoothing, and
-  player-specific interpolation need explicit mappings. Plain `amplfo` depth
+  held CC rate, including a legacy oscillator with omitted base frequency.
+  Numbered and legacy volume MIDI fixtures verify event-timed rate changes,
+  zero-rate phase hold and resume, and snapshot restore across block
+  partitions in both enge offline backends. Legacy oscillators accept
+  zero or omitted base rates when a plain CC can advance phase. CC curves,
+  smoothing, and player-specific interpolation need explicit mappings.
+  Plain `amplfo` depth
   CCs have an event-step profile with a zero-centered wave, including zero
   base depth and negative-only intervals. Both offline backends verify
   independent rate and depth controls through a phase hold and snapshot

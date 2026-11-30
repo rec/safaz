@@ -288,7 +288,8 @@ def support_table() -> str:
         '',
         '`lfo_rate_response="portable_step"` maps plain frequency CCs for '
         'supported numbered and legacy single-wave LFOs without delay or fade. '
-        'Legacy LFOs require a positive base frequency and accept `freqccK` aliases. '
+        'Legacy LFOs accept `freqccK` aliases and can start from a zero or omitted '
+        'base frequency when a plain CC can advance the oscillator. '
         'It adds normalized MIDI CC values in Hz, with nonnegative rate bounds '
         'and event-timed steps. Export with the same profile preserves the rate '
         'routes. Pinned sfizz interpolates controls within its render block.',

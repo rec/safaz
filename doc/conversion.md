@@ -314,11 +314,13 @@ writes the oscillator settings once and preserves both destinations.
 With a shared MIDI binding, `lfo_rate_response="portable_step"` imports plain
 `lfoN_freq_onccK`, `amplfo_freq_onccK`, `pitchlfo_freq_onccK`, and
 `fillfo_freq_onccK` as live rates in Hz. It accepts one supported
-deterministic wave without delay or fade. The legacy forms require a positive
-base frequency under their existing waveform response profiles. Each CC adds
-its normalized value times an amount from −100 to +100 Hz to the base rate.
-Every reachable rate must be nonnegative. A zero rate holds the reached
-phase, and event-timed changes advance from that phase at the new rate.
+deterministic wave without delay or fade. Each CC adds its normalized value
+times an amount from −100 to +100 Hz to the base rate. Every reachable rate
+must be nonnegative. Legacy LFOs may omit the base rate or set it to zero
+when a plain CC can advance the oscillator. With no such control, a
+zero-base legacy LFO keeps its existing static behavior. A zero effective
+rate holds the reached phase, and event-timed changes advance from that
+phase at the new rate.
 Pinned sfizz uses the same held-value equation and interpolates incoming
 control values within its render block. The legacy `freqccK` spelling is
 accepted on import. Export with the same profile writes `freq_onccK`.

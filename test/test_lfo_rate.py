@@ -71,6 +71,7 @@ def test_numbered_lfo_rate_round_trips_shared_pitch_and_volume(
     assert restored.binding.body == result.binding.body
 
 
+@pytest.mark.parametrize('rate_base', [0, 12])
 @pytest.mark.parametrize(
     ('base', 'amount', 'normalized', 'limits'),
     [
@@ -82,11 +83,16 @@ def test_numbered_lfo_rate_round_trips_shared_pitch_and_volume(
     ],
 )
 def test_amplfo_depth_cc_round_trips_with_live_rate(
-    base: int, amount: int, normalized: float, limits: tuple[float, float]
+    base: int,
+    amount: int,
+    normalized: float,
+    limits: tuple[float, float],
+    rate_base: int,
 ) -> None:
     result = _compile(
         '<group> amplfo_depth_oncc10=41\n'
-        '<region> sample=a.wav amplfo_freq=12 amplfo_wave=0 amplfo_freqcc10=4 '
+        f'<region> sample=a.wav amplfo_freq={rate_base} '
+        'amplfo_wave=0 amplfo_freqcc10=4 '
         + (f'amplfo_depth={base} ' if base else '')
         + f'amplfo_depthcc10={amount}',
         profile='portable_step',
@@ -128,6 +134,7 @@ def test_amplfo_depth_cc_round_trips_with_live_rate(
     assert f'amplfo_depth={base}' in output.contents
     assert f'amplfo_depth_oncc10={amount}' in output.contents
     assert 'amplfo_freq_oncc10=4' in output.contents
+    assert f'amplfo_freq={rate_base}' in output.contents
     assert 'set_cc10=' not in output.contents
     restored = _compile(
         output.contents, profile='portable_step', depth_profile='portable_step'
@@ -163,6 +170,11 @@ def test_amplfo_depth_cc_diagnoses_unrepresentable_shapes(
 
 
 @pytest.mark.parametrize(
+    ('base', 'amount', 'authored'),
+    [(12, -12, True), (0, 12, True), (0, 12, False)],
+    ids=['positive-base', 'zero-base', 'implicit-zero-base'],
+)
+@pytest.mark.parametrize(
     ('prefix', 'reference', 'target', 'setup'),
     [
         ('amplfo', 'sfz-amplitude-lfo', 'amplitude', ''),
@@ -171,12 +183,19 @@ def test_amplfo_depth_cc_diagnoses_unrepresentable_shapes(
     ],
 )
 def test_legacy_rate_alias_and_modern_spelling_share_a_controller(
-    prefix: str, reference: str, target: str, setup: str
+    prefix: str,
+    reference: str,
+    target: str,
+    setup: str,
+    base: int,
+    amount: int,
+    authored: bool,
 ) -> None:
     result = _compile(
         f'<group> {prefix}_freq_oncc10=-100\n'
-        f'<region> sample=a.wav {prefix}_freq=12 {prefix}_depth=3 '
-        f'{prefix}_wave=0 {prefix}_freqcc10=-12 {setup}',
+        f'<region> sample=a.wav {prefix}_depth=3 '
+        f'{prefix}_wave=0 {prefix}_freqcc10={amount} {setup}'
+        + (f' {prefix}_freq={base}' if authored else ''),
         profile='portable_step',
     )
     assert result.complete and result.instrument is not None and result.binding
@@ -187,7 +206,7 @@ def test_legacy_rate_alias_and_modern_spelling_share_a_controller(
         p for p in slot.modulation.parameters if p.target.parameter == 'rate'
     )
     assert parameter.target.name == f'envelfo-{reference}'
-    assert (parameter.minimum, parameter.maximum, parameter.default) == (0, 12, 12)
+    assert (parameter.minimum, parameter.maximum, parameter.default) == (0, 12, base)
     assert result.instrument.body.settings.controls['cc-10'].default == 0.5
     output = exporter.write(
         result.instrument,
@@ -195,12 +214,73 @@ def test_legacy_rate_alias_and_modern_spelling_share_a_controller(
         lfo_rate_response='portable_step',
     )
     assert output.complete, output.unimplemented
-    assert f'{prefix}_freq_oncc10=-12' in output.contents
+    assert f'{prefix}_freq={base}' in output.contents
+    assert f'{prefix}_freq_oncc10={amount}' in output.contents
     assert 'set_cc10=' not in output.contents
     restored = _compile(output.contents, profile='portable_step')
     assert restored.complete and restored.instrument and restored.binding
     assert restored.instrument.body == result.instrument.body
     assert restored.binding.body == result.binding.body
+
+
+@pytest.mark.parametrize(
+    ('profile', 'suffix', 'diagnostic'),
+    [
+        ('portable_step', '', None),
+        ('portable_step', 'amplfo_freq_oncc20=0', None),
+        ('portable_step', 'amplfo_freq_oncc20=-1', 'negative'),
+        ('portable_step', 'amplfo_freq_oncc20=3 amplfo_freq_smoothcc20=8', 'smoothing'),
+        ('diagnose', 'amplfo_freq_oncc20=3', 'lfo_rate_response'),
+    ],
+)
+def test_zero_base_legacy_rate_needs_admitted_positive_motion(
+    profile: LfoRateResponse, suffix: str, diagnostic: str | None
+) -> None:
+    result = _compile(
+        '<region> sample=a.wav amplfo_freq=0 amplfo_depth=3 amplfo_wave=3 ' + suffix,
+        profile=profile,
+    )
+    assert result.instrument is not None
+    assert not result.instrument.body.slots[0].envelfos
+    if diagnostic is None:
+        assert result.complete
+    else:
+        assert not result.complete
+        assert all(diagnostic in d.reason for d in result.unimplemented)
+
+
+def test_zero_base_lfo_rate_export_diagnoses_native_clamping() -> None:
+    result = _compile(
+        '<region> sample=a.wav amplfo_depth=3 amplfo_wave=0 amplfo_freq_oncc20=4',
+        profile='portable_step',
+    )
+    assert result.complete and result.instrument and result.binding
+    document = result.instrument
+    slot = document.body.slots[0]
+    routes = [
+        r.model_copy(
+            update={
+                'points': [
+                    modulation.Point(input=0, amount=0),
+                    modulation.Point(input=1, amount=-4),
+                ]
+            }
+        )
+        if r.target.parameter == 'rate'
+        else r
+        for r in slot.modulation.routes
+    ]
+    modulation_settings = slot.modulation.model_copy(update={'routes': routes})
+    body = document.body.model_copy(
+        update={'slots': [slot.model_copy(update={'modulation': modulation_settings})]}
+    )
+    exported = exporter.write(
+        document.model_copy(update={'body': body}),
+        midi_binding=result.binding,
+        lfo_rate_response='portable_step',
+    )
+    assert not exported.complete
+    assert 'amplfo_freq_oncc20=' not in exported.contents
 
 
 @pytest.mark.parametrize(

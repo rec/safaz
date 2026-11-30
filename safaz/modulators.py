@@ -42,6 +42,7 @@ CcCrossfadeResponse = Literal['diagnose', 'portable_ramp', 'sfizz_endpoints']
 EqLfoResponse = Literal['diagnose', 'sfizz_waveforms', 'portable_seeded']
 LfoRateResponse = Literal['diagnose', 'portable_step']
 LfoDepthResponse = Literal['diagnose', 'portable_step']
+LfoRateControls = dict[str, list[tuple[int, ParsedOpcode, float]]]
 LEGACY_LFO_SOURCES = {
     'amplfo': 'amplitude-lfo',
     'pitchlfo': 'pitch-lfo',
@@ -292,14 +293,13 @@ def lfo_cc_route(
     )
 
 
-def lfo_rate_modulation(
+def lfo_rate_controls(
     declarations: list[ParsedOpcode],
-    generators: dict[str, envelfo.EnveLFO],
     response: LfoRateResponse,
     midi_available: bool,
     output_rate: float,
     unimplemented: list[UnimplementedFeature],
-) -> tuple[modulation.Modulation, list[ControlBinding]]:
+) -> LfoRateControls:
     groups: dict[str, dict[tuple[int, str], ParsedOpcode]] = {}
     for declaration in declarations:
         if (match := lfo_parameter_cc(declaration.opcode)) and match[1] == 'freq':
@@ -307,12 +307,8 @@ def lfo_rate_modulation(
             source = LEGACY_LFO_SOURCES.get(prefix)
             reference = f'sfz-{source}' if source else f'numbered-lfo-{int(prefix[3:])}'
             groups.setdefault(reference, {})[controller, kind] = declaration
-    sources: list[modulation.Source] = []
-    parameters: list[modulation.Parameter] = []
-    routes: list[modulation.Route] = []
-    bindings: list[ControlBinding] = []
+    admitted: LfoRateControls = {}
     for reference, group in groups.items():
-        body = generators.get(reference)
         reason = None
         if response == 'diagnose':
             reason = 'SFZ LFO rate requires lfo_rate_response="portable_step"'
@@ -320,18 +316,62 @@ def lfo_rate_modulation(
             reason = 'SFZ LFO rate requires a shared MIDI channel binding request'
         elif not output_rate.is_integer() or not 0 < output_rate < 2**32:
             reason = 'SFZ LFO rate requires a positive 32-bit integer sample rate'
-        elif not isinstance(body, envelfo.LFO) or body.delay or body.fade_in:
-            reason = (
-                'SFZ LFO rate requires a supported single wave without delay or fade'
-            )
         if reason is not None:
             for declaration in group.values():
                 _add_unimplemented(unimplemented, declaration, reason)
             continue
-        assert isinstance(body, envelfo.LFO) and isinstance(body.rate, Fraction)
-        admitted = _plain_lfo_ccs(group, 'LFO rate', -100, 100, unimplemented)
-        if not admitted:
+        if plain := _plain_lfo_ccs(group, 'LFO rate', -100, 100, unimplemented):
+            admitted[reference] = plain
+    return admitted
+
+
+def legacy_lfo_can_start_from_zero(
+    prefix: str, wave: int | None, controls: LfoRateControls, values: dict[str, str]
+) -> bool:
+    """Admit zero base rate only with a plain CC that can advance a direct wave."""
+    if not (wave in TRIANGLE_WIDTHS or wave in PULSE_WIDTHS):
+        return False
+    rates = controls.get(f'sfz-{LEGACY_LFO_SOURCES[prefix]}')
+    return bool(
+        rates
+        and all(a > 0 for _, _, a in rates)
+        and not any(float(values.get(f'{prefix}_{n}', '0')) for n in ('delay', 'fade'))
+    )
+
+
+def lfo_rate_modulation(
+    controls: LfoRateControls,
+    generators: dict[str, envelfo.EnveLFO],
+    values: dict[str, str],
+    unimplemented: list[UnimplementedFeature],
+) -> tuple[modulation.Modulation, list[ControlBinding]]:
+    sources: list[modulation.Source] = []
+    parameters: list[modulation.Parameter] = []
+    routes: list[modulation.Route] = []
+    bindings: list[ControlBinding] = []
+    for reference, admitted in controls.items():
+        body = generators.get(reference)
+        if not isinstance(body, envelfo.LFO) or body.delay or body.fade_in:
+            prefix = next(
+                (
+                    p
+                    for p, source in LEGACY_LFO_SOURCES.items()
+                    if reference == f'sfz-{source}'
+                ),
+                None,
+            )
+            reason = (
+                'Combined SFZ LFO rate can become negative'
+                if prefix is not None
+                and not float(values.get(f'{prefix}_freq', '0'))
+                and any(a < 0 for _, _, a in admitted)
+                else 'SFZ LFO rate requires a supported single wave '
+                'without delay or fade'
+            )
+            for _, declaration, _ in admitted:
+                _add_unimplemented(unimplemented, declaration, reason)
             continue
+        assert isinstance(body.rate, Fraction)
         group_routes = [lfo_cc_route(reference, 'rate', n, a) for n, _, a in admitted]
         minimum, maximum = additive_bounds(group_routes, float(body.rate))
         if minimum < 0:
@@ -769,6 +809,7 @@ def accepted_lfo(
     unimplemented: list[UnimplementedFeature],
     *,
     allow_zero_depth: bool = False,
+    allow_zero_rate: bool = False,
 ) -> bool:
     invalid = False
     for suffix, low, high in [
@@ -791,7 +832,7 @@ def accepted_lfo(
     if (
         invalid
         or not (allow_zero_depth or float(values.get(f'{prefix}_depth', '0')))
-        or not float(values.get(f'{prefix}_freq', '0'))
+        or not (allow_zero_rate or float(values.get(f'{prefix}_freq', '0')))
     ):
         return False
     reason = None
@@ -818,7 +859,7 @@ def waveform_lfo(
 ) -> envelfo.LFO | envelfo.Patch:
     if wave == 1:
         return parabolic_lfo(values, prefix, output_rate)
-    rate = Fraction(values[f'{prefix}_freq'])
+    rate = Fraction(values.get(f'{prefix}_freq', '0'))
     delay = Fraction(
         ceil(Fraction(values.get(f'{prefix}_delay', '0')) * output_rate)
     ) / Fraction(output_rate)
@@ -1175,7 +1216,12 @@ def _activation(delay: Fraction, fade: Fraction) -> envelfo.Envelope:
 
 
 def lfo_values(
-    body: envelfo.EnveLFO, prefix: str, output_rate: float, *, extent: float
+    body: envelfo.EnveLFO,
+    prefix: str,
+    output_rate: float,
+    *,
+    extent: float,
+    allow_zero_rate: bool = False,
 ) -> dict[str, str] | None:
     if (
         prefix.startswith('lfo')
@@ -1197,7 +1243,9 @@ def lfo_values(
     if seeded:
         rate /= 2
     numbered = prefix.startswith('lfo')
-    if (numbered and not 0 <= rate <= 100) or (not numbered and not 0 < rate <= 20):
+    if (numbered and not 0 <= rate <= 100) or (
+        not numbered and (not 0 <= rate <= 20 or not rate and not allow_zero_rate)
+    ):
         return None
     frequency = _decimal(rate)
     if frequency is None:

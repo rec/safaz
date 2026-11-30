@@ -5,6 +5,14 @@ import harness
 import numpy as np
 import pytest
 import soundfile
+from enge.performance import MidiConverter
+from enge.sample_instrument import OfflineSampler, prepare
+from middy.messages import ControlChange, NoteOn
+from ufor.interface import ScoreReference
+from ufor.samples import trace
+
+from safaz.model import SfzMidiBindingRequest
+from safaz.reader import read
 
 
 @pytest.mark.parametrize(
@@ -13,15 +21,16 @@ import soundfile
     ids=['base', 'rate', 'depth', 'rate-and-depth'],
 )
 @pytest.mark.parametrize(
-    ('prefix', 'depth_name'),
-    [('amplfo', 'depth'), ('lfo1', 'volume')],
-    ids=['legacy', 'numbered'],
+    ('prefix', 'depth_name', 'zero_origin'),
+    [('amplfo', 'depth', False), ('lfo1', 'volume', False), ('amplfo', 'depth', True)],
+    ids=['legacy', 'numbered', 'legacy-zero-base'],
 )
 def test_sfizz_held_cc_adds_to_lfo_frequency_and_volume_depth(
     rate_cc: int,
     depth_cc: int,
     prefix: str,
     depth_name: str,
+    zero_origin: bool,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -29,17 +38,62 @@ def test_sfizz_held_cc_adds_to_lfo_frequency_and_volume_depth(
     if not probe:
         pytest.skip('Held LFO CCs require the pinned sfizz MIDI probe')
     _, _, _, output = reference_paths
-    folder = output / f'held-lfo-cc-{prefix}-{rate_cc}-{depth_cc}'
+    folder = output / f'held-lfo-cc-{prefix}-{rate_cc}-{depth_cc}-{zero_origin}'
     rate = harness.RATE / 4096
-    _assert_held_gain(
+    sfz, source, onset, reference = _assert_held_gain(
         probe,
         folder,
-        f'{prefix}_wave=0 {prefix}_freq={rate} {prefix}_freq_oncc20={rate} '
-        f'{prefix}_{depth_name}=2 {prefix}_{depth_name}_oncc21=4',
+        f'{prefix}_wave=0 {prefix}_freq_oncc20={rate} '
+        f'{prefix}_{depth_name}=2 {prefix}_{depth_name}_oncc21=4'
+        + (f' {prefix}_freq={rate}' if not zero_origin else ''),
         f'0 c 20 {rate_cc}\n0 c 21 {depth_cc}\n',
-        rate * (1 + rate_cc / 127),
+        rate * (int(not zero_origin) + rate_cc / 127),
         2 + 4 * depth_cc / 127,
     )
+    if not zero_origin:
+        return
+    result = read(
+        sfz,
+        amplitude_lfo_response='sfizz_waveforms',
+        lfo_rate_response='portable_step',
+        lfo_depth_response='portable_step',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert result.complete and result.instrument and result.binding, (
+        result.unimplemented
+    )
+    document = result.instrument
+    converter = MidiConverter(
+        source='keys', binding=result.binding, instrument=document
+    )
+    events = [
+        *converter.feed(
+            ControlChange(channel=1, controller=20, value=rate_cc), tick=0, ordinal=0
+        ),
+        *converter.feed(
+            ControlChange(channel=1, controller=21, value=depth_cc), tick=0, ordinal=1
+        ),
+        *converter.feed(
+            NoteOn(channel=1, note=60, velocity=127), tick=onset, ordinal=0
+        ),
+    ]
+    actions = trace.prepare(document.body, events, seed=0).actions
+    prepared = prepare(document, {document.assets[0].name: source})
+    for backend in ('numpy', 'native'):
+        rendered = OfflineSampler(prepared, backend).advance(actions, 0, harness.RATE)
+        soundfile.write(
+            folder / f'{backend}.wav', rendered, harness.RATE, subtype='FLOAT'
+        )
+        np.testing.assert_allclose(
+            rendered[onset : onset + len(reference), 0] / rendered[onset, 0],
+            reference / reference[0],
+            rtol=0,
+            atol=harness.PCM_ERROR / reference[0],
+        )
 
 
 @pytest.mark.parametrize('suffix', ['chanaft', 'polyaft'])
@@ -79,7 +133,7 @@ def _assert_held_gain(
     controls: str,
     frequency: float,
     depth: float,
-) -> None:
+) -> tuple[Path, np.ndarray, int, np.ndarray]:
     folder.mkdir()
     source = np.zeros((harness.RATE, 2))
     source[:, 0] = 1 / 16
@@ -111,3 +165,4 @@ def _assert_held_gain(
     np.testing.assert_allclose(
         audio[onset + frames, 0], expected, rtol=0, atol=harness.PCM_ERROR
     )
+    return sfz, source, onset, audio[onset : onset + len(frames), 0]

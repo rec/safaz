@@ -2,6 +2,7 @@
 
 import json
 import math
+from collections.abc import Collection
 from fractions import Fraction
 from typing import Literal
 
@@ -51,6 +52,7 @@ from .modulators import (
     CcCrossfadeResponse,
     LfoDepthResponse,
     LfoRateResponse,
+    additive_bounds,
     additive_parameter,
     amplfo_depth_scale,
     amplfo_gain_route,
@@ -607,6 +609,7 @@ def _region(
         curves,
         pressure_control,
         key_pressure_control,
+        allow_zero_lfo_rate=f'sfz-{LEGACY_LFO_SOURCES["fillfo"]}' in lfo_rates,
     )
     opcodes.extend(o for o in filters if o not in envelopes)
     equalizer, eq_routes, eq_generators = _eq_opcodes(
@@ -629,6 +632,7 @@ def _region(
             cc_crossfade_response,
             lfo_depth_enabled=lfo_depth_response == 'portable_step'
             and slot.trigger == enums.TriggerKind.start,
+            active_lfo_rates=lfo_rates.keys(),
         )
         if o not in filters and o not in equalizer and o not in envelopes
     )
@@ -1999,6 +2003,8 @@ def _filter_opcodes(
     curves: dict[tuple[float, ...], int],
     pressure_control: str | None = None,
     key_pressure_control: str | None = None,
+    *,
+    allow_zero_lfo_rate: bool = False,
 ) -> tuple[list[Opcode], list[modulation.Route], set[str]]:
     local = slot.processing
     common = document.body.settings.processing
@@ -2071,6 +2077,7 @@ def _filter_opcodes(
                     resonance=resonance,
                     pressure_control=pressure_control,
                     key_pressure_control=key_pressure_control,
+                    allow_zero_lfo_rate=allow_zero_lfo_rate,
                 )
                 values.update(tracking)
                 exported_routes.extend(routes)
@@ -2093,6 +2100,7 @@ def _filter_modulation_opcodes(
     resonance: bool,
     pressure_control: str | None,
     key_pressure_control: str | None,
+    allow_zero_lfo_rate: bool,
 ) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
     target = modulation.Target(
         name=f'filter-{filter.name}', parameter='q' if resonance else 'cutoff_hz'
@@ -2175,7 +2183,16 @@ def _filter_modulation_opcodes(
                 return {}, [], set()
         elif (
             prefix == 'fil'
-            and (lfo := _lfo_export(slot, route, 'fillfo', output_rate)) is not None
+            and (
+                lfo := _lfo_export(
+                    slot,
+                    route,
+                    'fillfo',
+                    output_rate,
+                    allow_zero_rate=allow_zero_lfo_rate,
+                )
+            )
+            is not None
         ):
             opcodes, reference, _ = lfo
             values.update(opcodes)
@@ -2377,6 +2394,7 @@ def _lfo_export(
     filter_destination: Literal['cutoff', 'cutoff2', 'resonance', 'resonance2']
     | None = None,
     eq_destination: str | None = None,
+    allow_zero_rate: bool = False,
 ) -> tuple[dict[str, str], str, float] | None:
     numbered = prefix.startswith('lfo')
     if (
@@ -2520,7 +2538,9 @@ def _lfo_export(
         not in slot.modulation.sources
     ):
         return None
-    values = lfo_values(body, prefix, output_rate, extent=extent)
+    values = lfo_values(
+        body, prefix, output_rate, extent=extent, allow_zero_rate=allow_zero_rate
+    )
     if values is None or (amplitude and depth and numbered_signal_minimum(body) < 0):
         return None
     suffix = (
@@ -2582,7 +2602,9 @@ def _lfo_rate_export(
         ):
             continue
         routes = [r for r in slot.modulation.routes if r.target == target]
-        if not routes or parameter != additive_parameter(routes, float(body.rate)):
+        if not routes or (parameter.minimum, parameter.maximum) != additive_bounds(
+            routes, float(body.rate)
+        ):
             continue
         opcodes: dict[int, Opcode] = {}
         for route in routes:
@@ -2633,6 +2655,8 @@ def _amplfo_depth_export(
     gain: modulation.Route,
     controllers: dict[str, int],
     output_rate: float,
+    *,
+    allow_zero_rate: bool,
 ) -> tuple[dict[str, str], list[modulation.Route]] | None:
     if (
         gain.source != LEGACY_LFO_SOURCES['amplfo']
@@ -2690,7 +2714,13 @@ def _amplfo_depth_export(
     if amplfo_depth_scale(base, list(amounts.values())) != scale:
         return None
     normalized_body = body.model_copy(update={'depth': 1.0})
-    values = lfo_values(normalized_body, 'amplfo', output_rate, extent=1)
+    values = lfo_values(
+        normalized_body,
+        'amplfo',
+        output_rate,
+        extent=1,
+        allow_zero_rate=allow_zero_rate,
+    )
     if values is None:
         return None
     values['amplfo_depth'] = _number_text(base)
@@ -2747,6 +2777,8 @@ def _pitch_modulation_export(
     controllers: dict[str, int],
     bend_control: str | None,
     curves: dict[tuple[float, ...], int],
+    *,
+    allow_zero_rate: bool,
 ) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
     target = modulation.Target(name='processing', parameter='tuning_cents')
     routes = [r for r in slot.modulation.routes if r.target == target]
@@ -2833,7 +2865,15 @@ def _pitch_modulation_export(
             values['pitch_keytrack'] = str(tracking)
         elif (
             'pitchlfo_depth' not in values
-            and (lfo := _lfo_export(slot, route, 'pitchlfo', _output_rate(document)))
+            and (
+                lfo := _lfo_export(
+                    slot,
+                    route,
+                    'pitchlfo',
+                    _output_rate(document),
+                    allow_zero_rate=allow_zero_rate,
+                )
+            )
             is not None
         ):
             opcodes, reference, _ = lfo
@@ -3160,6 +3200,8 @@ def _amplitude_lfo_export(
     cc_crossfade_response: CcCrossfadeResponse,
     curves: dict[tuple[float, ...], int],
     lfo_depth_enabled: bool,
+    *,
+    allow_zero_rate: bool,
 ) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
     target = modulation.Target(name='processing', parameter='amplitude')
     routes = [r for r in slot.modulation.routes if r.target == target]
@@ -3200,7 +3242,11 @@ def _amplitude_lfo_export(
             and 'amplfo_depth' not in values
             and (
                 live := _amplfo_depth_export(
-                    slot, route, controllers, _output_rate(document)
+                    slot,
+                    route,
+                    controllers,
+                    _output_rate(document),
+                    allow_zero_rate=allow_zero_rate,
                 )
             )
             is not None
@@ -3225,7 +3271,15 @@ def _amplitude_lfo_export(
             opcodes, reference = flex
         elif (
             'amplfo_depth' not in values
-            and (legacy := _lfo_export(slot, route, 'amplfo', _output_rate(document)))
+            and (
+                legacy := _lfo_export(
+                    slot,
+                    route,
+                    'amplfo',
+                    _output_rate(document),
+                    allow_zero_rate=allow_zero_rate,
+                )
+            )
             is not None
         ):
             opcodes, reference, _ = legacy
@@ -3306,13 +3360,25 @@ def _modulation_opcodes(
     cc_crossfade_response: CcCrossfadeResponse,
     *,
     lfo_depth_enabled: bool = False,
+    active_lfo_rates: Collection[str] = (),
 ) -> list[Opcode]:
     supported: list[modulation.Route] = []
     pitch, pitch_routes, pitch_generators = _pitch_modulation_export(
-        document, slot, controllers, bend_control, curves
+        document,
+        slot,
+        controllers,
+        bend_control,
+        curves,
+        allow_zero_rate=f'sfz-{LEGACY_LFO_SOURCES["pitchlfo"]}' in active_lfo_rates,
     )
     volume, volume_routes, volume_generators = _amplitude_lfo_export(
-        document, slot, controllers, cc_crossfade_response, curves, lfo_depth_enabled
+        document,
+        slot,
+        controllers,
+        cc_crossfade_response,
+        curves,
+        lfo_depth_enabled,
+        allow_zero_rate=AMPLFO_REFERENCE in active_lfo_rates,
     )
     pan, pan_routes, pan_generators = _pan_modulation_export(
         document, slot, controllers, curves
