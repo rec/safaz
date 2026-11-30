@@ -45,14 +45,15 @@ from .modulators import (
     CONTROLLER_DEPTHS,
     CONTROLLER_RATIOS,
     EQ_FIELDS,
+    LEGACY_LFO_SOURCES,
     CcCrossfadeResponse,
     LfoRateResponse,
     additive_parameter,
     amplitude_parameter,
     cc_fade_points,
     controller_points,
+    lfo_rate_route,
     lfo_values,
-    numbered_lfo_rate_route,
     numbered_signal_minimum,
     numbered_source_extent,
     stepped_bend_values,
@@ -551,9 +552,7 @@ def _region(
     opcodes.extend(_processing_opcodes(document, slot, path, issues, seeded_variation))
     lfo_rates: dict[str, list[Opcode]] = {}
     if lfo_rate_response == 'portable_step' and slot.trigger == enums.TriggerKind.start:
-        slot, lfo_rates = _numbered_lfo_rate_export(
-            slot, controllers, _output_rate(document)
-        )
+        slot, lfo_rates = _lfo_rate_export(slot, controllers, _output_rate(document))
     envelopes, envelope_routes = _envelope_opcodes(document, slot, path, issues)
     opcodes.extend(envelopes)
     filters, filter_routes, generators = _filter_opcodes(
@@ -596,7 +595,7 @@ def _region(
                 issues,
                 f'{path}.envelfos.{reference}',
                 slot.envelfos[reference],
-                'SFZ rate CCs require an exported numbered LFO',
+                'SFZ rate CCs require an exported LFO',
             )
     _slot_issues(slot, path, issues, generators)
     return opcodes
@@ -864,7 +863,7 @@ def _midi_export(
                             r.source == b.name
                             and (
                                 r.target.name.startswith('eq-')
-                                or r.target.name.startswith('envelfo-numbered-lfo-')
+                                or r.target.is_lfo_parameter()
                                 and r.target.parameter == 'rate'
                             )
                             for r in s.modulation.routes
@@ -2502,7 +2501,7 @@ def _lfo_export(
     )
 
 
-def _numbered_lfo_rate_export(
+def _lfo_rate_export(
     slot: SampleSlot, controllers: dict[str, int], output_rate: float
 ) -> tuple[SampleSlot, dict[str, list[Opcode]]]:
     if not output_rate.is_integer() or not 0 < output_rate < 2**32:
@@ -2511,12 +2510,19 @@ def _numbered_lfo_rate_export(
     exported: dict[str, list[Opcode]] = {}
     for parameter in slot.modulation.parameters:
         target = parameter.target
-        if target.parameter != 'rate' or not target.name.startswith(
-            'envelfo-numbered-lfo-'
-        ):
+        if target.parameter != 'rate' or not target.is_lfo_parameter():
             continue
         reference = target.name.removeprefix('envelfo-')
-        number = reference.removeprefix('numbered-lfo-')
+        if reference.startswith('numbered-lfo-'):
+            prefix = f'lfo{reference.removeprefix("numbered-lfo-")}'
+            source = reference
+        else:
+            source = reference.removeprefix('sfz-')
+            prefix = next(
+                (p for p, n in LEGACY_LFO_SOURCES.items() if source == n), None
+            )
+            if prefix is None or source == reference:
+                continue
         body = slot.envelfos.get(reference)
         if (
             not isinstance(body, envelfo.LFO)
@@ -2525,7 +2531,8 @@ def _numbered_lfo_rate_export(
             or body.fade_in
             or not any(
                 isinstance(b, processing.GeneratorBinding)
-                and b.name == b.reference == reference
+                and b.name == source
+                and b.reference == reference
                 for b in slot.bindings
             )
         ):
@@ -2542,7 +2549,7 @@ def _numbered_lfo_rate_export(
             if cc is None or cc in opcodes:
                 break
             amount = route.points[-1].amount
-            if not 0 < abs(amount) <= 100 or route != numbered_lfo_rate_route(
+            if not 0 < abs(amount) <= 100 or route != lfo_rate_route(
                 reference, cc, amount
             ):
                 break
@@ -2552,7 +2559,7 @@ def _numbered_lfo_rate_export(
             ):
                 break
             opcodes[cc] = Opcode(
-                name=f'lfo{number}_freq_oncc{cc}', value=_number_text(amount)
+                name=f'{prefix}_freq_oncc{cc}', value=_number_text(amount)
             )
         if len(opcodes) == len(routes):
             handled.add(target)

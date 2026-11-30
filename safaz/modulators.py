@@ -14,7 +14,7 @@ from .registry import (
     NUMBERED_EQ_FIELDS,
     NUMBERED_LFO,
     NUMBERED_LFO_FIELDS,
-    NUMBERED_LFO_RATE_CC,
+    lfo_rate_cc,
 )
 
 LfoResponse = Literal[
@@ -30,6 +30,11 @@ FilterLfoResponse = Literal[
 CcCrossfadeResponse = Literal['diagnose', 'portable_ramp', 'sfizz_endpoints']
 EqLfoResponse = Literal['diagnose', 'sfizz_waveforms', 'portable_seeded']
 LfoRateResponse = Literal['diagnose', 'portable_step']
+LEGACY_LFO_SOURCES = {
+    'amplfo': 'amplitude-lfo',
+    'pitchlfo': 'pitch-lfo',
+    'fillfo': 'filter-lfo',
+}
 
 
 def selected_wave(
@@ -82,9 +87,9 @@ def numbered_lfos(
     groups: dict[int, dict[str, ParsedOpcode]] = {}
     step_groups: dict[int, list[tuple[str, ParsedOpcode]]] = {}
     for declaration in declarations:
-        if NUMBERED_LFO_RATE_CC.fullmatch(declaration.opcode):
-            continue
         if match := NUMBERED_LFO.fullmatch(declaration.opcode):
+            if lfo_rate_cc(declaration.opcode) is not None:
+                continue
             number = int(match[1])
             field = {
                 'wave1': 'wave',
@@ -255,9 +260,7 @@ def numbered_lfos(
     return result
 
 
-def numbered_lfo_rate_route(
-    reference: str, controller: int, amount: float
-) -> modulation.Route:
+def lfo_rate_route(reference: str, controller: int, amount: float) -> modulation.Route:
     name = f'{reference}-rate-cc-{controller}'
     return modulation.Route(
         name=name,
@@ -272,7 +275,7 @@ def numbered_lfo_rate_route(
     )
 
 
-def numbered_lfo_rate_modulation(
+def lfo_rate_modulation(
     declarations: list[ParsedOpcode],
     generators: dict[str, envelfo.EnveLFO],
     response: LfoRateResponse,
@@ -282,10 +285,11 @@ def numbered_lfo_rate_modulation(
 ) -> tuple[modulation.Modulation, list[ControlBinding]]:
     groups: dict[str, dict[tuple[int, str], ParsedOpcode]] = {}
     for declaration in declarations:
-        if match := NUMBERED_LFO_RATE_CC.fullmatch(declaration.opcode):
-            number, kind, controller = match.groups()
-            key = int(controller), kind
-            groups.setdefault(f'numbered-lfo-{int(number)}', {})[key] = declaration
+        if match := lfo_rate_cc(declaration.opcode):
+            prefix, kind, controller = match
+            source = LEGACY_LFO_SOURCES.get(prefix)
+            reference = f'sfz-{source}' if source else f'numbered-lfo-{int(prefix[3:])}'
+            groups.setdefault(reference, {})[controller, kind] = declaration
     sources: list[modulation.Source] = []
     parameters: list[modulation.Parameter] = []
     routes: list[modulation.Route] = []
@@ -294,19 +298,14 @@ def numbered_lfo_rate_modulation(
         body = generators.get(reference)
         reason = None
         if response == 'diagnose':
-            reason = 'SFZ numbered LFO rate requires lfo_rate_response="portable_step"'
+            reason = 'SFZ LFO rate requires lfo_rate_response="portable_step"'
         elif not midi_available:
-            reason = (
-                'SFZ numbered LFO rate requires a shared MIDI channel binding request'
-            )
+            reason = 'SFZ LFO rate requires a shared MIDI channel binding request'
         elif not output_rate.is_integer() or not 0 < output_rate < 2**32:
-            reason = (
-                'SFZ numbered LFO rate requires a positive 32-bit integer sample rate'
-            )
+            reason = 'SFZ LFO rate requires a positive 32-bit integer sample rate'
         elif not isinstance(body, envelfo.LFO) or body.delay or body.fade_in:
             reason = (
-                'SFZ numbered LFO rate requires a supported single wave '
-                'without delay or fade'
+                'SFZ LFO rate requires a supported single wave without delay or fade'
             )
         if reason is not None:
             for declaration in group.values():
@@ -320,13 +319,13 @@ def numbered_lfo_rate_modulation(
                 _add_unimplemented(
                     unimplemented,
                     declaration,
-                    'SFZ numbered LFO rate CC must be 0 to 127',
+                    'SFZ LFO rate CC must be 0 to 127',
                 )
             elif controller in modified:
                 _add_unimplemented(
                     unimplemented,
                     declaration,
-                    'SFZ numbered LFO rate supports plain CCs with no curve, '
+                    'SFZ LFO rate supports plain CCs with no curve, '
                     'smoothing or step modifier',
                 )
             elif amount := _numbered_value(declaration, -100, 100, unimplemented):
@@ -334,7 +333,7 @@ def numbered_lfo_rate_modulation(
                     (
                         controller,
                         declaration,
-                        numbered_lfo_rate_route(reference, controller, amount),
+                        lfo_rate_route(reference, controller, amount),
                     )
                 )
         if not admitted:
@@ -346,7 +345,7 @@ def numbered_lfo_rate_modulation(
                 _add_unimplemented(
                     unimplemented,
                     declaration,
-                    'Combined SFZ numbered LFO rate can become negative',
+                    'Combined SFZ LFO rate can become negative',
                 )
             continue
         parameters.append(

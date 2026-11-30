@@ -37,14 +37,14 @@ def opcode_support(name: str) -> tuple[Support, str | None, str | None]:
         )
         is not None
     )
-    lfo_rate_cc = NUMBERED_LFO_RATE_CC.fullmatch(canonical) is not None
+    rate_cc = lfo_rate_cc(canonical) is not None
     if (
         canonical in PARSABLE_OPCODES
         or CONTROLLER_CONDITION.fullmatch(canonical)
         or CONTROLLER_TRIGGER.fullmatch(canonical)
         or CONTROLLER_CROSSFADE.fullmatch(canonical)
         or continuous_cc
-        or lfo_rate_cc
+        or rate_cc
         or _numbered_lfo_option(canonical)
         or _flex_envelope_option(canonical)
         or EQUALIZER_BAND.fullmatch(canonical)
@@ -62,7 +62,7 @@ def opcode_support(name: str) -> tuple[Support, str | None, str | None]:
             return Support.ambiguous, version, category
         if (
             canonical in CONDITIONAL_BINDING_OPCODES
-            or lfo_rate_cc
+            or rate_cc
             or CONTROLLER_TRIGGER.fullmatch(canonical)
             or CONTROLLER_CROSSFADE.fullmatch(canonical)
             or continuous_cc
@@ -93,6 +93,16 @@ def opcode_support(name: str) -> tuple[Support, str | None, str | None]:
 def header_support(name: str) -> Support:
     """Classify a standard header or a vendor extension."""
     return HEADERS.get(name, Support.vendor_extension)
+
+
+def lfo_rate_cc(name: str) -> tuple[str, str, int] | None:
+    """Identify a frequency CC and normalize the legacy `freqcc` spelling."""
+    if match := LFO_RATE_CC.fullmatch(name):
+        prefix, kind, controller = match.groups()
+        return prefix, kind, int(controller)
+    if match := LEGACY_LFO_RATE_ALIAS.fullmatch(name):
+        return match[1], 'oncc', int(match[2])
+    return None
 
 
 def _numbered_lfo_option(name: str) -> bool:
@@ -272,8 +282,9 @@ def support_table() -> str:
         'multiplier cannot be negative. '
         'Other numbered destinations and oscillator modifiers retain diagnostics.',
         '',
-        '`lfo_rate_response="portable_step"` maps plain `lfoN_freq_onccK` '
-        'for a supported single-wave numbered LFO without delay or fade. '
+        '`lfo_rate_response="portable_step"` maps plain frequency CCs for '
+        'supported numbered and legacy single-wave LFOs without delay or fade. '
+        'Legacy LFOs require a positive base frequency and accept `freqccK` aliases. '
         'It adds normalized MIDI CC values in Hz, with nonnegative rate bounds '
         'and event-timed steps. Export with the same profile preserves the rate '
         'routes. Pinned sfizz interpolates controls within its render block.',
@@ -1106,7 +1117,10 @@ TEMPLATES = {
     for k in STANDARD_OPCODES
     if any(c in k for c in 'NX*')
 }
-NUMBERED_LFO_RATE_CC = re.compile(r'lfo(\d+)_freq_(oncc|curvecc|stepcc|smoothcc)(\d+)')
+LFO_RATE_CC = re.compile(
+    r'(lfo\d+|amplfo|pitchlfo|fillfo)_freq_(oncc|curvecc|stepcc|smoothcc)(\d+)'
+)
+LEGACY_LFO_RATE_ALIAS = re.compile(r'(amplfo|pitchlfo|fillfo)_freqcc(\d+)')
 NUMBERED_LFO = re.compile(
     r'lfo(\d+)_(freq\w*|phase\w*|delay\w*|fade\w*|wave\d*|pitch\w*|volume\w*|pan\w*|'
     r'cutoff\w*|resonance\w*|amplitude\w*|'

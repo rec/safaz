@@ -303,16 +303,18 @@ A numbered LFO can drive pitch and volume from the same oscillator. Export
 writes the oscillator settings once and preserves both destinations.
 
 With a shared MIDI binding, `lfo_rate_response="portable_step"` imports plain
-`lfoN_freq_onccK` as a live rate in Hz for a supported numbered LFO with one
-deterministic wave and no delay or fade. It adds each CC's normalized value
-times its authored amount to the base frequency. Each amount must be between
-−100 and +100 Hz, and every reachable rate must be nonnegative. A zero rate
-holds the reached phase, and event-timed changes
-advance from that phase at the new rate. Pinned sfizz uses the same held-value
-equation and interpolates incoming control values within its render block.
-Export with the same profile preserves portable rate routes. Controller
-curves, smoothing, quantization, and complex or timed waveforms retain a
-diagnostic for the rate modifier.
+`lfoN_freq_onccK`, `amplfo_freq_onccK`, `pitchlfo_freq_onccK`, and
+`fillfo_freq_onccK` as live rates in Hz. It accepts one supported
+deterministic wave without delay or fade. The legacy forms require a positive
+base frequency under their existing waveform response profiles. Each CC adds
+its normalized value times an amount from −100 to +100 Hz to the base rate.
+Every reachable rate must be nonnegative. A zero rate holds the reached
+phase, and event-timed changes advance from that phase at the new rate.
+Pinned sfizz uses the same held-value equation and interpolates incoming
+control values within its render block. The legacy `freqccK` spelling is
+accepted on import. Export with the same profile writes `freq_onccK`.
+Pressure, CC curves, smoothing, quantization, and complex or timed waveforms
+retain diagnostics.
 
 `lfoN_amplitude` uses the same amplitude response profiles and takes a depth
 of 0–10,000 percent. Its linear gain is `depth / 100 * signal` and multiplies

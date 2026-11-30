@@ -2,6 +2,7 @@ from pathlib import Path
 
 import harness
 import numpy as np
+import pytest
 import soundfile
 from enge.performance import MidiConverter
 from enge.sample_instrument import OfflineSampler, SamplerSnapshot, prepare
@@ -13,11 +14,16 @@ from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
 
 
-def test_numbered_rate_cc_holds_phase_and_resumes_after_restore(
+@pytest.mark.parametrize(
+    'prefix,destination', [('lfo1', 'volume'), ('amplfo', 'depth')]
+)
+def test_rate_cc_holds_phase_and_resumes_after_restore(
+    prefix: str,
+    destination: str,
     reference_paths: tuple[Path, Path, Path, Path],
 ) -> None:
     _, _, _, output = reference_paths
-    folder = output / 'portable-lfo-rate-cc'
+    folder = output / f'portable-lfo-rate-cc-{prefix}'
     folder.mkdir()
     rate = harness.RATE
     source = np.zeros((rate, 2))
@@ -27,7 +33,8 @@ def test_numbered_rate_cc_holds_phase_and_resumes_after_restore(
     frequency = rate / 4096
     sfz.write_text(
         '<region> sample=sample.wav key=60 amp_veltrack=0 pitch_keytrack=0 '
-        f'lfo1_volume=6 lfo1_freq={frequency} lfo1_freq_oncc20={-frequency}\n'
+        f'{prefix}_{destination}=6 {prefix}_wave=0 '
+        f'{prefix}_freq={frequency} {prefix}_freq_oncc20={-frequency}\n'
     )
     result = read(
         sfz,

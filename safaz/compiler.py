@@ -68,7 +68,7 @@ from .modulators import (
     amplitude_parameter,
     cc_fade_points,
     controller_points,
-    numbered_lfo_rate_modulation,
+    lfo_rate_modulation,
     numbered_lfos,
     numbered_source_extent,
     selected_wave,
@@ -94,8 +94,8 @@ from .registry import (
     EQUALIZER_BAND,
     INITIAL_CONTROLLER,
     NUMBERED_EQ_FIELDS,
-    NUMBERED_LFO_RATE_CC,
     OPCODE_ALIASES,
+    lfo_rate_cc,
 )
 from .release import TimedChokeResponse, release_stage
 from .spatial import stereo_routes
@@ -306,12 +306,10 @@ def compile_instrument(
     }
     if lfo_rate_response == 'portable_step':
         sfizz_cc_numbers.update(
-            int(m[3])
+            m[2]
             for r in source.regions
             for d in r.opcodes
-            if (m := NUMBERED_LFO_RATE_CC.fullmatch(d.opcode))
-            and m[2] == 'oncc'
-            and int(m[3]) <= 127
+            if (m := lfo_rate_cc(d.opcode)) and m[1] == 'oncc' and m[2] <= 127
         )
     controller_numbers.update(sfizz_cc_numbers)
     release_history_triggers: set[str] = set()
@@ -2014,7 +2012,7 @@ def _slot(
         parameters.append(
             amplitude_parameter([r for r in routes if r.target == volume_target])
         )
-    lfo_rates, rate_bindings = numbered_lfo_rate_modulation(
+    lfo_rates, rate_bindings = lfo_rate_modulation(
         region.opcodes,
         generators,
         lfo_rate_response,

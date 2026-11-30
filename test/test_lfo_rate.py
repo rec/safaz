@@ -72,6 +72,73 @@ def test_numbered_lfo_rate_round_trips_shared_pitch_and_volume(
 
 
 @pytest.mark.parametrize(
+    ('prefix', 'reference', 'target', 'setup'),
+    [
+        ('amplfo', 'sfz-amplitude-lfo', 'amplitude', ''),
+        ('pitchlfo', 'sfz-pitch-lfo', 'tuning_cents', ''),
+        ('fillfo', 'sfz-filter-lfo', 'cutoff_hz', 'cutoff=2500 fil_type=lpf_2p'),
+    ],
+)
+def test_legacy_rate_alias_and_modern_spelling_share_a_controller(
+    prefix: str, reference: str, target: str, setup: str
+) -> None:
+    result = _compile(
+        f'<group> {prefix}_freq_oncc10=-100\n'
+        f'<region> sample=a.wav {prefix}_freq=12 {prefix}_depth=3 '
+        f'{prefix}_wave=0 {prefix}_freqcc10=-12 {setup}',
+        profile='portable_step',
+    )
+    assert result.complete and result.instrument is not None and result.binding
+    slot = result.instrument.body.slots[0]
+    assert reference in slot.envelfos
+    assert any(r.target.parameter == target for r in slot.modulation.routes)
+    parameter = next(
+        p for p in slot.modulation.parameters if p.target.parameter == 'rate'
+    )
+    assert parameter.target.name == f'envelfo-{reference}'
+    assert (parameter.minimum, parameter.maximum, parameter.default) == (0, 12, 12)
+    assert result.instrument.body.settings.controls['cc-10'].default == 0.5
+    output = exporter.write(
+        result.instrument,
+        midi_binding=result.binding,
+        lfo_rate_response='portable_step',
+    )
+    assert output.complete, output.unimplemented
+    assert f'{prefix}_freq_oncc10=-12' in output.contents
+    assert 'set_cc10=' not in output.contents
+    restored = _compile(output.contents, profile='portable_step')
+    assert restored.complete and restored.instrument and restored.binding
+    assert restored.instrument.body == result.instrument.body
+    assert restored.binding.body == result.binding.body
+
+
+@pytest.mark.parametrize(
+    ('suffix', 'reason'),
+    [
+        ('amplfo_freqcc20=-13', 'negative'),
+        ('amplfo_fade=1 amplfo_freq_oncc20=4', 'single wave'),
+        ('amplfo_wave=1 amplfo_freq_oncc20=4', 'single wave'),
+        (
+            'amplfo_freq_oncc20=4 amplfo_freq_smoothcc20=8',
+            'no curve, smoothing or step',
+        ),
+    ],
+)
+def test_unsupported_legacy_rate_preserves_the_static_lfo(
+    suffix: str, reason: str
+) -> None:
+    result = _compile(
+        '<region> sample=a.wav amplfo_freq=12 amplfo_depth=3 amplfo_wave=0 ' + suffix,
+        profile='portable_step',
+    )
+    assert not result.complete and result.instrument is not None
+    assert all(reason in d.reason for d in result.unimplemented)
+    slot = result.instrument.body.slots[0]
+    assert 'sfz-amplitude-lfo' in slot.envelfos
+    assert not any(p.target.parameter == 'rate' for p in slot.modulation.parameters)
+
+
+@pytest.mark.parametrize(
     ('suffix', 'opcodes', 'reason'),
     [
         ('lfo1_freq_oncc20=-13', {'lfo1_freq_oncc20'}, 'negative'),
@@ -171,6 +238,8 @@ def _compile(
         output_channels=['left', 'right'],
         amplitude_lfo_response='sfizz_waveforms',
         pitch_lfo_response='sfizz_waveforms',
+        filter_response='sfizz_rbj',
+        filter_lfo_response='sfizz_waveforms',
         lfo_rate_response=profile,
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),

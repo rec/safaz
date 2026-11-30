@@ -105,14 +105,14 @@ claim support.
   and seeded random sample-and-hold have explicit profiles. Numbered LFOs
   now support fixed deterministic pitch, volume, and two-filter cutoff and
   resonance modulation, including shared sources and independent phase and timing.
-  Plain numbered `lfoN_freq_onccK` rates import and export under
+  Plain numbered and legacy `freq_onccK` rates import and export under
   `lfo_rate_response="portable_step"` for a single deterministic wave with
   fixed zero delay and fade. Pinned sfizz reference audio verifies additive
-  held CC rate. A MIDI
-  fixture verifies event-timed rate changes, zero-rate phase hold and resume,
-  and snapshot restore across block partitions in both enge offline backends.
-  Legacy rate controls, destination-specific depth, CC curves and smoothing,
-  and player-specific interpolation need explicit mappings.
+  held CC rate. Numbered and legacy volume MIDI fixtures verify event-timed
+  rate changes, zero-rate phase hold and resume, and snapshot restore across
+  block partitions in both enge offline backends. Legacy oscillators with
+  an omitted or zero authored base rate, destination-specific depth, CC curves
+  and smoothing, and player-specific interpolation need explicit mappings.
   Up to eight deterministic subwaves combine with per-wave frequency ratios,
   output scales and offsets before the shared delay and fade. A pinned sfizz
   fixture checks a static sum above unity against both enge backends. A second
