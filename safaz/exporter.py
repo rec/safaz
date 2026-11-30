@@ -76,6 +76,7 @@ def write(
     sequence_counter: Literal['reject', 'all_note_ons'] = 'reject',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
+    reverse_coordinates: Literal['source_frames', 'sfizz_stream'] = 'source_frames',
 ) -> SfzExportResult:
     """Serialize a native instrument without reading or writing sample assets."""
     if polyphony_overflow not in ('diagnose', 'oldest_immediate'):
@@ -100,6 +101,8 @@ def write(
         raise ValueError(f'Unknown SFZ CC crossfade response: {cc_crossfade_response}')
     if variation_response not in ('diagnose', 'portable_seeded'):
         raise ValueError(f'Unknown SFZ variation response: {variation_response}')
+    if reverse_coordinates not in ('source_frames', 'sfizz_stream'):
+        raise ValueError(f'Unknown SFZ reverse coordinates: {reverse_coordinates}')
     issues: list[UnimplementedFeature] = []
     note_off_selection = logical_release_response == 'sfizz_note_off'
     if note_off_selection != instrument.body.logical_release_at_note_off and any(
@@ -179,6 +182,7 @@ def write(
             cc_crossfade_response,
             sequence_counter,
             variation_response == 'portable_seeded',
+            reverse_coordinates == 'sfizz_stream',
             issues,
         )
         written = {o.name for o in opcodes or []}
@@ -420,6 +424,7 @@ def _region(
     cc_crossfade_response: CcCrossfadeResponse,
     sequence_counter: Literal['reject', 'all_note_ons'],
     seeded_variation: bool,
+    sfizz_reverse_coordinates: bool,
     issues: list[UnimplementedFeature],
 ) -> list[Opcode] | None:
     path = f'body.slots[{index}]'
@@ -485,6 +490,7 @@ def _region(
             pressure_control,
             key_pressure_control,
             cc_crossfade_response,
+            sfizz_reverse_coordinates,
             issues,
         )
         return None
@@ -526,7 +532,9 @@ def _region(
     if not control:
         opcodes.extend(_trigger_opcodes(slot, path, issues))
     opcodes.extend(_choking(slot, groups, victims))
-    opcodes.extend(_playback_opcodes(document, slot, path, issues))
+    opcodes.extend(
+        _playback_opcodes(document, slot, path, issues, sfizz_reverse_coordinates)
+    )
     seeded_variation &= slot.trigger == enums.TriggerKind.start
     if seeded_variation:
         opcodes.extend(_playback_variation_opcodes(document, slot, sample_slice))
@@ -578,10 +586,11 @@ def _diagnose_omitted_slot(
     pressure_control: str | None,
     key_pressure_control: str | None,
     cc_crossfade_response: CcCrossfadeResponse,
+    sfizz_reverse_coordinates: bool,
     issues: list[UnimplementedFeature],
 ) -> None:
     _trigger_opcodes(slot, path, issues)
-    _playback_opcodes(document, slot, path, issues)
+    _playback_opcodes(document, slot, path, issues, sfizz_reverse_coordinates)
     instrument = document.body.settings.processing
     local = slot.processing
     if not slot.mapping.pitch_tracking and slot.mapping.reference_pitch_hz is not None:
@@ -1281,6 +1290,7 @@ def _playback_opcodes(
     slot: SampleSlot,
     path: str,
     issues: list[UnimplementedFeature],
+    sfizz_reverse_coordinates: bool,
 ) -> list[Opcode]:
     instrument = document.body.settings.playback
     value = slot.playback
@@ -1302,14 +1312,49 @@ def _playback_opcodes(
             direction,
             'Mirror traversal has no exact SFZ direction',
         )
-    if sample_slice.start_frame:
-        result.append(Opcode(name='offset', value=str(sample_slice.start_frame)))
-    if sample_slice.end_frame is not None:
-        result.append(
-            Opcode(name='end', value=str(_inclusive_end(sample_slice.end_frame)))
+    reversed_stream = (
+        sfizz_reverse_coordinates and direction == enums.Direction.backward
+    )
+    start, end = sample_slice.start_frame, sample_slice.end_frame
+    if reversed_stream:
+        frames = next(
+            a.audio.frames for a in document.assets if a.name == sample_slice.asset
         )
+        assert frames is not None
+        start, end = frames - end, frames - start
+        if end == 1:
+            _issue(
+                issues,
+                f'{path}.playback',
+                sample_slice,
+                'Pinned sfizz reserves end=0 for silent regions',
+            )
+        if end == frames:
+            end = None
+    if start:
+        result.append(Opcode(name='offset', value=str(start)))
+    if end is not None:
+        result.append(Opcode(name='end', value=str(_inclusive_end(end))))
     if sample_slice.loop is not None:
         loop = sample_slice.loop
+        loop_start, loop_end = loop.start_frame, loop.end_frame
+        if reversed_stream:
+            assert frames is not None
+            loop_start, loop_end = frames - loop_end, frames - loop_start
+            if loop_start:
+                _issue(
+                    issues,
+                    f'{path}.playback.loop.start_frame',
+                    loop.start_frame,
+                    'Pinned sfizz blends pre-loop audio for a nonzero loop start',
+                )
+            if loop.direction != enums.Direction.backward:
+                _issue(
+                    issues,
+                    f'{path}.playback.loop.direction',
+                    loop.direction,
+                    'Pinned sfizz reverse loops traverse backward in the source file',
+                )
         result.extend(
             [
                 Opcode(
@@ -1320,13 +1365,13 @@ def _playback_opcodes(
                         else 'loop_sustain'
                     ),
                 ),
-                Opcode(name='loop_start', value=str(loop.start_frame)),
-                Opcode(name='loop_end', value=str(_inclusive_end(loop.end_frame))),
+                Opcode(name='loop_start', value=str(loop_start)),
+                Opcode(name='loop_end', value=str(_inclusive_end(loop_end))),
             ]
         )
         if loop.repeat_count is not None:
             result.append(Opcode(name='loop_count', value=str(loop.repeat_count)))
-        if loop.direction != enums.Direction.forward:
+        if not reversed_stream and loop.direction != enums.Direction.forward:
             result.append(
                 Opcode(
                     name='loop_type',

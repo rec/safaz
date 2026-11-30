@@ -1,3 +1,5 @@
+from typing import Literal
+
 import pytest
 from ufor.samples.enums import Direction
 from ufor.samples.metadata import AudioMetadata, EmbeddedLoop
@@ -81,7 +83,93 @@ def test_sfz_default_velocity_excludes_note_off() -> None:
     assert result.instrument.body.slots[0].mapping.minimum_velocity == 1 / 127
 
 
-def _compile(text: str, embedded_loop: EmbeddedLoop | None = None) -> SfzCompileResult:
+def test_sfizz_reverse_coordinates_reflect_slice_and_loop() -> None:
+    result = _compile(
+        '<region> sample=loop.wav direction=reverse end=511 '
+        'loop_mode=loop_sustain loop_end=127',
+        reverse_coordinates='sfizz_stream',
+    )
+    assert result.complete and result.instrument is not None
+    sample = result.instrument.body.slices[0]
+    assert (sample.start_frame, sample.end_frame) == (47488, 48000)
+    assert sample.loop is not None
+    assert (sample.loop.start_frame, sample.loop.end_frame) == (47872, 48000)
+    assert sample.loop.direction == Direction.backward
+    exported = exporter.write(result.instrument, reverse_coordinates='sfizz_stream')
+    assert exported.complete, exported.unimplemented
+    assert 'loop_type=' not in exported.contents
+    restored = _compile(exported.contents, reverse_coordinates='sfizz_stream')
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body == result.instrument.body
+
+
+def test_sfizz_reverse_nonzero_loop_start_reports_the_crossfade() -> None:
+    result = _compile(
+        '<region> sample=loop.wav direction=reverse offset=64 end=511 '
+        'loop_mode=loop_continuous loop_start=96 loop_end=127',
+        reverse_coordinates='sfizz_stream',
+    )
+    assert result.instrument is not None and not result.complete
+    assert result.unimplemented[0].location.opcode == 'loop_start'
+    loop = result.instrument.body.slices[0].loop
+    assert loop is not None
+    assert (loop.start_frame, loop.end_frame) == (47872, 47904)
+    exported = exporter.write(result.instrument, reverse_coordinates='sfizz_stream')
+    assert not exported.complete
+    assert any('pre-loop audio' in d.reason for d in exported.unimplemented)
+
+
+def test_sfizz_reverse_loop_defaults_to_the_authored_slice() -> None:
+    result = _compile(
+        '<region> sample=loop.wav direction=reverse end=511 loop_mode=loop_continuous',
+        reverse_coordinates='sfizz_stream',
+    )
+    assert result.complete and result.instrument is not None
+    sample = result.instrument.body.slices[0]
+    assert sample.loop is not None
+    assert (sample.loop.start_frame, sample.loop.end_frame) == (47488, 48000)
+
+
+def test_sfizz_reverse_offset_with_earlier_loop_start_is_diagnosed() -> None:
+    result = _compile(
+        '<region> sample=loop.wav direction=reverse offset=64 '
+        'loop_mode=loop_continuous',
+        reverse_coordinates='sfizz_stream',
+    )
+    assert result.instrument is not None and not result.complete
+    assert result.unimplemented[0].location.opcode == 'loop_mode'
+    assert result.instrument.body.slices[0].loop is None
+
+
+def test_sfizz_reverse_coordinates_ignore_embedded_loop() -> None:
+    result = _compile(
+        '<region> sample=loop.wav direction=reverse offset=64',
+        embedded_loop=EmbeddedLoop(start_frame=10, end_frame=100, loop_type=0),
+        reverse_coordinates='sfizz_stream',
+    )
+    assert result.complete and result.instrument is not None
+    sample = result.instrument.body.slices[0]
+    assert (sample.start_frame, sample.end_frame, sample.loop) == (0, 47936, None)
+    exported = exporter.write(result.instrument, reverse_coordinates='sfizz_stream')
+    assert exported.complete, exported.unimplemented
+    assert 'offset=64' in exported.contents
+    assert '\nend=' not in exported.contents
+
+
+def test_sfizz_reverse_end_zero_reports_silent_region() -> None:
+    result = _compile(
+        '<region> sample=loop.wav direction=reverse end=0',
+        reverse_coordinates='sfizz_stream',
+    )
+    assert result.instrument is None
+    assert result.unimplemented[0].location.opcode == 'end'
+
+
+def _compile(
+    text: str,
+    embedded_loop: EmbeddedLoop | None = None,
+    reverse_coordinates: Literal['source_frames', 'sfizz_stream'] = 'source_frames',
+) -> SfzCompileResult:
     return compiler.compile_instrument(
         parser.parse(text),
         name='loop',
@@ -100,4 +188,5 @@ def _compile(text: str, embedded_loop: EmbeddedLoop | None = None) -> SfzCompile
         },
         output_timebase=Timebase(name='output', rate=Rate(numerator=48000)),
         output_channels=['mono'],
+        reverse_coordinates=reverse_coordinates,
     )

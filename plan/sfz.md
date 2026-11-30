@@ -49,7 +49,7 @@ claim support.
 | Buses, sends and effects | Map SFZ output numbers and named buses to explicit audio destinations. Define where dry and wet signals branch relative to voice gain, filtering and pan. The sample score and consumer must agree on per-voice versus shared effect state and tail lifetime. Verify multi-output routing, dry/wet gain and tails independently before mapping particular effects. |
 | Generated sources and waveguides | uFor needs a source model for generated voices with pitch, channel and lifetime semantics independently of a file asset. Consumers must implement generation and preserve oscillator or waveguide state on restore. safaz maps each supported source family and diagnoses waveform or physical-model options without a matching source. |
 | Vendor directives and opcodes | Quoted local includes now resolve against the main SFZ directory. Other vendor directives and opcodes still need named compatibility profiles with tests for conflicts with standard spellings. |
-| Player-dependent sample units | Establish the player, version, units and rounding for each affected opcode. Test endpoint inclusivity, reverse and loop behavior, source versus output rates, and embedded loop metadata. Use a profile when conventions differ. |
+| Player-dependent sample units | The `sfizz_stream` reverse profile reflects offsets and explicit loop coordinates, ignores embedded reverse loops, and matches pinned sfizz onsets and settled values across frame-zero loops at 24 and 48 kHz source rates. Qualify interpolation at the wrap, exact sample-end retirement, sfizz's pre-loop crossfade at nonzero loop starts, finite repetitions, and controller-dependent boundaries. |
 
 ### Remaining playback and conversion contracts
 

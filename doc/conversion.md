@@ -55,6 +55,20 @@ Each imported instrument selects `body.pan_law="sfizz"`. Mono `pan` and stereo
 audited cosine/sine gains and +3/+6 dB compensation once at rendering. Static
 channel routes remain the canonical maps, not baked copies of the pan gain.
 Export diagnoses `pan_law="native"` rather than silently changing its law.
+
+For pinned sfizz reverse playback, pass `reverse_coordinates="sfizz_stream"`
+to import and export. The profile measures offset and loop positions from the
+last source frame and reflects the authored slice bounds into the source file.
+Reverse playback ignores embedded WAV loops in sfizz. Explicit loops become
+backward loops in the native source, with an inclusive SFZ loop end.
+An active loop with omitted bounds starts at zero and ends at the authored
+sample end or the last source frame. Settled sample values across frame-zero
+loops agree with pinned sfizz at
+24 and 48 kHz source rates. Pinned sfizz blends audio from before a nonzero loop
+start, so those loops retain a diagnostic. This profile covers coordinate
+conversion. It diagnoses `end=0` as a silent region. Exact interpolation at
+the wrap and final sample retirement
+remain open.
 The convention does not include sfizz's lookup quantization, SIMD differences,
 master volume, time-varying spatial controls or client timing.
 

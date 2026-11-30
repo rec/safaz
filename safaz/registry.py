@@ -340,6 +340,10 @@ def support_table() -> str:
         'Export with the same profile preserves representable distributions. '
         'Unsafe offsets, ambiguous delays and seed portability retain diagnostics.',
         '',
+        '`reverse_coordinates="sfizz_stream"` reflects reverse offsets and loop '
+        'bounds from the end of the source. Pinned sfizz ignores embedded reverse '
+        'loops and blends audio before nonzero loop starts.',
+        '',
         '| Kind | Name | Version | Classification |',
         '| --- | --- | --- | --- |',
     ]

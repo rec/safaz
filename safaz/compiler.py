@@ -125,6 +125,7 @@ def compile_instrument(
         'diagnose', 'sfizz_symmetric', 'portable_ramp'
     ] = 'diagnose',
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
+    reverse_coordinates: Literal['source_frames', 'sfizz_stream'] = 'source_frames',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     volume_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
@@ -194,6 +195,8 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ pitch bend response: {pitch_bend_response}')
     if variation_response not in ('diagnose', 'portable_seeded'):
         raise ValueError(f'Unknown SFZ variation response: {variation_response}')
+    if reverse_coordinates not in ('source_frames', 'sfizz_stream'):
+        raise ValueError(f'Unknown SFZ reverse coordinates: {reverse_coordinates}')
     if cc_crossfade_response not in ('diagnose', 'portable_ramp', 'sfizz_endpoints'):
         raise ValueError(f'Unknown SFZ CC crossfade response: {cc_crossfade_response}')
     if pitch_cc_response not in ('diagnose', 'portable_ramp'):
@@ -344,6 +347,7 @@ def compile_instrument(
                 binding is not None,
                 pitch_bend_response,
                 variation_response,
+                reverse_coordinates == 'sfizz_stream',
                 cc_crossfade_response,
                 live_cc_responses,
                 filter_pressure_response,
@@ -968,6 +972,7 @@ def _slot(
     midi_available: bool,
     pitch_bend_response: Literal['diagnose', 'sfizz_symmetric', 'portable_ramp'],
     variation_response: Literal['diagnose', 'portable_seeded'],
+    sfizz_reverse_coordinates: bool,
     cc_crossfade_response: CcCrossfadeResponse,
     live_cc_responses: dict[str, Literal['diagnose', 'portable_ramp']],
     filter_pressure_response: Literal['diagnose', 'portable_step'],
@@ -1026,7 +1031,9 @@ def _slot(
             'Generated SFZ samples are not implemented',
         )
         return None
-    if 'end' in values and _integer(values['end'], 'end', minimum=-1) == -1:
+    if 'end' in values and _integer(values['end'], 'end', minimum=-1) <= (
+        0 if sfizz_reverse_coordinates and values.get('direction') == 'reverse' else -1
+    ):
         _add_unimplemented(
             unimplemented,
             declarations['end'],
@@ -1221,7 +1228,9 @@ def _slot(
             )
     if name := values.get('region_label'):
         kwargs['title'] = name
-    result = _playback(index, values, declarations, metadata, unimplemented)
+    result = _playback(
+        index, values, declarations, metadata, unimplemented, sfizz_reverse_coordinates
+    )
     sample_slice = playback.Slice.model_validate(
         dict(
             name=f'slice-{index}',
@@ -1959,8 +1968,10 @@ def _playback(
     declarations: dict[str, ParsedOpcode],
     metadata: AudioMetadata,
     unimplemented: list[UnimplementedFeature],
+    sfizz_reverse_coordinates: bool,
 ) -> dict[str, object]:
     result: dict[str, object] = {}
+    reversed_stream = sfizz_reverse_coordinates and values.get('direction') == 'reverse'
     if 'offset' in values:
         result['start_frame'] = _integer(values['offset'], 'offset', minimum=0)
     if 'end' in values:
@@ -1988,7 +1999,7 @@ def _playback(
         else:
             result['play_count'] = count
             mode = 'one_shot'
-    embedded_loop = metadata.embedded_loop
+    embedded_loop = None if reversed_stream else metadata.embedded_loop
     if (
         embedded_loop is not None
         and embedded_loop.loop_type not in (0, 1, 2)
@@ -2009,7 +2020,7 @@ def _playback(
             mode = 'no_loop'
 
     if mode is None:
-        if not metadata.embedded_loop_known:
+        if not reversed_stream and not metadata.embedded_loop_known:
             _add_unimplemented(
                 unimplemented,
                 declarations['sample'],
@@ -2034,6 +2045,11 @@ def _playback(
     elif mode.startswith('loop_'):
         start = values.get('loop_start')
         end = values.get('loop_end')
+        if reversed_stream:
+            if start is None:
+                start = '0'
+            if end is None:
+                end = values.get('end', str(metadata.frames - 1))
         embedded_type = (
             embedded_loop.loop_type
             if embedded_loop is not None and (start is None or end is None)
@@ -2043,6 +2059,13 @@ def _playback(
             embedded_type, 'forward'
         )
         loop_type = values.get('loop_type', default_loop_type)
+        if reversed_stream and loop_type != 'forward':
+            _add_unimplemented(
+                unimplemented,
+                declarations['loop_type'],
+                'Pinned sfizz uses forward traversal of the reversed stream',
+            )
+            loop_type = 'forward'
         if loop_type not in ('forward', 'backward', 'alternate'):
             raise ValueError(f'Region {index}: unsupported loop_type: {loop_type}')
         if start is None and embedded_loop is not None:
@@ -2054,8 +2077,15 @@ def _playback(
                 f'Region {index}: loop_start and loop_end require file metadata '
                 'or explicit values'
             )
+        loop_start = _integer(start, 'loop_start', minimum=0)
+        if reversed_stream and loop_start:
+            _add_unimplemented(
+                unimplemented,
+                declarations['loop_start'],
+                'Pinned sfizz uses pre-loop crossfade audio for a nonzero loop start',
+            )
         result['loop'] = playback.Loop(
-            start_frame=_integer(start, 'loop_start', minimum=0),
+            start_frame=loop_start,
             end_frame=_integer(end, 'loop_end', minimum=0) + 1,
             direction={
                 'forward': enums.Direction.forward,
@@ -2121,10 +2151,34 @@ def _playback(
         raise ValueError(f'Region {index}: offset is beyond the end of the sample')
     if end_frame > metadata.frames:
         raise ValueError(f'Region {index}: end is beyond the end of the sample')
-    if loop := result.get('loop'):
-        assert isinstance(loop, playback.Loop)
-        if loop.start_frame < start_frame or loop.end_frame > end_frame:
+    loop = result.get('loop')
+    assert loop is None or isinstance(loop, playback.Loop)
+    if loop is not None and (
+        loop.start_frame < start_frame or loop.end_frame > end_frame
+    ):
+        if not reversed_stream:
             raise ValueError(f'Region {index}: loop is outside the playback interval')
+        _add_unimplemented(
+            unimplemented,
+            declarations.get(
+                'loop_start' if loop.start_frame < start_frame else 'loop_end',
+                declarations.get('loop_mode', declarations['sample']),
+            ),
+            'Pinned sfizz reverse loop exceeds the native playback interval',
+        )
+        del result['loop']
+        loop = None
+    if reversed_stream:
+        result['start_frame'] = metadata.frames - end_frame
+        result['end_frame'] = metadata.frames - start_frame
+        if loop is not None:
+            result['loop'] = loop.model_copy(
+                update={
+                    'start_frame': metadata.frames - loop.end_frame,
+                    'end_frame': metadata.frames - loop.start_frame,
+                    'direction': enums.Direction.backward,
+                }
+            )
     return result
 
 

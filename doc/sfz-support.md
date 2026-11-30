@@ -40,6 +40,8 @@ Static stereo `width` and `position` use the mathematical sfizz pan law. Input p
 
 `variation_response="portable_seeded"` accepts bounded random gain, pitch, offset and delay in ordinary note-on regions. It preserves the variation ranges using independent, deterministic native draws. Export with the same profile preserves representable distributions. Unsafe offsets, ambiguous delays and seed portability retain diagnostics.
 
+`reverse_coordinates="sfizz_stream"` reflects reverse offsets and loop bounds from the end of the source. Pinned sfizz ignores embedded reverse loops and blends audio before nonzero loop starts.
+
 | Kind | Name | Version | Classification |
 | --- | --- | --- | --- |
 | Header | `<region>` | SFZ v1 | supported |
