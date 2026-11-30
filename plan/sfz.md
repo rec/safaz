@@ -45,7 +45,7 @@ claim support.
 
 | Area | Ownership and acceptance boundary |
 | --- | --- |
-| Beat-synchronized controls | Pinned sfizz source uses host beat position for positive `lfoN_beats` while transport plays and uses the voice frequency phase otherwise. The sampler has no host transport input. Scope fixed numbered LFO periods first. Verify phase across note starts, tempo changes, transport stops, block partitions and snapshot restore. Keep live beat-period modulation and sample synchronization separate. |
+| Beat-synchronized controls | The pinned sfizz fixture verifies a common host phase for staggered notes with positive `lfoN_beats` and a tempo change during playback. With transport stopped, each voice uses its own `lfoN_freq` phase from onset. The sampler needs a host transport input. Scope fixed numbered LFO periods first. Qualify mid-voice transport stops, seeks, arbitrary block partitions and snapshot restore. Keep live beat-period modulation and sample synchronization separate. |
 | Buses, sends and effects | `output_response="stereo_pairs"` maps dry output numbers to configured stereo pairs and supports static pan, width and position within a pair. Pinned sfizz folds the tested pairs in a stereo client. The portable profile reports a missing pair at the authored opcode. A pinned identity-bus fixture verifies independent direct and return gains, post-pan sends, and isolation between pairs. Live spatial targets still need pair-local routing. Specify shared effect state and the lifetime of effect tails after voice retirement. |
 | Generated sources and waveguides | uFor needs a source model for generated voices with pitch, channel and lifetime semantics independently of a file asset. Start with a fixed-phase pitched sine and silence. The pinned probe verifies both, including independent release of concurrent sine voices at different pitches. Consumers must preserve oscillator state on restore. Other waveform families, unison and waveguides still need specific contracts. |
 | Vendor directives and opcodes | Quoted local includes now resolve against the main SFZ directory. Other vendor directives and opcodes still need named compatibility profiles with tests for conflicts with standard spellings. |
@@ -124,11 +124,12 @@ claim support.
   Both offline enge backends match pinned sfizz on held legacy amplifier
   rate and depth, including isolation from pressure on another key. CC curves,
   smoothing, and player-specific interpolation need explicit mappings.
-  Plain `amplfo` depth CCs and pressure have an event-step profile for a
-  zero-centered wave, including zero base depth and negative-only intervals.
-  Both offline backends verify
-  independent rate and depth controls through a phase hold and snapshot
-  restore. Depths crossing zero, legacy pitch and filter depth controls, and
+  Plain legacy amplitude, pitch and first-filter depth CCs and pressure have
+  an event-step profile for a zero-centered wave, including zero base depth
+  and negative-only intervals. Both offline backends verify amplitude rate
+  and depth controls through a phase hold and snapshot restore. Held pitch
+  and cutoff controls match equivalent static tuning and cutoff in pinned
+  sfizz and both enge offline backends. Depths crossing zero and
   per-destination numbered depth still need portable mappings.
   Up to eight deterministic subwaves combine with per-wave frequency ratios,
   output scales and offsets before the shared delay and fade. A pinned sfizz

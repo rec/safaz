@@ -89,9 +89,12 @@ directly to the unmodified sfizz synth. It renders two seconds of stereo
 float audio at 48 kHz. The fixture records the direct events, the MIDI input
 used by enge, and all three WAVs.
 
-The dry output routing fixture also uses the probe's optional final channel
-count argument. Rebuild the probe from this checkout for that fixture. The
-unchanged three-argument invocation renders two channels.
+The dry output routing and beat LFO fixtures use the probe's optional final
+channel count argument. The three-argument invocation renders two channels.
+For transport events, the probe accepts `frame T bpm 0` for tempo,
+`frame B bar beat` for host position, and `frame S playing 0` for playback
+state (`0` or `1`). Host position accepts a fractional beat within the bar.
+Rebuild the probe from this checkout to run these fixtures.
 
 With the same clean checkout and CMake configuration above, build the
 `midi_pressure_probe` target and set `--sfizz-pressure-probe` to its
