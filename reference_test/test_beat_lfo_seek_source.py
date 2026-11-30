@@ -1,10 +1,31 @@
 import subprocess
+from fractions import Fraction
 from pathlib import Path
 
 import harness
 import numpy as np
 import pytest
 import soundfile
+from enge.sample_instrument import (
+    OfflineSampler,
+    SamplerSnapshot,
+    prepare,
+    prepare_trace,
+)
+from enge.synth import EngineError
+from ufor.control import TempoMap, TempoPoint
+from ufor.events import Trigger
+
+from safaz.reader import read
+
+ONSET, PLAY, SEEK_PLAYING, STOP, SEEK_STOPPED, RESUME = (
+    256,
+    8192,
+    16384,
+    24576,
+    32768,
+    40960,
+)
 
 
 def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
@@ -29,47 +50,145 @@ def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
         'lfo1_freq=3 lfo1_beats=2 lfo1_wave=0 lfo1_volume=6\n'
     )
     # Every transport event is at the first frame of a probe render block.
-    onset, play, seek_playing, stop, seek_stopped, resume = (
-        256,
-        8192,
-        16384,
-        24576,
-        32768,
-        40960,
-    )
     events = folder / 'events.txt'
     events.write_text(
         '0 T 120 0\n0 B 0 0.125\n0 S 0 0\n'
-        f'{onset} n 60 127\n{play} S 1 0\n{seek_playing} B 1 2.75\n'
-        f'{stop} S 0 0\n{seek_stopped} B 2 1.5\n{resume} S 1 0\n'
+        f'{ONSET} n 60 127\n{PLAY} S 1 0\n{SEEK_PLAYING} B 1 2.75\n'
+        f'{STOP} S 0 0\n{SEEK_STOPPED} B 2 1.5\n{RESUME} S 1 0\n'
     )
     raw = folder / 'output.f32'
     subprocess.run([probe, str(sfz), str(events), str(raw)], check=True, timeout=120)
     audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
     soundfile.write(raw.with_suffix('.wav'), audio, rate, subtype='FLOAT')
 
-    frames = np.arange(onset + 256, resume + 8192)
-    playing = ((frames >= play) & (frames < stop)) | (frames >= resume)
-    stopped_frames = (
-        np.minimum(frames, play) - onset + np.clip(frames - stop, 0, resume - stop)
-    )
-    # Host seeks go to absolute quarter-note positions in 4/4.
-    beat = np.select(
-        [frames < seek_playing, frames < resume],
-        [0.125 + 2 * (frames - play) / rate, 6.75 + 2 * (frames - seek_playing) / rate],
-        9.5 + 2 * (frames - resume) / rate,
-    )
-    phase = np.where(playing, beat / 2, 3 * stopped_frames / rate)
-    triangle = 1 - 4 * np.abs((phase + 0.25) % 1 - 0.5)
+    frames = np.arange(ONSET + 256, RESUME + 8192)
     level = amplitude * 10 ** (3 / 20) * harness.MASTER_GAIN
-    expected = level * 10 ** (6 * triangle / 20)
+    expected = level * 10 ** (6 * _seek_triangle(frames) / 20)
     np.testing.assert_allclose(
         audio[frames, 0], expected, rtol=0, atol=harness.PCM_ERROR
     )
     np.testing.assert_allclose(audio[frames, 1], 0, rtol=0, atol=harness.FLOAT_ERROR)
     assert (
-        abs(audio[seek_playing, 0] - audio[seek_playing - 1, 0])
+        abs(audio[SEEK_PLAYING, 0] - audio[SEEK_PLAYING - 1, 0])
         > 100 * harness.PCM_ERROR
     )
-    assert abs(audio[seek_stopped, 0] - audio[seek_stopped - 1, 0]) < harness.PCM_ERROR
-    assert abs(audio[resume, 0] - audio[resume - 1, 0]) > 100 * harness.PCM_ERROR
+    assert abs(audio[SEEK_STOPPED, 0] - audio[SEEK_STOPPED - 1, 0]) < harness.PCM_ERROR
+    assert abs(audio[RESUME, 0] - audio[RESUME - 1, 0]) > 100 * harness.PCM_ERROR
+
+
+def test_offline_fixed_beat_lfo_uses_the_same_seeks_for_pitch_and_volume(
+    reference_output: Path,
+) -> None:
+    folder = reference_output / 'portable-beat-lfo-seeks'
+    folder.mkdir()
+    rate = harness.RATE
+    sample = folder / 'stereo.wav'
+    # The constant left channel observes gain. The ramp on the right also
+    # observes how tuning changes the source frame on each output sample.
+    source = np.column_stack(
+        (np.full(2 * rate, 1 / 32), 1 / 16 + np.arange(2 * rate) / (8 * rate))
+    )
+    soundfile.write(sample, source, rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<region> sample=stereo.wav key=60 amp_veltrack=0 pitch_keytrack=0 '
+        'lfo1_freq=3 lfo1_beats=2 lfo1_wave=0 lfo1_pitch=75 lfo1_volume=6\n'
+    )
+    compiled = read(
+        sfz,
+        pitch_lfo_response='sfizz_waveforms',
+        amplitude_lfo_response='sfizz_waveforms',
+        lfo_beat_response='portable_transport',
+    )
+    assert compiled.complete and compiled.instrument, compiled.unimplemented
+    document = compiled.instrument
+    onset = Trigger(
+        tick=ONSET, ordinal=0, part='main', trigger_id='note', key=60, velocity=1
+    )
+    actions = prepare_trace(document.body, [onset], seed=0).actions
+    decoded, _ = soundfile.read(sample, always_2d=True)
+    prepared = prepare(document, {document.assets[0].name: decoded})
+    tempo = TempoMap(
+        points=[
+            TempoPoint(at_seconds=0, beat=Fraction(1, 8), bpm=120, running=False),
+            TempoPoint(at_seconds=Fraction(PLAY, rate), beat=Fraction(1, 8), bpm=120),
+            TempoPoint(
+                at_seconds=Fraction(SEEK_PLAYING, rate), beat=Fraction(27, 4), bpm=120
+            ),
+            TempoPoint(
+                at_seconds=Fraction(STOP, rate),
+                beat=Fraction(27, 4) + Fraction(2 * (STOP - SEEK_PLAYING), rate),
+                bpm=120,
+                running=False,
+            ),
+            TempoPoint(
+                at_seconds=Fraction(SEEK_STOPPED, rate),
+                beat=Fraction(19, 2),
+                bpm=120,
+                running=False,
+            ),
+            TempoPoint(
+                at_seconds=Fraction(RESUME, rate), beat=Fraction(19, 2), bpm=120
+            ),
+        ]
+    )
+    wrong_tempo = TempoMap(
+        points=[
+            *tempo.points[:-1],
+            TempoPoint(at_seconds=Fraction(RESUME, rate), beat=10, bpm=120),
+        ]
+    )
+    with pytest.raises(EngineError, match='tempo map'):
+        OfflineSampler(prepared)
+
+    end = RESUME + 8192
+    triangle = _seek_triangle(np.arange(ONSET, end))
+    step = 2 ** (75 * triangle / 1200)
+    position = np.r_[0, np.cumsum(step[:-1])]
+    center_gain = 10 ** (6 / 20) / 2
+    gain = center_gain * 10 ** (6 * triangle / 20)
+    expected = np.column_stack(
+        [
+            gain * np.interp(position, np.arange(len(decoded)), decoded[:, c])
+            for c in (0, 1)
+        ]
+    )
+    split = SEEK_STOPPED + 173
+    boundary = RESUME - 41
+    for backend in ('numpy', 'native'):
+        sampler = OfflineSampler(prepared, backend, tempo_map=tempo)
+        head = sampler.advance(actions, 0, split)
+        saved = SamplerSnapshot.model_validate_json(
+            sampler.snapshot().model_dump_json()
+        )
+        tail = sampler.advance([], split, end)
+        with pytest.raises(
+            EngineError, match='Sampler snapshot tempo map does not match'
+        ):
+            OfflineSampler(prepared, backend, tempo_map=wrong_tempo).restore(saved)
+        sampler.restore(saved)
+        replay = np.concatenate(
+            (sampler.advance([], split, boundary), sampler.advance([], boundary, end))
+        )
+        np.testing.assert_allclose(replay, tail, rtol=0, atol=harness.FLOAT_ERROR)
+        audio = np.concatenate((head, replay))
+        soundfile.write(folder / f'{backend}.wav', audio, rate, subtype='FLOAT')
+        np.testing.assert_allclose(
+            audio[ONSET:], expected, rtol=0, atol=harness.FLOAT_ERROR
+        )
+
+
+def _seek_triangle(frames: np.ndarray) -> np.ndarray:
+    rate = harness.RATE
+    playing = ((frames >= PLAY) & (frames < STOP)) | (frames >= RESUME)
+    stopped_frames = (
+        np.minimum(frames, PLAY) - ONSET + np.clip(frames - STOP, 0, RESUME - STOP)
+    )
+    # Host seeks go to absolute quarter-note positions in 4/4.
+    beat = np.select(
+        [frames < SEEK_PLAYING, frames < RESUME],
+        [0.125 + 2 * (frames - PLAY) / rate, 6.75 + 2 * (frames - SEEK_PLAYING) / rate],
+        9.5 + 2 * (frames - RESUME) / rate,
+    )
+    phase = np.where(playing, beat / 2, 3 * stopped_frames / rate)
+    return 1 - 4 * np.abs((phase + 0.25) % 1 - 0.5)

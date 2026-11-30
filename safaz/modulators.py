@@ -18,6 +18,9 @@ from math import (
 from typing import Literal
 
 from ufor import envelfo, modulation, oscillator, segments
+from ufor.control import Clock
+from ufor.lfo import Reset
+from ufor.number import bounded_number
 from ufor.samples.processing import ControlBinding
 
 from .model import ParsedOpcode, UnimplementedFeature
@@ -44,6 +47,7 @@ CcCrossfadeResponse = Literal['diagnose', 'portable_ramp', 'sfizz_endpoints']
 EqLfoResponse = Literal['diagnose', 'sfizz_waveforms', 'portable_seeded']
 LfoRateResponse = Literal['diagnose', 'portable_step']
 LfoDepthResponse = Literal['diagnose', 'portable_step']
+LfoBeatResponse = Literal['diagnose', 'portable_transport']
 LfoRateControls = dict[str, list[tuple[LfoControlInput, ParsedOpcode, float]]]
 LfoDepthModulation = tuple[float, modulation.Modulation, list[ControlBinding]]
 LEGACY_LFO_SOURCES = {
@@ -102,6 +106,7 @@ def numbered_lfos(
     unimplemented: list[UnimplementedFeature],
     *,
     depth_response: LfoDepthResponse,
+    beat_response: LfoBeatResponse,
     midi_available: bool,
 ) -> tuple[
     list[
@@ -119,10 +124,13 @@ def numbered_lfos(
     controller_groups: dict[
         tuple[int, str], dict[tuple[LfoControlInput, str], ParsedOpcode]
     ] = {}
+    beat_numbers = _numbered_beat_numbers(declarations)
     for declaration in declarations:
         if match := NUMBERED_LFO.fullmatch(declaration.opcode):
             number = int(match[1])
-            if parameter_control := lfo_parameter_control(declaration.opcode):
+            if number not in beat_numbers and (
+                parameter_control := lfo_parameter_control(declaration.opcode)
+            ):
                 _, field, kind, controller = parameter_control
                 if field in ('pitch', 'volume'):
                     groups.setdefault(number, {})
@@ -154,6 +162,11 @@ def numbered_lfos(
         ]
     ] = []
     for number, group in sorted(groups.items()):
+        beat_rate = None
+        if 'beats' in group:
+            beat_rate = _fixed_beat_rate(group, beat_response, unimplemented)
+            if beat_rate is None:
+                continue
         unsupported = [d for n, d in group.items() if n not in NUMBERED_LFO_FIELDS]
         if unsupported:
             for declaration in unsupported:
@@ -298,6 +311,27 @@ def numbered_lfos(
         else:
             body = subwave_lfo(values, prefix, output_rate, waves, step_levels)
             extent = subwave_extent(body)
+        if beat_rate is not None:
+            assert isinstance(body, envelfo.LFO) and isinstance(body.rate, Fraction)
+            try:
+                bounded_number(body.rate)
+            except ValueError:
+                _add_unimplemented(
+                    unimplemented,
+                    group.get('freq', group['beats']),
+                    'SFZ stopped LFO frequency exceeds the portable exact range',
+                )
+                continue
+            body = envelfo.LFO.model_validate(
+                body.model_dump()
+                | {
+                    'clock': Clock.beats,
+                    'position_driver': envelfo.PositionDriver.transport,
+                    'reset': Reset.transport,
+                    'rate': beat_rate,
+                    'stopped_rate_hz': body.rate,
+                }
+            )
         if (
             (amplitude := depths.get('amplitude')) is not None
             and amplitude[1]
@@ -333,6 +367,101 @@ def numbered_lfos(
                 'SFZ numbered depth control requires a supported LFO destination',
             )
     return result, live_depths
+
+
+def _numbered_beat_numbers(declarations: list[ParsedOpcode]) -> set[int]:
+    return {
+        int(m[1])
+        for d in declarations
+        if (m := NUMBERED_LFO.fullmatch(d.opcode)) and m[2] == 'beats'
+    }
+
+
+def _fixed_beat_rate(
+    group: dict[str, ParsedOpcode],
+    response: LfoBeatResponse,
+    unimplemented: list[UnimplementedFeature],
+) -> Fraction | None:
+    period = group['beats']
+    if response == 'diagnose':
+        _add_unimplemented(
+            unimplemented,
+            period,
+            'SFZ beat LFO requires lfo_beat_response="portable_transport"',
+        )
+        return None
+    unsupported = []
+    for name, declaration in group.items():
+        if name in ('beats', 'freq', 'wave', 'phase', 'pitch', 'volume'):
+            continue
+        if name in ('delay', 'fade'):
+            try:
+                if not Fraction(declaration.value):
+                    continue
+            except (ValueError, ZeroDivisionError):
+                pass
+        unsupported.append(declaration)
+    if unsupported:
+        for declaration in unsupported:
+            _add_unimplemented(
+                unimplemented,
+                declaration,
+                'SFZ beat LFO supports only fixed pitch and volume on one untimed wave',
+            )
+        return None
+    wave = group.get('wave')
+    if wave is not None:
+        try:
+            index = int(wave.value)
+        except ValueError:
+            index = None
+        if index not in TRIANGLE_WIDTHS:
+            _add_unimplemented(
+                unimplemented,
+                wave,
+                'SFZ beat LFO requires a deterministic zero-centered single wave',
+            )
+            return None
+    try:
+        if not 0 < float(period.value) <= 1000:
+            raise ValueError('invalid beat period')
+        length = Fraction(period.value)
+        if length > 1000:
+            raise ValueError('invalid beat period')
+        bounded_number(length)
+        rate = 1 / length
+        bounded_number(rate)
+        return rate
+    except (ValueError, ZeroDivisionError, OverflowError):
+        _add_unimplemented(
+            unimplemented,
+            period,
+            'SFZ beat LFO period requires an exact positive number of beats up to 1000',
+        )
+        return None
+
+
+def stopped_frequency_lfo(body: envelfo.LFO) -> tuple[envelfo.LFO, str] | None:
+    """Recover the same single waveform in its fixed stopped-Hz form."""
+    if (
+        body.stopped_rate_hz is None
+        or body.shape != oscillator.Waveform.triangle
+        or body.center
+        or not isinstance(body.rate, Fraction)
+        or not body.rate
+        or not 0 < 1 / body.rate <= 1000
+        or (period := _decimal(1 / body.rate)) is None
+    ):
+        return None
+    return body.model_copy(
+        update={
+            'clock': Clock.seconds,
+            'position_driver': envelfo.PositionDriver.elapsed,
+            'reset': Reset.trigger,
+            'rate': body.stopped_rate_hz,
+            'stopped_rate_hz': None,
+        }
+    ), period
 
 
 def lfo_control_route(
@@ -409,10 +538,13 @@ def lfo_rate_controls(
     unimplemented: list[UnimplementedFeature],
 ) -> LfoRateControls:
     groups: dict[str, dict[tuple[LfoControlInput, str], ParsedOpcode]] = {}
+    beat_numbers = _numbered_beat_numbers(declarations)
     for declaration in declarations:
         if (match := lfo_parameter_control(declaration.opcode)) and match[1] == 'freq':
             prefix, _, kind, controller = match
             source = LEGACY_LFO_SOURCES.get(prefix)
+            if source is None and int(prefix[3:]) in beat_numbers:
+                continue
             reference = f'sfz-{source}' if source else f'numbered-lfo-{int(prefix[3:])}'
             groups.setdefault(reference, {})[controller, kind] = declaration
     admitted: LfoRateControls = {}

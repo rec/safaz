@@ -9,7 +9,131 @@ from ufor.time import Rate, Timebase
 
 from safaz import compiler, exporter, parser
 from safaz.model import SfzCompileResult, SfzMidiBindingRequest
-from safaz.modulators import LfoDepthResponse, LfoRateResponse
+from safaz.modulators import (
+    LfoBeatResponse,
+    LfoDepthResponse,
+    LfoRateResponse,
+    LfoResponse,
+)
+
+
+@pytest.mark.parametrize(
+    ('opcodes', 'period', 'fallback', 'phase'),
+    [
+        ('', '2', Fraction(0), Fraction(1, 4)),
+        ('lfo1_freq=3.25 lfo1_phase=0.125', '2.25', Fraction(13, 4), Fraction(3, 8)),
+        (
+            'lfo1_freq=0 lfo1_wave=6 lfo1_phase=0.375',
+            '0.5',
+            Fraction(0),
+            Fraction(3, 8),
+        ),
+    ],
+)
+def test_fixed_numbered_beat_lfo_round_trips_shared_pitch_and_volume(
+    opcodes: str,
+    period: str,
+    fallback: Fraction,
+    phase: Fraction,
+) -> None:
+    result = _compile(
+        '<region> sample=a.wav key=60 amp_veltrack=0 '
+        f'lfo1_beats={period} lfo1_pitch=-75 lfo1_volume=6 {opcodes}',
+        profile='diagnose',
+        beat_profile='portable_transport',
+        bind_midi=False,
+    )
+    assert result.complete and result.instrument is not None, result.unimplemented
+    slot = result.instrument.body.slots[0]
+    assert list(slot.envelfos) == ['numbered-lfo-1']
+    body = slot.envelfos['numbered-lfo-1']
+    assert isinstance(body, envelfo.LFO)
+    assert (body.clock, body.position_driver, body.reset) == (
+        'beats',
+        'transport',
+        'transport',
+    )
+    assert (body.rate, body.stopped_rate_hz, body.phase) == (
+        1 / Fraction(period),
+        fallback,
+        phase,
+    )
+    assert {
+        r.target.parameter
+        for r in slot.modulation.routes
+        if r.source == 'numbered-lfo-1'
+    } == {'amplitude', 'tuning_cents'}
+
+    denied = exporter.write(result.instrument)
+    assert not denied.complete and 'lfo1_beats=' not in denied.contents
+    written = exporter.write(result.instrument, lfo_beat_response='portable_transport')
+    assert written.complete, written.unimplemented
+    assert [
+        Fraction(line.removeprefix('lfo1_beats='))
+        for line in written.contents.splitlines()
+        if line.startswith('lfo1_beats=')
+    ] == [Fraction(period)]
+    restored = _compile(
+        written.contents,
+        profile='diagnose',
+        beat_profile='portable_transport',
+        bind_midi=False,
+    )
+    assert restored.complete and restored.instrument is not None, restored.unimplemented
+    assert restored.instrument.body == result.instrument.body
+
+
+@pytest.mark.parametrize(
+    ('opcodes', 'offending'),
+    [
+        ('lfo1_beats=0', 'lfo1_beats'),
+        ('lfo1_beats=1001', 'lfo1_beats'),
+        ('lfo1_beats=2/3', 'lfo1_beats'),
+        ('lfo1_beats_oncc20=2', 'lfo1_beats_oncc20'),
+        ('lfo1_beats=2 lfo1_beats_oncc20=2', 'lfo1_beats_oncc20'),
+        ('lfo1_beats=2 lfo1_freq_oncc20=2', 'lfo1_freq_oncc20'),
+        ('lfo1_beats=2 lfo1_volume_oncc20=2', 'lfo1_volume_oncc20'),
+        ('lfo1_beats=2 lfo1_delay=0.1', 'lfo1_delay'),
+        ('lfo1_beats=2 lfo1_wave2=0', 'lfo1_wave2'),
+        ('lfo1_beats=2 lfo1_wave=2', 'lfo1_wave'),
+        ('lfo1_beats=2 lfo1_pan=30', 'lfo1_pan'),
+    ],
+)
+def test_fixed_numbered_beat_lfo_diagnoses_unsupported_combinations(
+    opcodes: str, offending: str
+) -> None:
+    result = _compile(
+        f'<region> sample=a.wav lfo1_freq=3 lfo1_volume=6 {opcodes}',
+        profile='portable_step',
+        depth_profile='portable_step',
+        beat_profile='portable_transport',
+    )
+    assert not result.complete and result.instrument is not None
+    assert {d.location.opcode for d in result.unimplemented} == {offending}
+    assert not result.instrument.body.slots[0].envelfos
+
+
+@pytest.mark.parametrize(
+    ('beat_profile', 'wave_profile', 'offending'),
+    [
+        ('diagnose', 'sfizz_waveforms', 'lfo1_beats'),
+        ('portable_transport', 'diagnose', 'lfo1_volume'),
+    ],
+)
+def test_fixed_beat_lfo_requires_explicit_clock_and_waveform_choices(
+    beat_profile: LfoBeatResponse,
+    wave_profile: LfoResponse,
+    offending: str,
+) -> None:
+    result = _compile(
+        '<region> sample=a.wav lfo1_beats=2 lfo1_freq=3 lfo1_volume=6',
+        profile='diagnose',
+        beat_profile=beat_profile,
+        wave_profile=wave_profile,
+    )
+    assert not result.complete and result.instrument is not None
+    assert {d.location.opcode for d in result.unimplemented} == {offending}
+    assert not result.instrument.body.slots[0].envelfos
 
 
 @pytest.mark.parametrize('volume_base', ['', 'lfo1_volume=0 '])
@@ -668,6 +792,8 @@ def _compile(
     profile: LfoRateResponse,
     bind_midi: bool = True,
     depth_profile: LfoDepthResponse = 'diagnose',
+    beat_profile: LfoBeatResponse = 'diagnose',
+    wave_profile: LfoResponse = 'sfizz_waveforms',
 ) -> SfzCompileResult:
     return compiler.compile_instrument(
         parser.parse(text),
@@ -686,11 +812,12 @@ def _compile(
         },
         output_timebase=Timebase(name='output', rate=Rate(numerator=48_000)),
         output_channels=['left', 'right'],
-        amplitude_lfo_response='sfizz_waveforms',
-        pitch_lfo_response='sfizz_waveforms',
+        amplitude_lfo_response=wave_profile,
+        pitch_lfo_response=wave_profile,
         filter_response='sfizz_rbj',
         filter_lfo_response='sfizz_waveforms',
         lfo_rate_response=profile,
+        lfo_beat_response=beat_profile,
         lfo_depth_response=depth_profile,
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),

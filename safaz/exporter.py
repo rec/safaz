@@ -51,6 +51,7 @@ from .modulators import (
     LEGACY_LFO_SOURCES,
     PITCH_FILTER_DEPTH_SCALE_LIMIT,
     CcCrossfadeResponse,
+    LfoBeatResponse,
     LfoDepthResponse,
     LfoRateResponse,
     additive_bounds,
@@ -68,6 +69,7 @@ from .modulators import (
     numbered_signal_minimum,
     numbered_source_extent,
     stepped_bend_values,
+    stopped_frequency_lfo,
     subwave_extent,
 )
 from .polyphony import MAX_NOTE_VOICES, oversized_batch
@@ -107,6 +109,7 @@ def write(
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     lfo_rate_response: LfoRateResponse = 'diagnose',
     lfo_depth_response: LfoDepthResponse = 'diagnose',
+    lfo_beat_response: LfoBeatResponse = 'diagnose',
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
     reverse_coordinates: Literal['source_frames', 'sfizz_stream'] = 'source_frames',
     sample_end_response: SampleEndResponse = 'source_exhaustion',
@@ -139,6 +142,8 @@ def write(
         raise ValueError(f'Unknown SFZ LFO rate response: {lfo_rate_response}')
     if lfo_depth_response not in ('diagnose', 'portable_step'):
         raise ValueError(f'Unknown SFZ LFO depth response: {lfo_depth_response}')
+    if lfo_beat_response not in ('diagnose', 'portable_transport'):
+        raise ValueError(f'Unknown SFZ LFO beat response: {lfo_beat_response}')
     if variation_response not in ('diagnose', 'portable_seeded'):
         raise ValueError(f'Unknown SFZ variation response: {variation_response}')
     if reverse_coordinates not in ('source_frames', 'sfizz_stream'):
@@ -231,6 +236,7 @@ def write(
             cc_crossfade_response,
             lfo_rate_response,
             lfo_depth_response,
+            lfo_beat_response,
             sequence_counter,
             variation_response == 'portable_seeded',
             reverse_coordinates == 'sfizz_stream',
@@ -497,6 +503,7 @@ def _region(
     cc_crossfade_response: CcCrossfadeResponse,
     lfo_rate_response: LfoRateResponse,
     lfo_depth_response: LfoDepthResponse,
+    lfo_beat_response: LfoBeatResponse,
     sequence_counter: Literal['reject', 'all_note_ons'],
     seeded_variation: bool,
     sfizz_reverse_coordinates: bool,
@@ -667,6 +674,9 @@ def _region(
         lfo_inputs[key_pressure_control] = 'polyaft'
     if lfo_rate_response == 'portable_step' and slot.trigger == enums.TriggerKind.start:
         slot, lfo_rates = _lfo_rate_export(slot, lfo_inputs, _output_rate(document))
+    lfo_beats: dict[str, Opcode] = {}
+    if lfo_beat_response == 'portable_transport':
+        slot, lfo_beats = _lfo_beat_export(slot)
     envelopes, envelope_routes = _envelope_opcodes(document, slot, path, issues)
     opcodes.extend(envelopes)
     hold = slot.playback.end_hold_release_time_constant_seconds
@@ -744,6 +754,7 @@ def _region(
                 slot.envelfos[reference],
                 'SFZ rate CCs require an exported LFO',
             )
+    opcodes.extend(o for r, o in lfo_beats.items() if r in generators)
     _slot_issues(slot, path, issues, generators)
     return opcodes
 
@@ -2726,6 +2737,48 @@ def _lfo_export(
     )
 
 
+def _lfo_beat_export(slot: SampleSlot) -> tuple[SampleSlot, dict[str, Opcode]]:
+    envelfos = slot.envelfos.copy()
+    opcodes: dict[str, Opcode] = {}
+    for reference, body in slot.envelfos.items():
+        if (
+            not reference.startswith('numbered-lfo-')
+            or not isinstance(body, envelfo.LFO)
+            or (fixed := stopped_frequency_lfo(body)) is None
+        ):
+            continue
+        bindings = [
+            b
+            for b in slot.bindings
+            if isinstance(b, processing.GeneratorBinding) and b.reference == reference
+        ]
+        if len(bindings) != 1 or bindings[0].name != reference:
+            continue
+        routes = [r for r in slot.modulation.routes if r.source == reference]
+        if not routes or any(
+            r.target.name != 'processing'
+            or r.target.parameter not in ('tuning_cents', 'amplitude')
+            or r.target.parameter == 'amplitude'
+            and r.interpolation != modulation.Interpolation.exponential
+            for r in routes
+        ):
+            continue
+        depth_targets = {f'route-{r.name}' for r in routes}
+        if any(
+            p.target.name == f'envelfo-{reference}'
+            or p.target.name in depth_targets
+            and p.target.parameter == 'depth'
+            for p in slot.modulation.parameters
+        ):
+            continue
+        envelfos[reference], period = fixed
+        number = reference.removeprefix('numbered-lfo-')
+        opcodes[reference] = Opcode(name=f'lfo{number}_beats', value=period)
+    return (
+        slot.model_copy(update={'envelfos': envelfos}) if opcodes else slot
+    ), opcodes
+
+
 def _lfo_rate_export(
     slot: SampleSlot, inputs: Mapping[str, LfoControlInput], output_rate: float
 ) -> tuple[SampleSlot, dict[str, list[Opcode]]]:
@@ -2752,6 +2805,7 @@ def _lfo_rate_export(
         if (
             not isinstance(body, envelfo.LFO)
             or not isinstance(body.rate, Fraction)
+            or body.clock != Clock.seconds
             or body.delay
             or body.fade_in
             or not any(

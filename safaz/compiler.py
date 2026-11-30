@@ -61,6 +61,7 @@ from .modulators import (
     CcCrossfadeResponse,
     EqLfoResponse,
     FilterLfoResponse,
+    LfoBeatResponse,
     LfoDepthResponse,
     LfoRateResponse,
     LfoResponse,
@@ -150,6 +151,7 @@ def compile_instrument(
     amplitude_lfo_response: LfoResponse = 'diagnose',
     lfo_rate_response: LfoRateResponse = 'diagnose',
     lfo_depth_response: LfoDepthResponse = 'diagnose',
+    lfo_beat_response: LfoBeatResponse = 'diagnose',
     pan_lfo_response: Literal[
         'diagnose', 'sfizz_waveforms', 'portable_seeded'
     ] = 'diagnose',
@@ -203,6 +205,8 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ LFO rate response: {lfo_rate_response}')
     if lfo_depth_response not in ('diagnose', 'portable_step'):
         raise ValueError(f'Unknown SFZ LFO depth response: {lfo_depth_response}')
+    if lfo_beat_response not in ('diagnose', 'portable_transport'):
+        raise ValueError(f'Unknown SFZ LFO beat response: {lfo_beat_response}')
     if flex_envelope_response not in ('diagnose', 'portable_linear'):
         raise ValueError(
             f'Unknown SFZ flexible envelope response: {flex_envelope_response}'
@@ -418,6 +422,7 @@ def compile_instrument(
                 amplitude_lfo_response,
                 lfo_rate_response,
                 lfo_depth_response,
+                lfo_beat_response,
                 pan_lfo_response,
                 binding is not None,
                 pitch_bend_response,
@@ -1049,6 +1054,7 @@ def _slot(
     amplitude_lfo_response: LfoResponse,
     lfo_rate_response: LfoRateResponse,
     lfo_depth_response: LfoDepthResponse,
+    lfo_beat_response: LfoBeatResponse,
     pan_lfo_response: Literal['diagnose', 'sfizz_waveforms', 'portable_seeded'],
     midi_available: bool,
     pitch_bend_response: Literal['diagnose', 'sfizz_symmetric', 'portable_ramp'],
@@ -1529,6 +1535,7 @@ def _slot(
         ordinary_attack,
         unimplemented,
         depth_response=lfo_depth_response,
+        beat_response=lfo_beat_response,
         midi_available=midi_available,
     )
     eq_modulators = [

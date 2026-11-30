@@ -318,6 +318,12 @@ def support_table() -> str:
         '`lfoN_volume_onccX` depths on a shared zero-centered single wave, '
         'including an omitted base and changes crossing zero.',
         '',
+        '`lfo_beat_response="portable_transport"` maps fixed positive '
+        '`lfoN_beats` periods for numbered pitch and volume on a centered, '
+        'untimed triangle wave with the corresponding waveform profiles. '
+        'A host tempo map supplies playing phase. `lfoN_freq` supplies the '
+        'per-voice Hz fallback while stopped and defaults to zero.',
+        '',
         'Pitch bend requires an explicit MIDI binding and '
         '`pitch_bend_response="sfizz_symmetric"`. `bend_up` and `bend_down` '
         'map signed cents with center zero; the bottom two MIDI wheel values '
@@ -1203,6 +1209,7 @@ NUMBERED_LFO_FIELDS = {
     'cutoff1',
     'cutoff2',
     'freq',
+    'beats',
     'phase',
     'delay',
     'fade',
