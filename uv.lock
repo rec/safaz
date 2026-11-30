@@ -3,12 +3,12 @@ revision = 3
 requires-python = ">=3.13"
 
 [options]
-exclude-newer = "2026-11-23T12:09:35.133974Z"
+exclude-newer = "2026-11-23T12:26:13.999536Z"
 exclude-newer-span = "P1W"
 
 [manifest]
 overrides = [
-    { name = "envelfo", git = "ssh://git@github.com/rec/envelfo.git?rev=1a21917e9a91c56b320de4cf36065ef96bf21389" },
+    { name = "envelfo", git = "ssh://git@github.com/rec/envelfo.git?rev=72ac6e24f960366a119aa98622753f80bc2b4b3e" },
     { name = "middy", git = "ssh://git@github.com/rec/middy.git?rev=145a4808b4829782f260ed5afced53793f6a030f" },
     { name = "reccy", git = "https://github.com/rec/reccy.git?rev=a140875bafe35354530853ff473e2e22ac203719" },
     { name = "ufor", git = "ssh://git@github.com/rec/ufor.git?rev=e1340210e76950714962d213a71f548d76a14940" },
@@ -117,7 +117,7 @@ wheels = [
 [[package]]
 name = "enge"
 version = "0.2.0"
-source = { git = "ssh://git@github.com/rec/enge.git?rev=34eb7f06f79dbaa3357fd947291e9a302a11e16c#34eb7f06f79dbaa3357fd947291e9a302a11e16c" }
+source = { git = "ssh://git@github.com/rec/enge.git?rev=d69c709814df9c8f900536419a902184b1b1b967#d69c709814df9c8f900536419a902184b1b1b967" }
 dependencies = [
     { name = "envelfo" },
     { name = "middy" },
@@ -132,7 +132,7 @@ dependencies = [
 [[package]]
 name = "envelfo"
 version = "0.1.0"
-source = { git = "ssh://git@github.com/rec/envelfo.git?rev=1a21917e9a91c56b320de4cf36065ef96bf21389#1a21917e9a91c56b320de4cf36065ef96bf21389" }
+source = { git = "ssh://git@github.com/rec/envelfo.git?rev=72ac6e24f960366a119aa98622753f80bc2b4b3e#72ac6e24f960366a119aa98622753f80bc2b4b3e" }
 dependencies = [
     { name = "ufor" },
 ]
@@ -605,7 +605,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "envelfo", git = "ssh://git@github.com/rec/envelfo.git?rev=1a21917e9a91c56b320de4cf36065ef96bf21389" },
+    { name = "envelfo", git = "ssh://git@github.com/rec/envelfo.git?rev=72ac6e24f960366a119aa98622753f80bc2b4b3e" },
     { name = "pytest" },
     { name = "pytest-regressions" },
     { name = "pytest-xdist", specifier = ">=3.8.0" },
@@ -614,7 +614,7 @@ dev = [
     { name = "ty" },
 ]
 reference = [
-    { name = "enge", git = "ssh://git@github.com/rec/enge.git?rev=34eb7f06f79dbaa3357fd947291e9a302a11e16c" },
+    { name = "enge", git = "ssh://git@github.com/rec/enge.git?rev=d69c709814df9c8f900536419a902184b1b1b967" },
     { name = "mido" },
     { name = "numpy" },
 ]
