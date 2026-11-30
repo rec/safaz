@@ -235,7 +235,9 @@ def test_moving_numbered_eq_lfo_tracks_reference_and_restores(
     harness.create_inputs(case, folder)
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
-        sfz.read_text() + '\neq1_freq=2500 eq1_bw=1.5 lfo1_freq=2 lfo1_eq1freq=900 '
+        sfz.read_text().replace('loop_mode=one_shot', 'loop_mode=loop_continuous')
+        + '\nloop_start=0 loop_end=959 eq1_freq=2500 eq1_bw=1.5 '
+        'lfo1_freq=2 lfo1_eq1freq=900 '
         'lfo1_eq1gain=12 lfo1_eq1bw=0.75\n'
     )
     sample = folder / 'a.wav'

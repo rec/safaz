@@ -143,7 +143,8 @@ def create_inputs(case: Case, folder: Path) -> np.ndarray:
             audio[:length, 1] = -audio[:length, 0] / 2
         if case.filter_profile and case.filter_profile.attack:
             audio[:] = 0
-            audio[[0, RATE // 4], 0] = 0.125
+            # Keep both impulses within sfizz's preload. The second is after attack.
+            audio[[0, RATE // 20], 0] = 0.125
         soundfile.write(folder / name, audio, RATE, subtype='PCM_16')
         sources[name] = audio
     performance = mido.MidiFile(type=0, ticks_per_beat=960)
