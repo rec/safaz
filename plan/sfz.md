@@ -192,9 +192,10 @@ silent choke admission and traversal past the effective end.
   Live pan CCs, numbered pan LFOs and fixed linear pan envelopes use per-frame
   mono pan or stereo balance in enge. Pinned sfizz qualification covers held
   CC values with a moving LFO and linear pan envelope release.
-  Saturation after summing pan modulators,
-  dynamic width and output position, other spatial modulators, and filter
-  gain remain open.
+  A pinned sfizz fixture confirms saturation after summing two held pan
+  controllers at both endpoints for mono and stereo sources. Portable
+  saturation, dynamic width and output position, other spatial modulators,
+  and filter gain remain open.
   Live beat clocks and modulation of beat periods remain open.
   Smoothed and stepped bend have a portable wheel-position profile with
   per-part state and snapshot coverage. Stepped held levels match pinned
