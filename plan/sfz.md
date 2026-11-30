@@ -49,6 +49,13 @@ additional converter or playback support.
 | Vendor directives and opcodes | Quoted local includes resolve against the main SFZ directory. The `sfizz_inline` profile qualifies one-word definitions, directives after a space or tab following an opcode, and chained directives on one line. Definitions apply in token order through nested includes. A hash attached to an opcode value stays in the value. Include paths, sample values and compound opcode names use the shortest defined macro prefix. Additional vendor directives and opcodes still need compatibility coverage. |
 | Player-dependent sample units | The `sfizz_stream` reverse profile reflects offsets and explicit loop coordinates, ignores embedded reverse loops, and matches pinned sfizz onsets and settled values across frame-zero loops at 24 and 48 kHz source rates. Pinned `offset_ccN` and `end_ccN` capture the latest CC at note-on, multiply by the source-frame depth, truncate toward zero, and add the result to the static bound in playback coordinates. End is capped at the static effective end. Held CC changes apply only to later starts. General import and export need retained onset controls on slice coordinates. |
 
+Pinned sfizz renders `*tri` and `*triangle` identically. At 440 Hz, the
+triangle, square, and saw fixtures verify their characteristic harmonics.
+At 7040 Hz the engine suppresses the foldback of the fifth harmonic.
+Extending the generated-source profile requires a pitch-dependent bandwidth
+contract for those waveforms, including during pitch modulation.
+[Generated waveform reference](../reference_test/test_generated_waveforms_source.py)
+
 The [SFZ v1 description](https://sfzformat.com/legacy/) assigns `sync_beats`
 and `sync_offset` to sample onset against the host song position. The pinned
 sfizz source has no handler for either opcode. A portable onset profile needs
