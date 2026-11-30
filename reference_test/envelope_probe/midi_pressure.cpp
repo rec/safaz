@@ -1,14 +1,27 @@
 #include "sfizz.h"
 #include <array>
+#include <charconv>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <vector>
 
 int main(int argc, char** argv)
 {
-    if (argc != 4) {
-        std::cerr << "usage: midi_pressure_probe instrument.sfz events.txt stereo.f32\n";
+    if (argc != 4 && argc != 5) {
+        std::cerr << "usage: midi_pressure_probe instrument.sfz events.txt output.f32 [channels]\n";
         return 1;
+    }
+    int channelCount = 2;
+    if (argc == 5) {
+        const auto end = argv[4] + std::strlen(argv[4]);
+        const auto parsed = std::from_chars(argv[4], end, channelCount);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || channelCount < 2
+            || channelCount > 32 || channelCount % 2 != 0) {
+            std::cerr << "channels must be an even integer from 2 to 32\n";
+            return 1;
+        }
     }
     constexpr int blockSize = 256;
     constexpr int rate = 48000;
@@ -31,9 +44,11 @@ int main(int argc, char** argv)
     char type;
     auto readEvent = [&] { return bool(events >> frame >> type >> first >> second); };
     bool pending = readEvent();
-    std::array<float, blockSize> left, right;
-    float* channels[]{left.data(), right.data()};
-    std::array<float, 2 * blockSize> interleaved;
+    std::vector<std::array<float, blockSize>> planar(channelCount);
+    std::vector<float*> channels(channelCount);
+    for (int channel = 0; channel < channelCount; ++channel)
+        channels[channel] = planar[channel].data();
+    std::vector<float> interleaved(channelCount * blockSize);
     for (int start = 0; start < duration; start += blockSize) {
         while (pending && frame < start + blockSize) {
             if (frame < start)
@@ -49,12 +64,13 @@ int main(int argc, char** argv)
             }
             pending = readEvent();
         }
-        sfizz_render_block(synth, channels, 2, blockSize);
+        sfizz_render_block(synth, channels.data(), channelCount, blockSize);
         for (int i = 0; i < blockSize; ++i) {
-            interleaved[2 * i] = left[i];
-            interleaved[2 * i + 1] = right[i];
+            for (int channel = 0; channel < channelCount; ++channel)
+                interleaved[channelCount * i + channel] = planar[channel][i];
         }
-        output.write(reinterpret_cast<const char*>(interleaved.data()), sizeof(interleaved));
+        output.write(reinterpret_cast<const char*>(interleaved.data()),
+            interleaved.size() * sizeof(float));
     }
     return !output || !events.eof() || pending;
 }

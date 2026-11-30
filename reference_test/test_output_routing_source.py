@@ -1,0 +1,73 @@
+import subprocess
+from pathlib import Path
+
+import harness
+import numpy as np
+import pytest
+import soundfile
+
+
+def test_sfizz_routes_dry_voices_to_inherited_stereo_pairs(
+    reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Dry output routing requires the pinned sfizz MIDI probe')
+    _, _, _, output = reference_paths
+    folder = output / 'dry-output-routing'
+    folder.mkdir()
+
+    amplitude = 1 / 32
+    source = np.full(harness.RATE, amplitude)
+    soundfile.write(folder / 'source.wav', source, harness.RATE, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<global> sample=source.wav loop_mode=one_shot amp_veltrack=0 pitch_keytrack=0 '
+        'output=1\n'
+        '<group> pan=-100\n'
+        '<region> key=60\n'
+        '<region> key=61 output=0 pan=100\n'
+        '<group> output=0\n'
+        '<region> key=62 pan=-100\n'
+        '<region> key=63 output=1 pan=100\n'
+    )
+    onsets = [256, 512, 768, 1024]
+    events = folder / 'events.txt'
+    events.write_text(
+        ''.join(f'{onset} n {key} 127\n' for key, onset in enumerate(onsets, 60))
+    )
+    four = _render(probe, sfz, events, 4)
+    stereo = _render(probe, sfz, events, 2)
+    # Mono full-left and full-right panning includes sfizz's 3 dB compensation.
+    level = amplitude * 10 ** (3 / 20) * harness.MASTER_GAIN
+    windows = [slice(o + 64, o + 128) for o in onsets]
+    expected = level * np.asarray(
+        [[0, 0, 1, 0], [0, 1, 1, 0], [1, 1, 1, 0], [1, 1, 1, 1]]
+    )
+    for window, channels in zip(windows, expected, strict=True):
+        np.testing.assert_allclose(
+            four[window],
+            np.broadcast_to(channels, (64, 4)),
+            rtol=0,
+            atol=2 * harness.PCM_ERROR,
+        )
+    # A stereo client folds the second pair into the first pair.
+    for window in windows:
+        np.testing.assert_allclose(
+            stereo[window],
+            four[window, :2] + four[window, 2:],
+            rtol=0,
+            atol=harness.FLOAT_ERROR,
+        )
+
+
+def _render(probe: str, sfz: Path, events: Path, channels: int) -> np.ndarray:
+    raw = sfz.parent / f'output-{channels}.f32'
+    command = [probe, str(sfz), str(events), str(raw)]
+    if channels != 2:
+        command.append(str(channels))
+    subprocess.run(command, check=True, timeout=120)
+    rendered = np.fromfile(raw, dtype=np.float32).reshape(-1, channels)
+    soundfile.write(raw.with_suffix('.wav'), rendered, harness.RATE, subtype='FLOAT')
+    return rendered

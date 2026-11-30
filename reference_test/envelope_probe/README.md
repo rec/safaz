@@ -89,6 +89,10 @@ directly to the unmodified sfizz synth. It renders two seconds of stereo
 float audio at 48 kHz. The fixture records the direct events, the MIDI input
 used by enge, and all three WAVs.
 
+The dry output routing fixture also uses the probe's optional final channel
+count argument. Rebuild the probe from this checkout for that fixture. The
+unchanged three-argument invocation renders two channels.
+
 With the same clean checkout and CMake configuration above, build the
 `midi_pressure_probe` target and set `--sfizz-pressure-probe` to its
 executable when running `reference_test/test_channel_pressure_reference.py`.
