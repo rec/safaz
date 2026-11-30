@@ -178,6 +178,14 @@ The local adapter rejects absolute paths, parent traversal, escaping symlinks,
 cycles, and missing files. Package publication preserves every resolved include
 and sample byte-for-byte. The pure parser can resolve the same layout through
 `parse(text, include_loader=inventory.__getitem__, source_name="instrument.sfz")`.
+
+Select `preprocessor_response="sfizz_inline"` in `parse`, `read`, or `package`
+for the pinned player's one-word values on leading `#define` directives.
+A header or opcode can follow a leading definition or quoted include on the
+same line. The included file runs before the parent line resumes, so macros
+it defines are available to the continuation. Diagnostics retain the authored
+file, line, and column when resolving includes. Quoted include loading still
+requires an explicit loader or `resolve_includes=True`.
 Structured diagnostics identify the original file, line, and column.
 Export writes the compiled regions into one SFZ document. Other preprocessing
 directives and vendor opcodes retain diagnostics.

@@ -4,6 +4,7 @@ import json
 import re
 from collections.abc import Callable
 from pathlib import PurePosixPath
+from typing import Literal
 
 from pydantic import ValidationError
 from ufor.assets import RelativeFileLocation
@@ -36,19 +37,25 @@ from .registry import (
     lfo_parameter_control,
 )
 
+PreprocessorResponse = Literal['line', 'sfizz_inline']
+
 
 def parse(
     text: str,
     *,
     include_loader: Callable[[str], str] | None = None,
     source_name: str = '<instrument>',
+    preprocessor_response: PreprocessorResponse = 'line',
 ) -> SfzSource:
     """Parse SFZ text; an optional caller-provided inventory resolves includes."""
+    if preprocessor_response not in ('line', 'sfizz_inline'):
+        raise ValueError(f'Unknown SFZ preprocessor response: {preprocessor_response}')
+    inline = preprocessor_response == 'sfizz_inline'
     source_lines: list[SourceLine] = []
     if include_loader is not None:
-        text, source_lines = _expand_includes(text, source_name, include_loader)
+        text, source_lines = _expand_includes(text, source_name, include_loader, inline)
     metadata, slots, metadata_issues = _metadata(text)
-    regions, control_opcodes, curves, issues = _parse(text)
+    regions, control_opcodes, curves, issues = _parse(text, inline)
     if not regions and not issues:
         raise ValueError('SFZ file contains no regions')
     return SfzSource(
@@ -191,6 +198,7 @@ def _locate_feature(
 
 def _parse(
     text: str,
+    inline: bool,
 ) -> tuple[
     list[ParsedRegion],
     list[ParsedOpcode],
@@ -200,7 +208,7 @@ def _parse(
     unimplemented: list[UnimplementedFeature] = []
     text = BLOCK_COMMENT.sub(_blank_comment, text)
     text = LINE_COMMENT.sub('', text)
-    text, definitions = _remove_preprocessors(text, unimplemented)
+    text, definitions = _remove_preprocessors(text, unimplemented, inline)
 
     matches = list(TOKEN.finditer(text))
     if not matches and text.strip():
@@ -241,7 +249,7 @@ def _parse(
         previous = match.start()
         while (
             next_definition < len(definitions)
-            and definitions[next_definition][0] < line
+            and definitions[next_definition][0] <= line
         ):
             _, name, value = definitions[next_definition]
             variables[name] = value
@@ -369,7 +377,7 @@ def _blank_comment(match: re.Match[str]) -> str:
 
 
 def _expand_includes(
-    text: str, source_name: str, loader: Callable[[str], str]
+    text: str, source_name: str, loader: Callable[[str], str], inline: bool
 ) -> tuple[str, list[SourceLine]]:
     output: list[str] = []
     locations: list[SourceLine] = []
@@ -387,14 +395,27 @@ def _expand_includes(
             zip(lines, directives, strict=True), 1
         ):
             directive = visible.strip()
-            if define := DEFINE_LINE.fullmatch(directive):
+            define = (
+                DEFINE_WORD.match(directive)
+                if inline
+                else DEFINE_LINE.fullmatch(directive)
+            )
+            if define is not None:
+                if inline:
+                    _check_directive_suffix(directive[define.end() :], f'{name}:{line}')
                 variables[define.group(1)] = define.group(2)
             if INCLUDE_DIRECTIVE.match(directive):
-                match = INCLUDE_LINE.fullmatch(directive)
+                match = (
+                    INCLUDE_LINE.match(directive)
+                    if inline
+                    else INCLUDE_LINE.fullmatch(directive)
+                )
                 if match is None:
                     raise ValueError(
                         f'{name}:{line}: expected a quoted SFZ include path'
                     )
+                if inline:
+                    _check_directive_suffix(directive[match.end() :], f'{name}:{line}')
                 try:
                     reference = _expand_variables(match.group(1), variables, line)
                 except ValueError as error:
@@ -420,6 +441,10 @@ def _expand_includes(
                 except ValueError as error:
                     raise ValueError(f'{name}:{line}: {error}') from error
                 expand(child, (*chain, include))
+                if inline and directive[match.end() :].strip():
+                    end = len(visible) - len(visible.lstrip()) + match.end()
+                    output.append(' ' * end + authored[end:] + '\n')
+                    locations.append(SourceLine(file=name, line=line))
             else:
                 output.append(authored + '\n')
                 locations.append(SourceLine(file=name, line=line))
@@ -429,7 +454,7 @@ def _expand_includes(
 
 
 def _remove_preprocessors(
-    text: str, unimplemented: list[UnimplementedFeature]
+    text: str, unimplemented: list[UnimplementedFeature], inline: bool
 ) -> tuple[str, list[tuple[int, str, str]]]:
     result: list[str] = []
     definitions: list[tuple[int, str, str]] = []
@@ -437,6 +462,12 @@ def _remove_preprocessors(
         stripped = content.lstrip()
         if not stripped.startswith('#'):
             result.append(content)
+            continue
+        if inline and (word := DEFINE_WORD.match(stripped)):
+            end = len(content) - len(stripped) + word.end()
+            _check_directive_suffix(content[end:], f'line {line}')
+            definitions.append((line, word.group(1), word.group(2)))
+            result.append(' ' * end + content[end:])
             continue
         body = stripped[1:].strip()
         parts = body.split(maxsplit=1)
@@ -466,8 +497,21 @@ def _remove_preprocessors(
                 reason=reason,
             )
         )
-        result.append('\n' if content.endswith('\n') else '')
+        if inline and (include := INCLUDE_LINE.match(stripped)):
+            end = len(content) - len(stripped) + include.end()
+            _check_directive_suffix(content[end:], f'line {line}')
+            result.append(' ' * end + content[end:])
+        else:
+            result.append('\n' if content.endswith('\n') else '')
     return ''.join(result), definitions
+
+
+def _check_directive_suffix(text: str, location: str) -> None:
+    suffix = text.lstrip()
+    if suffix and TOKEN.match(suffix) is None:
+        raise ValueError(
+            f'{location}: expected an SFZ header or opcode after directive'
+        )
 
 
 def _expand_variables(value: str, variables: dict[str, str], line: int) -> str:
@@ -493,6 +537,7 @@ LINE_COMMENT = re.compile(r'//.*$', re.MULTILINE)
 PREPROCESSOR = re.compile(r'^\s*#', re.MULTILINE)
 DEFINE = re.compile(r'(\$[A-Za-z_][A-Za-z0-9_]*)\s+(.+)')
 DEFINE_LINE = re.compile(r'#\s*define\s+' + DEFINE.pattern)
+DEFINE_WORD = re.compile(r'#\s*define[ \t]+(\$[A-Za-z_][A-Za-z0-9_]*)[ \t]+(\S+)')
 INCLUDE_DIRECTIVE = re.compile(r'#\s*include(?:\s|$)')
 INCLUDE_LINE = re.compile(r'#\s*include\s+"([^"]+)"')
 VARIABLE = re.compile(r'\$[A-Za-z_][A-Za-z0-9_]*')

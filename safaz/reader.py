@@ -26,7 +26,7 @@ from .modulators import (
     LfoRateResponse,
     LfoResponse,
 )
-from .parser import parse, sample_paths
+from .parser import PreprocessorResponse, parse, sample_paths
 from .release import SampleCountResponse, SampleEndResponse, TimedChokeResponse
 from .spatial import OutputResponse
 
@@ -37,6 +37,7 @@ def read(
     output_channels: list[str] | None = None,
     *,
     resolve_includes: bool = False,
+    preprocessor_response: PreprocessorResponse = 'line',
     output_response: OutputResponse = 'diagnose',
     sequence_counter: Literal['reject', 'all_note_ons'] = 'reject',
     polyphony_overflow: Literal['diagnose', 'oldest_immediate'] = 'diagnose',
@@ -88,6 +89,7 @@ def read(
         path.read_text(encoding='utf-8-sig'),
         source_name=path.name,
         include_loader=load if resolve_includes else None,
+        preprocessor_response=preprocessor_response,
     )
     requests = {}
     for reference in sample_paths(source):
@@ -148,7 +150,11 @@ def read(
 
 
 def package(
-    path: Path, destination: Path, *, resolve_includes: bool = False
+    path: Path,
+    destination: Path,
+    *,
+    resolve_includes: bool = False,
+    preprocessor_response: PreprocessorResponse = 'line',
 ) -> PackageManifest:
     """Publish a verified local SFZ and its samples without changing their bytes."""
     with ExitStack() as stack:
@@ -166,6 +172,7 @@ def package(
             document.read().decode('utf-8-sig'),
             source_name=path.name,
             include_loader=load if resolve_includes else None,
+            preprocessor_response=preprocessor_response,
         )
         references = sample_paths(source)
         if {path.name, *includes} & set(references):

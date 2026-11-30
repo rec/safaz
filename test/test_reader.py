@@ -33,6 +33,7 @@ from ufor.time import Rate, Timebase
 
 from safaz import compiler, exporter
 from safaz.model import InstrumentLocation, SfzLocation, SfzMidiBindingRequest
+from safaz.parser import PreprocessorResponse
 from safaz.reader import read
 
 
@@ -1133,27 +1134,68 @@ def test_nested_includes_share_macros_and_keep_source_locations(tmp_path: Path) 
     ] == [('macros.sfzh', 2, 'eq1_gain'), ('instrument.sfz', 5, 'unknown_root')]
 
 
-def test_package_preserves_include_bytes_and_sample_closure(tmp_path: Path) -> None:
+def test_inline_directive_suffix_keeps_its_original_location(tmp_path: Path) -> None:
+    path = tmp_path / 'instrument.sfz'
+    include_line = '  #include "$PART" <region> sample=a.wav key=$KEY unknown_root=1'
+    path.write_text(f'#define $PART child.sfzh\n{include_line}\n')
+    child_line = '#define $KEY 62 <region> sample=a.wav key=60 unknown_child=1'
+    (tmp_path / 'child.sfzh').write_text(child_line + '\n')
+    _write_wav(tmp_path / 'a.wav')
+
+    result = read(path, resolve_includes=True, preprocessor_response='sfizz_inline')
+    assert result.instrument is not None
+    assert [s.mapping.lowest_key for s in result.instrument.body.slots] == [60, 62]
+    assert [
+        (i.location.file, i.location.line, i.location.column, i.location.opcode)
+        for i in result.unimplemented
+        if isinstance(i.location, SfzLocation)
+    ] == [
+        ('child.sfzh', 1, child_line.index('unknown_child') + 1, 'unknown_child'),
+        ('instrument.sfz', 2, include_line.index('unknown_root') + 1, 'unknown_root'),
+    ]
+    (tmp_path / 'child.sfzh').write_text('#define $KEY 62 stray\n')
+    with pytest.raises(
+        ValueError, match='child.sfzh:1: expected an SFZ header or opcode'
+    ):
+        read(path, resolve_includes=True, preprocessor_response='sfizz_inline')
+
+
+@pytest.mark.parametrize('response', ['line', 'sfizz_inline'])
+def test_package_preserves_include_bytes_and_sample_closure(
+    tmp_path: Path, response: PreprocessorResponse
+) -> None:
     from reccy.runtime.asset_sets import verify_package
 
     from safaz.reader import package
 
     source = tmp_path / 'instrument.sfz'
-    source.write_text('#include "parts/region.sfzh"\n')
+    suffix = ' <region> sample=samples/two.wav' if response == 'sfizz_inline' else ''
+    source.write_text(f'#include "parts/region.sfzh"{suffix}\n')
     (tmp_path / 'parts').mkdir()
     include = tmp_path / 'parts/region.sfzh'
     include.write_bytes(b'\xef\xbb\xbf<region> sample=samples/one.wav\r\n')
     _write_wav(tmp_path / 'samples/one.wav')
+    if suffix:
+        _write_wav(tmp_path / 'samples/two.wav')
     destination = tmp_path / 'export'
-    manifest = package(source, destination, resolve_includes=True)
+    manifest = package(
+        source, destination, resolve_includes=True, preprocessor_response=response
+    )
     verify_package(destination, manifest)
-    assert set(manifest.files) == {
+    expected = {
         'instrument.sfz',
         'parts/region.sfzh',
         'samples/one.wav',
     }
+    if suffix:
+        expected.add('samples/two.wav')
+    assert set(manifest.files) == expected
     assert (destination / 'parts/region.sfzh').read_bytes() == include.read_bytes()
-    assert read(destination / source.name, resolve_includes=True).complete
+    assert read(
+        destination / source.name,
+        resolve_includes=True,
+        preprocessor_response=response,
+    ).complete
 
 
 @pytest.mark.parametrize(
