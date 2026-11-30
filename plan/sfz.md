@@ -97,11 +97,12 @@ claim support.
   The `portable_step` filter pressure profile matches held sfizz channel
   and polyphonic pressure on both cutoffs. The keyed modulation follows
   its part and key through onset, release, and snapshot restore.
-  Matching sfizz's within-block pressure interpolation and pressure-driven
-  LFO frequency and depth remain open. Held MIDI CC probes verify additive
-  rate and volume depth for both legacy amplitude LFOs and numbered volume
-  LFOs. Numbered depth controls apply per destination and need to preserve
-  other routes from the same oscillator.
+  Held sfizz probes verify additive rate and volume depth from MIDI CCs for
+  legacy amplitude LFOs and numbered volume LFOs. Held channel and per-key
+  pressure probes also verify additive legacy amplitude LFO rate and depth,
+  including key isolation. Import and export for pressure-driven LFOs and
+  matching sfizz's within-block interpolation remain open. Numbered depth
+  controls apply per destination and need to preserve other oscillator routes.
   Additional controller destinations need verified endpoints, defaults
   and inheritance.
   The deterministic legacy LFO waveforms
@@ -195,10 +196,11 @@ claim support.
   traversal. `timed_choke_response="portable_captured"` imports and exports
   fast and independently timed conventional releases. Pinned sfizz fixtures
   confirm attack-level capture, the minimum for positive durations, the zero
-  duration tail and declaration precedence. The local enge build matches the
-  release laws in both offline backends, with the captured level on the
-  choking frame. Pinned sfizz applies the first decrement on that frame.
-  Update the frozen enge pin once captured choking lands on its main branch.
+  duration tail and declaration precedence. The frozen enge build supports
+  both offline backends, with the captured level on the choking frame.
+  Pinned sfizz applies the first decrement on that frame. Qualify additional
+  combinations of pending starts, pedals, and existing release tails against
+  the reference player.
 - **CC crossfade compatibility.** The `sfizz_endpoints` profile verifies held
   gain and square-root power fades, omitted bounds, incoming steps, and
   degenerate outgoing unity against pinned sfizz. Its portable 5 ms

@@ -5,7 +5,7 @@ import harness
 import numpy as np
 import pytest
 import soundfile
-from enge import sample_instrument, sampler
+from enge import sample_instrument
 from ufor.events import Trigger
 from ufor.interface import ScoreReference
 
@@ -39,8 +39,6 @@ def test_timed_choke_captures_level_and_selects_release(
     probe = request.config.getoption('--sfizz-pressure-probe')
     if engine == 'sfizz' and not probe:
         pytest.skip('Exact note timing requires the pinned sfizz MIDI probe')
-    if engine != 'sfizz' and not hasattr(sampler.SampleVoiceRenderer, 'choke_release'):
-        pytest.skip('Installed enge predates captured choke playback')
     _, _, _, output = reference_paths
     folder = output / f'captured-timed-choke-{request.node.callspec.id}'
     folder.mkdir()
