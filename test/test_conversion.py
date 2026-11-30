@@ -425,7 +425,11 @@ def test_sfz_loop_count_round_trips_as_finite_repeats() -> None:
     assert result.complete
     assert result.instrument is not None
     assert result.instrument.body.slices[0].loop == playback.Loop(
-        start_frame=100, end_frame=1000, repeat_count=3
+        start_frame=100,
+        end_frame=1000,
+        crossfade_frames=48,
+        crossfade_mode=enums.LoopCrossfadeMode.pre_entry,
+        repeat_count=3,
     )
     rendered = exporter.write(result.instrument)
     assert rendered.complete

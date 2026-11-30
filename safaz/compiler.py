@@ -42,6 +42,7 @@ from .filters import (
     eq_velocity_in_range,
 )
 from .flex_envelope import FlexEnvelopeResponse, flex_envelopes
+from .loop_crossfade import DEFAULT_CROSSFADE_SECONDS, pre_entry_crossfade_frames
 from .model import (
     ParsedOpcode,
     ParsedRegion,
@@ -2210,12 +2211,6 @@ def _playback(
                 'or explicit values'
             )
         loop_start = _integer(start, 'loop_start', minimum=0)
-        if reversed_stream and loop_start:
-            _add_unimplemented(
-                unimplemented,
-                declarations['loop_start'],
-                'Pinned sfizz uses pre-loop crossfade audio for a nonzero loop start',
-            )
         result['loop'] = playback.Loop(
             start_frame=loop_start,
             end_frame=_integer(end, 'loop_end', minimum=0) + 1,
@@ -2302,6 +2297,36 @@ def _playback(
         )
         del result['loop']
         loop = None
+    crossfade_opcode = declarations.get('loop_crossfade')
+    if (
+        loop is not None
+        and loop.direction == enums.Direction.forward
+        and (reversed_stream or values.get('direction') != 'reverse')
+    ):
+        seconds = (
+            DEFAULT_CROSSFADE_SECONDS
+            if crossfade_opcode is None
+            else _number(crossfade_opcode.value, 'loop_crossfade')
+        )
+        if not isfinite(seconds):
+            raise ValueError('loop_crossfade must be finite')
+        width = pre_entry_crossfade_frames(
+            seconds, metadata.sample_rate, loop.start_frame
+        )
+        if width:
+            loop = loop.model_copy(
+                update={
+                    'crossfade_frames': width,
+                    'crossfade_mode': enums.LoopCrossfadeMode.pre_entry,
+                }
+            )
+            result['loop'] = loop
+    elif crossfade_opcode is not None:
+        _add_unimplemented(
+            unimplemented,
+            crossfade_opcode,
+            'SFZ loop_crossfade requires an active forward loop in the playback stream',
+        )
     if reversed_stream:
         result['start_frame'] = metadata.frames - end_frame
         result['end_frame'] = metadata.frames - start_frame

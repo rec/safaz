@@ -83,12 +83,18 @@ Reverse playback ignores embedded WAV loops in sfizz. Explicit loops become
 backward loops in the native source, with an inclusive SFZ loop end.
 An active loop with omitted bounds starts at zero and ends at the authored
 sample end or the last source frame. Settled sample values across frame-zero
-loops agree with pinned sfizz at
-24 and 48 kHz source rates. Pinned sfizz blends audio from before a nonzero loop
-start, so those loops retain a diagnostic. This profile covers coordinate
-conversion. It diagnoses `end=0` as a silent region. Exact interpolation at
-the wrap and final sample retirement
-remain open.
+loops agree with pinned sfizz at 24 and 48 kHz source rates. The profile
+diagnoses `end=0` as a silent region. Exact interpolation at the wrap and final
+sample retirement remain open.
+
+Forward loops in the playback stream import `loop_crossfade` as a pre-entry
+fade. This covers forward samples and reversed samples using `sfizz_stream`.
+The duration is measured in seconds at the asset rate, with a 1 ms default and
+minimum. The fade reads the source frames before loop entry, including frames
+outside the trimmed playback interval, and preserves the full loop period.
+Export emits a duration when the fade differs from the sfizz default and its
+frame count can be reproduced. Overlap fades and unrepresentable widths retain
+diagnostics.
 The convention does not include sfizz's lookup quantization, SIMD differences,
 master volume, time-varying spatial controls or client timing.
 

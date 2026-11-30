@@ -1,12 +1,13 @@
 from typing import Literal
 
 import pytest
-from ufor.samples.enums import Direction
+from ufor.samples.enums import Direction, LoopCrossfadeMode
 from ufor.samples.metadata import AudioMetadata, EmbeddedLoop
+from ufor.samples.playback import Loop
 from ufor.time import Rate, Timebase
 
 from safaz import compiler, exporter, parser
-from safaz.model import SfzCompileResult
+from safaz.model import InstrumentLocation, SfzCompileResult
 
 
 @pytest.mark.parametrize(
@@ -103,20 +104,84 @@ def test_sfizz_reverse_coordinates_reflect_slice_and_loop() -> None:
     assert restored.instrument.body == result.instrument.body
 
 
-def test_sfizz_reverse_nonzero_loop_start_reports_the_crossfade() -> None:
+def test_sfizz_reverse_nonzero_loop_start_uses_the_crossfade() -> None:
     result = _compile(
         '<region> sample=loop.wav direction=reverse offset=64 end=511 '
         'loop_mode=loop_continuous loop_start=96 loop_end=127',
         reverse_coordinates='sfizz_stream',
     )
-    assert result.instrument is not None and not result.complete
-    assert result.unimplemented[0].location.opcode == 'loop_start'
+    assert result.complete and result.instrument is not None
     loop = result.instrument.body.slices[0].loop
     assert loop is not None
     assert (loop.start_frame, loop.end_frame) == (47872, 47904)
+    assert loop.crossfade_mode == LoopCrossfadeMode.pre_entry
+    assert loop.crossfade_frames == 48
     exported = exporter.write(result.instrument, reverse_coordinates='sfizz_stream')
+    assert exported.complete
+    restored = _compile(exported.contents, reverse_coordinates='sfizz_stream')
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body == result.instrument.body
+
+
+@pytest.mark.parametrize(
+    ('start', 'seconds', 'frames'),
+    [
+        (0, '0.020', 0),
+        (32, '0.020', 32),
+        (200, '0', 48),
+        (200, '0.0025', 120),
+        (200, '0.002', 96),
+        (200, '0.00103125', 49),
+    ],
+)
+def test_forward_loop_crossfade_round_trips_clipped_source_frames(
+    start: int, seconds: str, frames: int
+) -> None:
+    result = _compile(
+        f'<group> loop_crossfade={seconds}\n'
+        '<region> sample=loop.wav loop_mode=loop_sustain '
+        f'loop_start={start} loop_end=299'
+    )
+    assert result.complete and result.instrument is not None
+    loop = result.instrument.body.slices[0].loop
+    assert loop is not None
+    assert loop.crossfade_frames == frames
+    if frames:
+        assert loop.crossfade_mode == LoopCrossfadeMode.pre_entry
+    exported = exporter.write(result.instrument)
+    assert exported.complete
+    restored = _compile(exported.contents)
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body == result.instrument.body
+
+
+def test_loop_crossfade_without_stream_forward_loop_has_located_diagnostic() -> None:
+    result = _compile(
+        '<region> sample=loop.wav loop_mode=loop_sustain '
+        'loop_start=200 loop_end=299 loop_type=alternate loop_crossfade=0.003'
+    )
+    assert result.instrument is not None and not result.complete
+    assert result.unimplemented[0].location.opcode == 'loop_crossfade'
+
+
+@pytest.mark.parametrize('width', [0, 48])
+def test_export_diagnoses_native_overlap_at_a_nonzero_loop_start(width: int) -> None:
+    result = _compile(
+        '<region> sample=loop.wav loop_mode=loop_sustain loop_start=200 loop_end=299'
+    )
+    assert result.instrument is not None
+    document = result.instrument
+    sample = document.body.slices[0].model_copy(
+        update={'loop': Loop(start_frame=200, end_frame=300, crossfade_frames=width)}
+    )
+    document = document.model_copy(
+        update={'body': document.body.model_copy(update={'slices': [sample]})}
+    )
+    exported = exporter.write(document)
     assert not exported.complete
-    assert any('pre-loop audio' in d.reason for d in exported.unimplemented)
+    assert exported.unimplemented[0].location == InstrumentLocation(
+        path='body.slots[0].playback.loop.crossfade_frames'
+    )
 
 
 def test_sfizz_reverse_loop_defaults_to_the_authored_slice() -> None:

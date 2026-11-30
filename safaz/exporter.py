@@ -33,6 +33,7 @@ from .filters import (
     nearby_values,
 )
 from .flex_envelope import flex_envelope_export, flex_envelope_values
+from .loop_crossfade import DEFAULT_CROSSFADE_SECONDS, pre_entry_crossfade_frames
 from .model import (
     InstrumentLocation,
     Opcode,
@@ -1341,13 +1342,6 @@ def _playback_opcodes(
         if reversed_stream:
             assert frames is not None
             loop_start, loop_end = frames - loop_end, frames - loop_start
-            if loop_start:
-                _issue(
-                    issues,
-                    f'{path}.playback.loop.start_frame',
-                    loop.start_frame,
-                    'Pinned sfizz blends pre-loop audio for a nonzero loop start',
-                )
             if loop.direction != enums.Direction.backward:
                 _issue(
                     issues,
@@ -1382,7 +1376,44 @@ def _playback_opcodes(
                     ),
                 )
             )
-        if loop.crossfade_frames:
+        stream_loop = (
+            loop.direction == enums.Direction.backward
+            if reversed_stream
+            else direction == enums.Direction.forward
+            and loop.direction == enums.Direction.forward
+        )
+        if stream_loop and (loop_start or loop.crossfade_frames):
+            asset_timebase = next(
+                a.audio.timebase
+                for a in document.assets
+                if a.name == sample_slice.asset
+            )
+            rate = next(t.rate for t in document.timebases if t.name == asset_timebase)
+            sample_rate = rate.numerator / rate.denominator
+            default_width = pre_entry_crossfade_frames(
+                DEFAULT_CROSSFADE_SECONDS, sample_rate, loop_start
+            )
+            width = loop.crossfade_frames
+            seconds = width / sample_rate
+            if width and loop.crossfade_mode != enums.LoopCrossfadeMode.pre_entry:
+                matches = False
+            else:
+                matches = (
+                    pre_entry_crossfade_frames(seconds, sample_rate, loop_start)
+                    == width
+                )
+                if matches and width != default_width:
+                    result.append(
+                        Opcode(name='loop_crossfade', value=_number_text(seconds))
+                    )
+            if not matches:
+                _issue(
+                    issues,
+                    f'{path}.playback.loop.crossfade_frames',
+                    width,
+                    'Loop crossfade differs from the representable SFZ pre-entry fade',
+                )
+        elif loop.crossfade_frames:
             _issue(
                 issues,
                 f'{path}.playback.loop.crossfade_frames',

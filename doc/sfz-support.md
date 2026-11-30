@@ -43,7 +43,7 @@ Static stereo `width` and `position` use the mathematical sfizz pan law. Input p
 
 `variation_response="portable_seeded"` accepts bounded random gain, pitch, offset and delay in ordinary note-on regions. It preserves the variation ranges using independent, deterministic native draws. Export with the same profile preserves representable distributions. Unsafe offsets, ambiguous delays and seed portability retain diagnostics.
 
-`reverse_coordinates="sfizz_stream"` reflects reverse offsets and loop bounds from the end of the source. Pinned sfizz ignores embedded reverse loops and blends audio before nonzero loop starts.
+`reverse_coordinates="sfizz_stream"` reflects reverse offsets and loop bounds from the end of the source. Pinned sfizz ignores embedded reverse loops. Forward loops in the playback stream use the sfizz `loop_crossfade` duration, with a 1 ms default and minimum. The fade is clipped to the source audio before loop entry.
 
 `sample_count_response="sfizz_order"` respects the order of `count` and `loop_mode` and accepts `count=0` without additional plays. A later `no_loop` with multiple plays requires a diagnostic.
 
@@ -327,7 +327,7 @@ Static stereo `width` and `position` use the mathematical sfizz pan law. Input p
 | Opcode | `lochanaft` | SFZ v1 | controller_binding |
 | Opcode | `lokey` | SFZ v1 | supported |
 | Opcode | `loop_count` | SFZ v2 | supported |
-| Opcode | `loop_crossfade` | SFZ v2 | new_model |
+| Opcode | `loop_crossfade` | SFZ v2 | supported |
 | Opcode | `loop_end` | SFZ v1 | asset_metadata |
 | Opcode | `loop_lengthccN` | SFZ v2 | controller_binding |
 | Opcode | `loop_mode` | SFZ v1 | asset_metadata |

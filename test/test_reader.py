@@ -525,7 +525,11 @@ def test_read_sfz_preserves_portable_paths_and_utf8(
         sha256=sha256(sample.read_bytes()).hexdigest(),
     )
     assert result.instrument.body.slices[0].loop == playback.Loop(
-        start_frame=100, end_frame=200, mode=enums.LoopMode.through_release
+        start_frame=100,
+        end_frame=200,
+        mode=enums.LoopMode.through_release,
+        crossfade_frames=48,
+        crossfade_mode=enums.LoopCrossfadeMode.pre_entry,
     )
 
 
@@ -792,7 +796,11 @@ def test_write_sfz_exports_loops_chokes_crossfades_and_velocity(tmp_path: Path) 
     document = _instrument(
         slots=[first, second],
         loop=playback.Loop(
-            start_frame=100, end_frame=200, mode=enums.LoopMode.through_release
+            start_frame=100,
+            end_frame=200,
+            mode=enums.LoopMode.through_release,
+            crossfade_frames=48,
+            crossfade_mode=enums.LoopCrossfadeMode.pre_entry,
         ),
     )
     _write_wav(tmp_path / 'open.wav')

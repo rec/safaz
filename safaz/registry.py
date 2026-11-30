@@ -348,7 +348,9 @@ def support_table() -> str:
         '',
         '`reverse_coordinates="sfizz_stream"` reflects reverse offsets and loop '
         'bounds from the end of the source. Pinned sfizz ignores embedded reverse '
-        'loops and blends audio before nonzero loop starts.',
+        'loops. Forward loops in the playback stream use the sfizz '
+        '`loop_crossfade` duration, with a 1 ms default and minimum. The fade '
+        'is clipped to the source audio before loop entry.',
         '',
         '`sample_count_response="sfizz_order"` respects the order of `count` '
         'and `loop_mode` and accepts `count=0` without additional plays. '
@@ -468,6 +470,7 @@ PARSABLE_OPCODES = {
     'loop_end',
     'loop_count',
     'loop_mode',
+    'loop_crossfade',
     'loop_start',
     'loop_type',
     'lovel',
