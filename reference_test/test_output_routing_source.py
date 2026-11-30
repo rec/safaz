@@ -6,6 +6,8 @@ import numpy as np
 import pytest
 import soundfile
 from enge import sample_instrument
+from enge.performance import MidiConverter
+from middy.messages import ControlChange, NoteOn
 from ufor.assets import RelativeFileLocation
 from ufor.events import Trigger
 from ufor.interface import ScoreReference
@@ -132,7 +134,7 @@ def test_sfizz_routes_dry_voices_to_inherited_stereo_pairs(
             )
 
 
-def test_sfizz_live_mono_pan_stays_within_the_selected_auxiliary_pair(
+def test_live_mono_pan_stays_within_the_selected_auxiliary_pair(
     reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
@@ -165,13 +167,12 @@ def test_sfizz_live_mono_pan_stays_within_the_selected_auxiliary_pair(
     )
     audio = _render(probe, sfz, events, 4)
     level = amplitude * 10 ** (3 / 20) * harness.MASTER_GAIN
-    for start, gains in (
-        (onset + 1024, [1, 0, 1, 0]),
-        (right + 2048, [1, 0, 0, 1]),
-        (left + 2048, [1, 0, 1, 0]),
+    windows = [slice(s, s + 256) for s in (onset + 1024, right + 2048, left + 2048)]
+    for window, gains in zip(
+        windows, ([1, 0, 1, 0], [1, 0, 0, 1], [1, 0, 1, 0]), strict=True
     ):
         np.testing.assert_allclose(
-            audio[start : start + 256],
+            audio[window],
             np.broadcast_to(level * np.asarray(gains), (256, 4)),
             rtol=0,
             atol=2 * harness.PCM_ERROR,
@@ -184,6 +185,79 @@ def test_sfizz_live_mono_pan_stays_within_the_selected_auxiliary_pair(
         atol=harness.FLOAT_ERROR,
     )
     assert np.any(np.min(audio[right : right + 1024, 2:], axis=1) > level / 10)
+
+    compiled = read(
+        sfz,
+        output_channels=['main-left', 'main-right', 'aux-left', 'aux-right'],
+        output_response='stereo_pairs',
+        pan_cc_response='portable_ramp',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert compiled.complete and compiled.instrument and compiled.binding, (
+        compiled.unimplemented
+    )
+    document = compiled.instrument
+    converter = MidiConverter(
+        source='keys', binding=compiled.binding, instrument=document
+    )
+    performance = [
+        e
+        for t, i, m in (
+            (onset, 0, NoteOn(channel=1, note=60, velocity=127)),
+            (onset, 1, NoteOn(channel=1, note=61, velocity=127)),
+            (right, 0, ControlChange(channel=1, controller=1, value=127)),
+            (left, 0, ControlChange(channel=1, controller=1, value=0)),
+        )
+        for e in converter.feed(m, tick=t, ordinal=i)
+    ]
+    actions = sample_instrument.prepare_trace(
+        document.body, performance, seed=0
+    ).actions
+    decoded, _ = soundfile.read(folder / 'source.wav', always_2d=True)
+    prepared = sample_instrument.prepare(document, {document.assets[0].name: decoded})
+
+    # The portable law interpolates controller position linearly over 8 ms.
+    rate = harness.RATE
+    ramp_frames = 8 * rate // 1000
+    frames = np.arange(onset + 1024, left + 2304)
+    position = np.clip((frames - right) / ramp_frames, 0, 1) - np.clip(
+        (frames - left) / ramp_frames, 0, 1
+    )
+    angle = position * np.pi / 2
+    expected = level * np.column_stack(
+        (np.ones_like(angle), np.zeros_like(angle), np.cos(angle), np.sin(angle))
+    )
+    split = right + ramp_frames // 2
+    for backend in ('numpy', 'native'):
+        sampler = sample_instrument.OfflineSampler(prepared, backend)
+        head = sampler.advance([a for a in actions if a.tick < split], 0, split)
+        saved = sample_instrument.SamplerSnapshot.model_validate_json(
+            sampler.snapshot().model_dump_json()
+        )
+        tail_actions = [a for a in actions if a.tick >= split]
+        tail = sampler.advance(tail_actions, split, rate)
+        sampler.restore(saved)
+        boundary = left + 97
+        replay = np.concatenate(
+            (
+                sampler.advance(tail_actions, split, boundary),
+                sampler.advance([], boundary, rate),
+            )
+        )
+        np.testing.assert_allclose(replay, tail, rtol=0, atol=harness.FLOAT_ERROR)
+        rendered = np.concatenate((head, replay)) * harness.MASTER_GAIN
+        soundfile.write(folder / f'{backend}-pan.wav', rendered, rate, subtype='FLOAT')
+        np.testing.assert_allclose(
+            rendered[frames], expected, rtol=0, atol=harness.FLOAT_ERROR
+        )
+        for window in windows:
+            np.testing.assert_allclose(
+                rendered[window], audio[window], rtol=0, atol=2 * harness.PCM_ERROR
+            )
 
 
 def _render(probe: str, sfz: Path, events: Path, channels: int) -> np.ndarray:
