@@ -370,8 +370,18 @@ pitch route adds cents, the amplifier route changes volume in dB, and the
 filter route changes the first cutoff by the corresponding cents ratio.
 The filter modulation basis must fit the verified unclamped cutoff range.
 Rate and depth controls can share the oscillator. Export with the same
-profile preserves the amounts. Depths that cross zero, per-destination
-numbered depth, CC curves, smoothing, and quantization retain diagnostics.
+profile preserves the amounts. Legacy depths that cross zero, CC curves,
+smoothing, and quantization retain diagnostics.
+
+The same `lfo_depth_response="portable_step"` profile imports plain
+`lfoN_pitch_onccK` and `lfoN_volume_onccK` with a shared MIDI binding and
+the corresponding numbered waveform profiles. One centered deterministic
+wave drives both routes, with no delay or fade. The controls set each
+destination's depth independently before mapping the waveform to cents or dB.
+Depth can start at zero and cross zero. Export preserves the oscillator and
+the independent amounts. Both offline backends match pinned sfizz's held
+values, and native live playback preserves the shared phase and control state
+across snapshot restore.
 
 `lfoN_amplitude` uses the same amplitude response profiles and takes a depth
 of 0–10,000 percent. Its linear gain is `depth / 100 * signal` and multiplies

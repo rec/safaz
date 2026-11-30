@@ -46,7 +46,7 @@ claim support.
 | Area | Ownership and acceptance boundary |
 | --- | --- |
 | Beat-synchronized controls | Pinned sfizz gives staggered notes a common host phase with positive `lfoN_beats` through a tempo change. With transport stopped, each voice advances its own `lfoN_freq` phase. Playback suspends that phase and the next stop resumes it. Start with fixed numbered LFO periods and an explicit sampler `TempoMap` offline. Qualify seeks, arbitrary block partitions and snapshot restore. Interactive updates, live beat-period modulation and sample synchronization need separate contracts. |
-| Buses, sends and effects | `output_response="stereo_pairs"` maps dry output numbers to configured stereo pairs and supports static pan, width and position within a pair. Pinned sfizz folds the tested pairs in a stereo client. The portable profile reports a missing pair at the authored opcode. A pinned identity-bus fixture verifies independent direct and return gains, post-pan sends, and isolation between pairs. Live spatial targets still need pair-local routing. Specify shared effect state and the lifetime of effect tails after voice retirement. |
+| Buses, sends and effects | `output_response="stereo_pairs"` maps dry output numbers to configured stereo pairs and supports static pan, width and position within a pair. Pinned sfizz folds the tested pairs in a stereo client. The portable profile reports a missing pair at the authored opcode. A pinned identity-bus fixture verifies independent direct and return gains, post-pan sends, and isolation between pairs. The pinned mono pan CC fixture verifies independent movement on the assigned pair. uFor validates canonical mono routes within a pair. Qualify live pair routing in enge and safaz, and specify shared effect state and the lifetime of tails after voice retirement. |
 | Generated sources and waveguides | uFor needs a source model for generated voices with pitch, channel and lifetime semantics independently of a file asset. Start with a fixed-phase pitched sine and silence. The pinned probe verifies both, including independent release of concurrent sine voices at different pitches. Consumers must preserve oscillator state on restore. Other waveform families, unison and waveguides still need specific contracts. |
 | Vendor directives and opcodes | Quoted local includes now resolve against the main SFZ directory. Other vendor directives and opcodes still need named compatibility profiles with tests for conflicts with standard spellings. |
 | Player-dependent sample units | The `sfizz_stream` reverse profile reflects offsets and explicit loop coordinates, ignores embedded reverse loops, and matches pinned sfizz onsets and settled values across frame-zero loops at 24 and 48 kHz source rates. Qualify interpolation at the wrap, exact sample-end retirement and controller-dependent boundaries. |
@@ -132,12 +132,13 @@ claim support.
   and negative-only intervals. Both offline backends verify amplitude rate
   and depth controls through a phase hold and snapshot restore. Held pitch
   and cutoff controls match equivalent static tuning and cutoff in pinned
-  sfizz and both enge offline backends. Depths crossing zero still need a
-  portable mapping. A pinned fixture checks independent pitch and volume
-  CC depths on one numbered oscillator, including a pitch sign crossing and
-  omitted volume depth. uFor models signed depth on individual pitch and
-  amplitude routes. enge needs to scale the shared wave per route before
-  the target conversion and qualify the staged controls in live playback.
+  sfizz and both enge offline backends. The same profile supports independent
+  plain CC depths for numbered pitch and volume on one centered deterministic
+  oscillator. Both offline enge backends match the pinned held endpoints,
+  including signed crossings and omitted depth, and native live qualification
+  covers snapshots and zero callback allocations. Legacy sign crossings,
+  numbered depth on other destinations, CC curves and player-specific step
+  timing remain open.
   Up to eight deterministic subwaves combine with per-wave frequency ratios,
   output scales and offsets before the shared delay and fade. A pinned sfizz
   fixture checks a static sum above unity against both enge backends. A second
