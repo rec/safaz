@@ -254,7 +254,9 @@ def test_numbered_pitch_and_volume_match_sfizz(
         ],
         seed=0,
     ).actions
-    start, end = 1024, 8192
+    # Static pitch can advance the source faster than the output clock.
+    # Keep those measurements inside sfizz's 8192-frame source preload.
+    start, end = 1024, 8192 if dynamic else 7000
     signal = (
         1
         if amplitude is not None
