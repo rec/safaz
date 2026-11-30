@@ -72,10 +72,11 @@ claim support.
   filtering. uFor now has a terminal hold for single forward and reverse
   one-shots. The cursor preserves interpolation up to the terminal tick and
   records that tick for snapshot restore. safaz imports and exports this
-  behavior with `sample_end_response="portable_hold"`. enge needs to consume
-  the terminal event and apply the captured amplitude release for end-to-end
-  qualification. Finite repeats and block-independent release ordering need
-  their own qualification.
+  behavior with `sample_end_response="portable_hold"`. enge holds the terminal
+  frame and applies the captured amplitude release in NumPy, native offline
+  and native live playback. Forward and reverse reference fixtures cover
+  both source rates, explicit end and physical EOF, and snapshot replay.
+  Finite repeats and note-off ordering for non-one-shot regions remain open.
 - **Finite repetitions.** At 48 kHz with no transposition, positive `count`
   agrees with pinned sfizz on the number of whole-sample plays. Forward
   continuous loops starting at frame zero agree on the number of `loop_count`

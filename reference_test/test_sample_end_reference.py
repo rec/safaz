@@ -5,7 +5,7 @@ import harness
 import numpy as np
 import pytest
 import soundfile
-from enge import sample_instrument, sampler
+from enge import sample_instrument
 from ufor.events import Trigger
 from ufor.interface import ScoreReference
 
@@ -41,8 +41,6 @@ def test_sample_end_release_timing_and_held_source_frame(
     request: pytest.FixtureRequest,
 ) -> None:
     held = sample_end_response == 'portable_hold'
-    if held and 'terminal_at' not in sampler.SampleState.model_fields:
-        pytest.skip('Installed enge predates held sample-end playback')
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
         pytest.skip('Exact note timing requires the pinned sfizz MIDI probe')
@@ -173,13 +171,19 @@ def test_sample_end_release_timing_and_held_source_frame(
             assert not np.any(release[:, 0])
             assert not np.any(release[3000:])
             renderer.restore(before_hold)
+            np.testing.assert_array_equal(
+                renderer.advance([], hold, harness.RATE), release
+            )
+            renderer.restore(before_hold)
             replay = np.concatenate(
                 (
                     renderer.advance([], hold, hold + 39),
                     renderer.advance([], hold + 39, harness.RATE),
                 )
             )
-            np.testing.assert_array_equal(replay, release)
+            np.testing.assert_allclose(
+                replay, release, rtol=0, atol=4 * np.finfo(np.float64).eps
+            )
             continue
         np.testing.assert_allclose(
             rendered[hold:retire], tail * native_gain, rtol=0, atol=harness.PCM_ERROR

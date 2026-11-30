@@ -592,6 +592,33 @@ def test_sfz_delay_postpones_voice_start_and_reports_one_shot_ambiguity() -> Non
     assert rendered.complete
     assert 'delay=0.25' in rendered.contents
 
+    text = '0.100000000000000001'
+    precise = compile_region(f'delay={text}')
+    assert precise.complete and precise.instrument is not None
+    assert precise.instrument.body.slots[0].playback.start_delay_seconds == Fraction(
+        text
+    )
+    precise_sfz = exporter.write(precise.instrument)
+    assert precise_sfz.complete and f'delay={text}' in precise_sfz.contents
+
+    native = slot.model_copy(
+        update={
+            'playback': slot.playback.model_copy(
+                update={'start_delay_seconds': Fraction(1, 3)}
+            )
+        }
+    )
+    native_document = result.instrument.model_copy(
+        update={'body': result.instrument.body.model_copy(update={'slots': [native]})}
+    )
+    exact_decimal_required = exporter.write(native_document)
+    assert not exact_decimal_required.complete
+    assert 'delay=0.333' not in exact_decimal_required.contents
+    assert any(
+        'exact finite decimal' in issue.reason
+        for issue in exact_decimal_required.unimplemented
+    )
+
     ambiguous = compile_region('delay=0.25 loop_mode=one_shot')
     assert [(i.location.opcode, i.reason) for i in ambiguous.unimplemented] == [
         ('delay', 'SFZ one-shot delayed note-off behavior differs between players')

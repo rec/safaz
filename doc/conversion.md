@@ -104,8 +104,13 @@ terminal hold and a 6 ms fast-release setting. The consumer holds the final
 in-slice frame from the start of the last interpolation interval and starts
 the captured release at the voice amplitude stage. Use the same profile on
 export to preserve this implicit SFZ behavior. The default profile retires
-at source exhaustion. Playback of the held-end profile requires consumer
-support for the uFor terminal event.
+at source exhaustion. enge supports the held-end profile in NumPy, native
+offline, and native live playback. The release starts at the captured level
+on the terminal tick. Pinned sfizz can take its first decrement at that
+coordinate and applies render-block-specific scheduling.
+
+`delay` retains the authored decimal as an exact rational duration. Export
+uses an exact finite decimal and diagnoses native durations without one.
 
 Static stereo `width` and `position` use the same mathematical convention.
 The compiler applies input pan first, then mixes the stereo signals, then
