@@ -62,6 +62,14 @@ claim support.
   fractional taps, finite-repeat exhaustion, release during a fade and snapshot
   restore. Matching sfizz's fractional interpolation at the wrap, finite-repeat
   block timing and sustain-loop release timing remains open.
+- **Sample-end retirement.** Pinned sfizz switches to the final source
+  frame and starts a fast amplitude release upon reaching the penultimate
+  source frame. Forward and reverse fixtures cover both explicit `end` and
+  physical EOF at 24 and 48 kHz. The same probe can suppress short notes
+  started late in a render block. enge retains the half-open slice in all
+  tested cases. A portable profile needs a terminal hold separate from the
+  repeat boundary and a captured amplitude release. Qualify note-off
+  interactions, filtered tails, and finite repeats before extending the profile.
 - **Finite repetitions.** At 48 kHz with no transposition, positive `count`
   agrees with pinned sfizz on the number of whole-sample plays. Forward
   continuous loops starting at frame zero agree on the number of `loop_count`
@@ -84,7 +92,11 @@ claim support.
   and polyphonic pressure on both cutoffs. The keyed modulation follows
   its part and key through onset, release, and snapshot restore.
   Matching sfizz's within-block pressure interpolation and pressure-driven
-  LFO frequency and depth remain open.
+  LFO frequency and depth remain open. Held MIDI CC probes verify additive
+  rate and volume depth for both legacy amplitude LFOs and numbered volume
+  LFOs. Moving controls still need an explicit timing profile. Numbered
+  depth controls apply per destination and need to preserve other routes
+  from the same oscillator.
   Additional controller destinations need verified endpoints, defaults
   and inheritance.
   The deterministic legacy LFO waveforms
