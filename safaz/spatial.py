@@ -1,8 +1,77 @@
 """Static SFZ stereo routing under the mathematical sfizz pan law."""
 
 from math import acos, asin, atan2, cos, isclose, pi, sin, sqrt
+from typing import Literal
 
-from ufor.samples.processing import ChannelRoute
+from ufor.samples.processing import ChannelRoute, PanLaw, pan_gains
+
+OutputResponse = Literal['diagnose', 'stereo_pairs']
+
+
+def valid_stereo_pairs(outputs: list[str]) -> bool:
+    return (
+        2 <= len(outputs) <= 32
+        and len(outputs) % 2 == 0
+        and all(outputs)
+        and len(set(outputs)) == len(outputs)
+    )
+
+
+def stereo_pair_routes(
+    outputs: list[str], *, stereo: bool, width: float, pan: float, position: float
+) -> list[ChannelRoute]:
+    """Bake dry pan and stereo mixing for a pair without a native pan stage."""
+    if stereo:
+        labels = dict(zip(('left', 'right'), outputs, strict=True))
+        compensation = pan_gains(0, PanLaw.sfizz, stereo=True)[0]
+        return [
+            ChannelRoute(
+                input=r.input, output=labels[r.output], gain=r.gain * compensation
+            )
+            for r in stereo_routes(width, pan, position)
+        ]
+    return [
+        ChannelRoute(input='mono', output=o, gain=g)
+        for o, g in zip(
+            outputs, pan_gains(pan, PanLaw.sfizz, stereo=False), strict=True
+        )
+        if g != 0
+    ]
+
+
+def stereo_pair_opcodes(
+    routes: list[ChannelRoute], outputs: list[str], *, stereo: bool
+) -> tuple[int, float, float, float] | None:
+    """Recover the selected pair, width, pan and position from dry native routes."""
+    channel_indices = {name: i for i, name in enumerate(outputs)}
+    pairs = {channel_indices[r.output] // 2 for r in routes}
+    if len(pairs) != 1:
+        return None
+    pair = pairs.pop()
+    labels = ('left', 'right')
+    if stereo:
+        compensation = pan_gains(0, PanLaw.sfizz, stereo=True)[0]
+        normalized = [
+            ChannelRoute(
+                input=r.input,
+                output=labels[channel_indices[r.output] % 2],
+                gain=r.gain / compensation,
+            )
+            for r in routes
+        ]
+        controls = stereo_opcodes(normalized)
+        return (pair, *controls) if controls is not None else None
+    gains = {channel_indices[r.output] % 2: r.gain for r in routes if r.input == 'mono'}
+    if len(gains) != len(routes):
+        return None
+    left, right = gains.get(0, 0.0), gains.get(1, 0.0)
+    pan = _position(atan2(right, left))
+    reconstructed = pan_gains(pan, PanLaw.sfizz, stereo=False)
+    if isclose(left, reconstructed[0], rel_tol=1e-14) and isclose(
+        right, reconstructed[1], rel_tol=1e-14
+    ):
+        return pair, 1.0, pan, 0.0
+    return None
 
 
 def stereo_routes(width: float, pan: float, position: float = 0) -> list[ChannelRoute]:

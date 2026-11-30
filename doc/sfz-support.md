@@ -45,6 +45,8 @@ Live CC crossfades require a shared MIDI binding, explicit 7-bit endpoints, `xf_
 
 Static stereo `width` and `position` use the mathematical sfizz pan law. Input pan precedes width mixing and output position follows it. Export verifies the reconstructed channel matrix.
 
+`output_response="stereo_pairs"` imports and exports dry mono and stereo regions over the caller’s ordered stereo pairs. Static pan, width and position are represented by routes to the selected pair.
+
 `variation_response="portable_seeded"` accepts bounded random gain, pitch, offset and delay in ordinary note-on regions. It preserves the variation ranges using independent, deterministic native draws. Export with the same profile preserves representable distributions. Unsafe offsets, ambiguous delays and seed portability retain diagnostics.
 
 `reverse_coordinates="sfizz_stream"` reflects reverse offsets and loop bounds from the end of the source. Pinned sfizz ignores embedded reverse loops. Forward loops in the playback stream use the sfizz `loop_crossfade` duration, with a 1 ms default and minimum. The fade is clipped to the source audio before loop entry.
@@ -374,7 +376,7 @@ Static stereo `width` and `position` use the mathematical sfizz pan law. Input p
 | Opcode | `oscillator_phase` | SFZ v2 | new_model |
 | Opcode | `oscillator_quality` | SFZ v2 | new_model |
 | Opcode | `oscillator_table_size` | SFZ v2 | new_model |
-| Opcode | `output` | SFZ v1 | new_model |
+| Opcode | `output` | SFZ v1 | supported |
 | Opcode | `pan` | SFZ v1 | supported |
 | Opcode | `pan_curveccN` | SFZ v2 | controller_binding |
 | Opcode | `pan_keycenter` | SFZ v2 | new_model |

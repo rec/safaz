@@ -5,6 +5,13 @@ import harness
 import numpy as np
 import pytest
 import soundfile
+from enge import sample_instrument
+from ufor.assets import RelativeFileLocation
+from ufor.events import Trigger
+from ufor.interface import ScoreReference
+
+from safaz.model import SfzMidiBindingRequest
+from safaz.reader import read
 
 
 def test_sfizz_routes_dry_voices_to_inherited_stereo_pairs(
@@ -20,6 +27,12 @@ def test_sfizz_routes_dry_voices_to_inherited_stereo_pairs(
     amplitude = 1 / 32
     source = np.full(harness.RATE, amplitude)
     soundfile.write(folder / 'source.wav', source, harness.RATE, subtype='PCM_16')
+    soundfile.write(
+        folder / 'stereo.wav',
+        np.tile((amplitude, amplitude / 2), (harness.RATE, 1)),
+        harness.RATE,
+        subtype='PCM_16',
+    )
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
         '<control> set_cc7=127\n'
@@ -31,8 +44,9 @@ def test_sfizz_routes_dry_voices_to_inherited_stereo_pairs(
         '<group> output=0\n'
         '<region> key=62 pan=-100\n'
         '<region> key=63 output=1 pan=100\n'
+        '<region> sample=stereo.wav key=64 output=1 width=-100\n'
     )
-    onsets = [256, 512, 768, 1024]
+    onsets = [256, 512, 768, 1024, 1280]
     events = folder / 'events.txt'
     events.write_text(
         ''.join(f'{onset} n {key} 127\n' for key, onset in enumerate(onsets, 60))
@@ -43,7 +57,14 @@ def test_sfizz_routes_dry_voices_to_inherited_stereo_pairs(
     level = amplitude * 10 ** (3 / 20) * harness.MASTER_GAIN
     windows = [slice(o + 64, o + 128) for o in onsets]
     expected = level * np.asarray(
-        [[0, 0, 1, 0], [0, 1, 1, 0], [1, 1, 1, 0], [1, 1, 1, 1]]
+        [[0, 0, 1, 0], [0, 1, 1, 0], [1, 1, 1, 0], [1, 1, 1, 1], [1, 1, 1, 1]]
+    )
+    # Negative full width swaps the unequal stereo source channels.
+    expected[-1, 2:] += (
+        np.asarray([amplitude / 2, amplitude])
+        * 10 ** (6 / 20)
+        / 2
+        * harness.MASTER_GAIN
     )
     for window, channels in zip(windows, expected, strict=True):
         np.testing.assert_allclose(
@@ -60,6 +81,55 @@ def test_sfizz_routes_dry_voices_to_inherited_stereo_pairs(
             rtol=0,
             atol=harness.FLOAT_ERROR,
         )
+
+    compiled = read(
+        sfz,
+        output_channels=['main-left', 'main-right', 'aux-left', 'aux-right'],
+        output_response='stereo_pairs',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert compiled.complete and compiled.instrument is not None, compiled.unimplemented
+    document = compiled.instrument
+    assets = {}
+    for asset in document.assets:
+        location = asset.location
+        assert isinstance(location, RelativeFileLocation)
+        assets[asset.name] = soundfile.read(folder / location.path, always_2d=True)[0]
+    prepared = sample_instrument.prepare(document, assets)
+    actions = sample_instrument.prepare_trace(
+        document.body,
+        [
+            Trigger(
+                tick=onset,
+                ordinal=key - 60,
+                part='main',
+                trigger_id=f'note-{key}',
+                key=key,
+                pitch_hz=440 * 2 ** ((key - 69) / 12),
+                velocity=1,
+            )
+            for key, onset in enumerate(onsets, 60)
+        ],
+        seed=0,
+    ).actions
+    for backend in ('numpy', 'native'):
+        rendered = sample_instrument.OfflineSampler(prepared, backend).advance(
+            actions, 0, harness.RATE
+        )
+        soundfile.write(
+            folder / f'{backend}.wav', rendered, harness.RATE, subtype='FLOAT'
+        )
+        for window in windows:
+            np.testing.assert_allclose(
+                rendered[window] * harness.MASTER_GAIN,
+                four[window],
+                rtol=0,
+                atol=2 * harness.PCM_ERROR,
+            )
 
 
 def _render(probe: str, sfz: Path, events: Path, channels: int) -> np.ndarray:

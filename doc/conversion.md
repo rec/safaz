@@ -76,6 +76,18 @@ audited cosine/sine gains and +3/+6 dB compensation once at rendering. Static
 channel routes remain the canonical maps, not baked copies of the pan gain.
 Export diagnoses `pan_law="native"` rather than silently changing its law.
 
+With `output_response="stereo_pairs"`, supply an ordered list of distinct
+`output_channels` containing two to 32 names in stereo pairs. Region `output`
+is a zero-based pair index and defaults to zero. Mono and stereo regions route
+dry audio through the selected pair. The canonical `["left", "right"]` layout
+uses the existing stereo spatial processing. Other named layouts bake static
+pan, width and position into the channel matrix.
+Export reconstructs a representable single-pair matrix under the same profile.
+Dynamic pan in other layouts, effect sends, and routing to multiple pairs
+retain diagnostics. Pinned sfizz folds pairs onto available stereo outputs.
+The portable profile reports an index outside the configured pairs at its
+source location.
+
 For pinned sfizz reverse playback, pass `reverse_coordinates="sfizz_stream"`
 to import and export. The profile measures offset and loop positions from the
 last source frame and reflects the authored slice bounds into the source file.

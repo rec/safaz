@@ -110,7 +110,12 @@ from .release import (
     can_hold_sample_end,
     release_stage,
 )
-from .spatial import stereo_routes
+from .spatial import (
+    OutputResponse,
+    stereo_pair_routes,
+    stereo_routes,
+    valid_stereo_pairs,
+)
 
 
 def compile_instrument(
@@ -121,6 +126,7 @@ def compile_instrument(
     assets: dict[str, AudioMetadata],
     output_timebase: Timebase,
     output_channels: list[str],
+    output_response: OutputResponse = 'diagnose',
     sequence_counter: Literal['reject', 'all_note_ons'] = 'reject',
     polyphony_overflow: Literal['diagnose', 'oldest_immediate'] = 'diagnose',
     note_polyphony_response: Literal['diagnose', 'portable_release'] = 'diagnose',
@@ -163,6 +169,10 @@ def compile_instrument(
     midi_binding: SfzMidiBindingRequest | None = None,
 ) -> SfzCompileResult:
     """Build a native document from parsed text and caller-supplied asset facts."""
+    if output_response not in ('diagnose', 'stereo_pairs'):
+        raise ValueError(f'Unknown SFZ output response: {output_response}')
+    if output_response == 'stereo_pairs' and not valid_stereo_pairs(output_channels):
+        raise ValueError('SFZ output requires 2 to 32 distinct names in stereo pairs')
     if sequence_counter not in ('reject', 'all_note_ons'):
         raise ValueError(f'Unknown SFZ sequence counter rule: {sequence_counter}')
     if polyphony_overflow not in ('diagnose', 'oldest_immediate'):
@@ -384,6 +394,7 @@ def compile_instrument(
                 assets,
                 asset_ids,
                 output_channels,
+                output_response == 'stereo_pairs',
                 region,
                 unimplemented,
                 sequence_counter,
@@ -1014,6 +1025,7 @@ def _slot(
     asset_metadata: dict[str, AudioMetadata],
     asset_ids: dict[str, str],
     output_channels: list[str],
+    route_stereo_pairs: bool,
     region: ParsedRegion,
     unimplemented: list[UnimplementedFeature],
     sequence_counter: Literal['reject', 'all_note_ons'],
@@ -1130,11 +1142,40 @@ def _slot(
         region.default_path.replace('\\', '/')
     ) / sample.replace('\\', '/')
     metadata = asset_metadata[str(sample_path)]
+    baked_pair: list[str] | None = None
+    output = declarations.get('output')
+    if route_stereo_pairs:
+        try:
+            pair = int(output.value) if output is not None else 0
+        except ValueError:
+            assert output is not None
+            _add_unimplemented(unimplemented, output, 'SFZ output must be an integer')
+            return None
+        if not 0 <= pair < len(output_channels) // 2:
+            assert output is not None
+            _add_unimplemented(
+                unimplemented,
+                output,
+                'SFZ output is outside the configured stereo pairs',
+            )
+            return None
+        if metadata.channels not in (1, 2):
+            _add_unimplemented(
+                unimplemented,
+                output or declarations['sample'],
+                'SFZ stereo-pair routing requires a mono or stereo source',
+            )
+            return None
+        if output_channels != ['left', 'right']:
+            baked_pair = output_channels[2 * pair : 2 * pair + 2]
+    elif output is not None:
+        _add_unimplemented(
+            unimplemented, output, 'SFZ output requires output_response="stereo_pairs"'
+        )
     kwargs: dict[str, object] = {
         'name': f'region-{index}',
         'slice': f'slice-{index}',
         'mapping': mapping,
-        'channels': _channel_routes(metadata.channels, output_channels),
     }
     if control_trigger is not None:
         kwargs['trigger'] = enums.TriggerKind.control
@@ -1324,7 +1365,20 @@ def _slot(
     for name, value in (('width', width), ('position', position)):
         if not -1 <= value <= 1:
             raise ValueError(f'{name} must be between -100 and 100')
-    if metadata.channels == 2 and (width != 1 or position):
+    if baked_pair is not None:
+        pan = _number(values.get('pan', '0'), 'pan') / 100
+        kwargs['channels'] = stereo_pair_routes(
+            baked_pair,
+            stereo=metadata.channels == 2,
+            width=width,
+            pan=pan,
+            position=position,
+        )
+        processing_values.pop('pan', None)
+        processing_values.pop('stereo_balance', None)
+    else:
+        kwargs['channels'] = _channel_routes(metadata.channels, output_channels)
+    if baked_pair is None and metadata.channels == 2 and (width != 1 or position):
         pan = _number(values.get('pan', '0'), 'pan') / 100
         if width == 1 and not pan:
             processing_values['stereo_balance'] = position

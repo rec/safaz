@@ -388,6 +388,10 @@ def support_table() -> str:
         'law. Input pan precedes width mixing and output position follows it. '
         'Export verifies the reconstructed channel matrix.',
         '',
+        '`output_response="stereo_pairs"` imports and exports dry mono and stereo '
+        'regions over the caller’s ordered stereo pairs. Static pan, width and '
+        'position are represented by routes to the selected pair.',
+        '',
         '`variation_response="portable_seeded"` accepts bounded random gain, '
         'pitch, offset and delay in ordinary note-on regions. It preserves '
         'the variation ranges using independent, deterministic native draws. '
@@ -532,6 +536,7 @@ PARSABLE_OPCODES = {
     'off_time',
     'offset',
     'offset_random',
+    'output',
     'pan',
     'phase',
     'pitch_keycenter',

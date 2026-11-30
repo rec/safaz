@@ -28,6 +28,7 @@ from .modulators import (
 )
 from .parser import parse, sample_paths
 from .release import SampleEndResponse, TimedChokeResponse
+from .spatial import OutputResponse
 
 
 def read(
@@ -36,6 +37,7 @@ def read(
     output_channels: list[str] | None = None,
     *,
     resolve_includes: bool = False,
+    output_response: OutputResponse = 'diagnose',
     sequence_counter: Literal['reject', 'all_note_ons'] = 'reject',
     polyphony_overflow: Literal['diagnose', 'oldest_immediate'] = 'diagnose',
     note_polyphony_response: Literal['diagnose', 'portable_release'] = 'diagnose',
@@ -111,6 +113,7 @@ def read(
         output_channels=output_channels
         if output_channels is not None
         else ['left', 'right'],
+        output_response=output_response,
         sequence_counter=sequence_counter,
         polyphony_overflow=polyphony_overflow,
         note_polyphony_response=note_polyphony_response,

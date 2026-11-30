@@ -74,7 +74,12 @@ from .release import (
     TimedChokeResponse,
     can_hold_sample_end,
 )
-from .spatial import stereo_opcodes
+from .spatial import (
+    OutputResponse,
+    stereo_opcodes,
+    stereo_pair_opcodes,
+    valid_stereo_pairs,
+)
 
 ChokeTarget = tuple[int, enums.ChokeMode, float | None]
 
@@ -83,6 +88,7 @@ def write(
     instrument: SampleInstrumentScore,
     *,
     midi_binding: PerformanceBindingScore | None = None,
+    output_response: OutputResponse = 'diagnose',
     polyphony_overflow: Literal['diagnose', 'oldest_immediate'] = 'diagnose',
     note_polyphony_response: Literal['diagnose', 'portable_release'] = 'diagnose',
     timed_choke_response: TimedChokeResponse = 'diagnose',
@@ -100,6 +106,8 @@ def write(
     sample_end_response: SampleEndResponse = 'source_exhaustion',
 ) -> SfzExportResult:
     """Serialize a native instrument without reading or writing sample assets."""
+    if output_response not in ('diagnose', 'stereo_pairs'):
+        raise ValueError(f'Unknown SFZ output response: {output_response}')
     if polyphony_overflow not in ('diagnose', 'oldest_immediate'):
         raise ValueError(f'Unknown SFZ polyphony overflow rule: {polyphony_overflow}')
     if note_polyphony_response not in ('diagnose', 'portable_release'):
@@ -214,6 +222,7 @@ def write(
             variation_response == 'portable_seeded',
             reverse_coordinates == 'sfizz_stream',
             sample_end_response == 'portable_hold',
+            output_response == 'stereo_pairs',
             issues,
         )
         written = {o.name for o in opcodes or []}
@@ -478,6 +487,7 @@ def _region(
     seeded_variation: bool,
     sfizz_reverse_coordinates: bool,
     hold_sample_end: bool,
+    route_stereo_pairs: bool,
     issues: list[UnimplementedFeature],
 ) -> list[Opcode] | None:
     path = f'body.slots[{index}]'
@@ -497,33 +507,53 @@ def _region(
         )
         return None
     sample = asset.location.path
-    try:
-        expected_channels = _channel_routes(
-            len(asset.audio.channels),
-            next(
-                p.stream.channels
-                for p in document.outputs
-                if isinstance(p.stream, AudioType)
-            ),
-        )
-    except ValueError:
-        expected_channels = []
+    outputs = next(
+        p.stream.channels for p in document.outputs if isinstance(p.stream, AudioType)
+    )
+    pair = None
     spatial = None
-    if (
-        slot.channels != expected_channels
-        and len(asset.audio.channels) == 2
-        and expected_channels
-        and document.body.pan_law == processing.PanLaw.sfizz
-        and not (document.body.settings.processing.pan or slot.processing.pan)
-    ):
-        spatial = stereo_opcodes(slot.channels)
-    if slot.channels != expected_channels and spatial is None:
-        _issue(
-            issues,
-            f'{path}.channels',
-            slot.channels,
-            'Custom channel routing has no SFZ conversion',
-        )
+    baked_pairs = route_stereo_pairs and outputs != ['left', 'right']
+    if baked_pairs:
+        if (
+            valid_stereo_pairs(outputs)
+            and len(asset.audio.channels) in (1, 2)
+            and document.body.pan_law == processing.PanLaw.sfizz
+            and (
+                controls := stereo_pair_opcodes(
+                    slot.channels, outputs, stereo=len(asset.audio.channels) == 2
+                )
+            )
+            is not None
+        ):
+            pair, width, pan, position = controls
+            spatial = width, pan, position
+        if spatial is None:
+            _issue(
+                issues,
+                f'{path}.channels',
+                slot.channels,
+                'SFZ stereo-pair export requires representable dry routes to one pair',
+            )
+    else:
+        try:
+            expected_channels = _channel_routes(len(asset.audio.channels), outputs)
+        except ValueError:
+            expected_channels = []
+        if (
+            slot.channels != expected_channels
+            and len(asset.audio.channels) == 2
+            and expected_channels
+            and document.body.pan_law == processing.PanLaw.sfizz
+            and not (document.body.settings.processing.pan or slot.processing.pan)
+        ):
+            spatial = stereo_opcodes(slot.channels)
+        if slot.channels != expected_channels and spatial is None:
+            _issue(
+                issues,
+                f'{path}.channels',
+                slot.channels,
+                'Custom channel routing has no SFZ conversion',
+            )
     sample_safe = _safe_sample(sample)
     if not sample_safe:
         _issue(
@@ -549,9 +579,12 @@ def _region(
         return None
 
     opcodes = [Opcode(name='sample', value=sample)]
+    if pair:
+        opcodes.append(Opcode(name='output', value=str(pair)))
     if spatial is not None:
         width, pan, position = spatial
-        opcodes.append(Opcode(name='width', value=_number_text(100 * width)))
+        if width != 1 or not baked_pairs:
+            opcodes.append(Opcode(name='width', value=_number_text(100 * width)))
         if pan:
             opcodes.append(Opcode(name='pan', value=_number_text(100 * pan)))
         if position:
