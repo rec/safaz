@@ -29,15 +29,15 @@ reference = ["enge", "numpy", "mido"]
 override-dependencies = [
     "reccy @ git+https://github.com/rec/reccy.git@a140875bafe35354530853ff473e2e22ac203719",
     "middy @ git+ssh://git@github.com/rec/middy.git@145a4808b4829782f260ed5afced53793f6a030f",
-    "ufor @ git+ssh://git@github.com/rec/ufor.git@930505f6065d3ab37a33063f1fa0c617e1fe151f",
-    "envelfo @ git+ssh://git@github.com/rec/envelfo.git@023e281e90071c98b6b6a7345d8a066648cd39da",
+    "ufor @ git+ssh://git@github.com/rec/ufor.git@a0f4368d331502025887cdcedca0d907e98cad33",
+    "envelfo @ git+ssh://git@github.com/rec/envelfo.git@90365ea9c1643caf1aa3666d3ffeb2605b65cffd",
 ]
 
 [tool.uv.sources]
 reccy = { git = "https://github.com/rec/reccy.git", rev = "a140875bafe35354530853ff473e2e22ac203719" }
-enge = { git = "ssh://git@github.com/rec/enge.git", rev = "4ddc1c9f5a8cdff9bde02af3380734c70a1eb65b" }
-ufor = { git = "ssh://git@github.com/rec/ufor.git", rev = "930505f6065d3ab37a33063f1fa0c617e1fe151f" }
-envelfo = { git = "ssh://git@github.com/rec/envelfo.git", rev = "023e281e90071c98b6b6a7345d8a066648cd39da" }
+enge = { git = "ssh://git@github.com/rec/enge.git", rev = "6b8bdbe0752083c31fe4e5d7ca2ef2589e2d4edd" }
+ufor = { git = "ssh://git@github.com/rec/ufor.git", rev = "a0f4368d331502025887cdcedca0d907e98cad33" }
+envelfo = { git = "ssh://git@github.com/rec/envelfo.git", rev = "90365ea9c1643caf1aa3666d3ffeb2605b65cffd" }
 
 [build-system]
 requires = ["hatchling"]
