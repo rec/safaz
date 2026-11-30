@@ -211,8 +211,8 @@ def support_table() -> str:
         'bounds. Export preserves effective curves and smoothing. Numbered LFOs '
         'can drive the same destinations with `eq_lfo_response="sfizz_waveforms"` '
         'or `"portable_seeded"`. With `flex_envelope_response="portable_linear"`, '
-        'fixed envelope stages can drive EQ, both filters, pitch, volume, and '
-        'nonnegative amplitude. The sfizz extension `egN_ampeg` can replace '
+        'fixed envelope stages can drive EQ, both filters, pitch, volume, pan, '
+        'and nonnegative amplitude. The sfizz extension `egN_ampeg` can replace '
         'the voice amplitude envelope for note, pedal, and choke release. '
         'Controller-driven depths and envelope modifiers remain diagnosed. '
         'Export recovers representable widths at the same rate. '
@@ -1106,6 +1106,7 @@ FLEX_ENVELOPE_DESTINATIONS = (
     'pitch',
     'volume',
     'amplitude',
+    'pan',
     'cutoff',
     'cutoff2',
     'resonance',

@@ -29,6 +29,7 @@ def compile_modulation(
     amplitude_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     pan_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     pan_lfo: Literal['diagnose', 'sfizz_waveforms', 'portable_seeded'] = 'diagnose',
+    flex_envelope: Literal['diagnose', 'portable_linear'] = 'diagnose',
 ) -> SfzCompileResult:
     return compiler.compile_instrument(
         parser.parse(
@@ -58,6 +59,7 @@ def compile_modulation(
         amplitude_cc_response=amplitude_cc,
         pan_cc_response=pan_cc,
         pan_lfo_response=pan_lfo,
+        flex_envelope_response=flex_envelope,
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -327,6 +329,27 @@ def test_numbered_pan_lfo_checks_the_combined_range_and_shares_pitch_generator(
         )
         assert restored.complete and restored.instrument is not None
         assert restored.instrument.body.slots[0].modulation == slot.modulation
+
+
+def test_flexible_pan_envelope_shares_the_range_check_and_preserves_pitch() -> None:
+    result = compile_modulation(
+        'pan=40 pan_oncc1=25 lfo1_freq=8 lfo1_pan=20 '
+        'eg1_pan=20 eg1_pitch=100 eg1_time0=0.1 eg1_level0=1 '
+        'eg1_time1=0.1 eg1_level1=0 amp_veltrack=0',
+        midi=True,
+        pan_cc='portable_ramp',
+        pan_lfo='sfizz_waveforms',
+        flex_envelope='portable_linear',
+    )
+    assert result.instrument is not None
+    slot = result.instrument.body.slots[0]
+    assert list(slot.envelfos) == ['flex-envelope-1']
+    assert [r.target.parameter for r in slot.modulation.routes] == ['tuning_cents']
+    assert {d.location.opcode for d in result.unimplemented} == {
+        'pan_oncc1',
+        'lfo1_pan',
+        'eg1_pan',
+    }
 
 
 def test_numbered_pan_sample_hold_round_trips_with_the_seeded_profile() -> None:

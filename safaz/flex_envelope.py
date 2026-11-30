@@ -27,6 +27,7 @@ def flex_envelopes(
     declarations: list[ParsedOpcode],
     response: FlexEnvelopeResponse,
     ordinary_attack: bool,
+    pan_target: str | None,
     unimplemented: list[UnimplementedFeature],
 ) -> tuple[
     envelfo.Envelope | None,
@@ -115,6 +116,16 @@ def flex_envelopes(
                 continue
             if not depth and option != 'amplitude':
                 continue
+            if option == 'pan':
+                if pan_target is None:
+                    _add_unimplemented(
+                        unimplemented,
+                        declaration,
+                        'SFZ pan envelope requires left/right output and mono, or '
+                        'stereo with identity width and zero output position',
+                    )
+                    continue
+                target = modulation.Target(name='processing', parameter=pan_target)
             ratio = option in CONTROLLER_RATIOS
             points = _points(option, minimum, depth)
             if ratio and all(p.amount == 1 for p in points):
@@ -210,8 +221,8 @@ def flex_envelope_export(
                 )
             )
         candidates = (d for estimate in estimates for d in nearby_values(estimate))
-    elif destination == 'amplitude':
-        if minimum < 0 and end:
+    elif destination in ('amplitude', 'pan'):
+        if destination == 'amplitude' and minimum < 0 and end:
             return None
         candidates = nearby_values(end * 100)
     else:
@@ -272,6 +283,13 @@ def _destination(option: str) -> tuple[modulation.Target, modulation.Unit, int, 
             low,
             high,
         )
+    if option == 'pan':
+        return (
+            modulation.Target(name='processing', parameter='pan'),
+            modulation.Unit.normalized,
+            low,
+            high,
+        )
     if option in ('volume', 'amplitude'):
         target = modulation.Target(name='processing', parameter='amplitude')
     else:
@@ -285,7 +303,7 @@ def _destination(option: str) -> tuple[modulation.Target, modulation.Unit, int, 
 
 def _points(option: str, minimum: int, depth: float) -> list[modulation.Point]:
     ratio = CONTROLLER_RATIOS.get(option)
-    if option == 'amplitude':
+    if option in ('amplitude', 'pan'):
         depth /= 100
     return [
         modulation.Point(

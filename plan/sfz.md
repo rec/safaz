@@ -97,8 +97,9 @@ claim support.
   live playback. Numbered linear amplitude modulation combines with dB-based
   volume modulation for nonnegative gain, including explicit zero depth.
   Bipolar amplitude modulation needs a portable signed sample-gain contract.
-  Live pan CCs and numbered pan LFOs use per-frame mono pan or stereo balance
-  in enge. Pinned sfizz qualification covers held CC values with a moving LFO.
+  Live pan CCs, numbered pan LFOs and fixed linear pan envelopes use per-frame
+  mono pan or stereo balance in enge. Pinned sfizz qualification covers held
+  CC values with a moving LFO and linear pan envelope release.
   Saturation after summing pan modulators,
   dynamic width and output position, other spatial modulators, and filter
   gain remain open.

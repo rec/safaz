@@ -2975,6 +2975,12 @@ def _pan_modulation_export(
                 return {}, [], set()
             opcodes, reference = lfo
             generators.add(reference)
+        elif route.source.startswith('flex-envelope-'):
+            flex = flex_envelope_export(slot, route, 'pan')
+            if flex is None:
+                return {}, [], set()
+            opcodes, reference = flex
+            generators.add(reference)
         else:
             cc = _continuous_cc_export(slot, route, controllers, pending_curves, 'pan')
             if cc is None:

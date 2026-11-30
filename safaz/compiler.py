@@ -1422,6 +1422,7 @@ def _slot(
         region.opcodes,
         flex_envelope_response,
         ordinary_attack,
+        pan_target,
         unimplemented,
     )
     eq_modulators.extend(
@@ -1477,6 +1478,7 @@ def _slot(
             r for _, r, _ in controller_routes if r.target.parameter == pan_target
         ]
         + [r for _, r in pan_lfos.values()]
+        + [r for _, r in flex_routes if r.target.parameter == pan_target]
     ):
         base_pan = getattr(slot_processing, pan_target)
         minimum, maximum = additive_bounds(pan_routes, base_pan)
@@ -1505,6 +1507,13 @@ def _slot(
                     reason,
                 )
             pan_lfos.clear()
+            remaining_flex_routes = []
+            for declaration, route in flex_routes:
+                if route.target.parameter == pan_target:
+                    _add_unimplemented(unimplemented, declaration, reason)
+                else:
+                    remaining_flex_routes.append((declaration, route))
+            flex_routes = remaining_flex_routes
     if result := _velocity_modulation(values):
         sources.append(
             modulation.Source(name='velocity', scope='voice', minimum=0, maximum=1)

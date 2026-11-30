@@ -623,6 +623,12 @@ share the same range check. Delay and fade apply before adding the waveform's
 contribution. `portable_seeded` also accepts the shared seeded sample-and-hold
 waveform. Export retains the numbered LFO and its destinations.
 
+`flex_envelope_response="portable_linear"` also maps `egN_pan` to mono
+pan or stereo balance, with the same layout and combined range limits. The
+pan envelope follows voice release, and export retains its stage times,
+levels, and depth. The release comparison allows for sfizz's pan lookup
+quantization.
+
 `filter_cc_response="portable_ramp"` maps `cutoff_onccN`,
 `cutoff2_onccN`, `resonance_onccN`, and `resonance2_onccN` with
 `filter_response="sfizz_rbj"`. Cutoff depths range from −12000 to 12000 cents.

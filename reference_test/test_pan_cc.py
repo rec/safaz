@@ -1,5 +1,6 @@
 import subprocess
 from pathlib import Path
+from typing import Literal
 
 import harness
 import numpy as np
@@ -7,7 +8,7 @@ import pytest
 import soundfile
 from enge.performance import MidiConverter
 from enge.sample_instrument import OfflineSampler, prepare
-from middy.messages import ControlChange, NoteOn
+from middy.messages import ControlChange, NoteOff, NoteOn
 from ufor.interface import ScoreReference
 from ufor.samples import trace
 
@@ -18,11 +19,11 @@ from safaz.reader import read
 
 @pytest.mark.parametrize('stereo', [False, True], ids=['mono', 'stereo'])
 @pytest.mark.parametrize('stepped', [False, True], ids=['custom', 'stepped'])
-@pytest.mark.parametrize('lfo', [False, True], ids=['cc', 'cc-and-lfo'])
-def test_pan_cc_matches_held_sfizz_and_restores_portable_ramp(
+@pytest.mark.parametrize('modulator', ['cc', 'cc-and-lfo', 'cc-and-envelope'])
+def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
     stereo: bool,
     stepped: bool,
-    lfo: bool,
+    modulator: Literal['cc', 'cc-and-lfo', 'cc-and-envelope'],
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -30,7 +31,7 @@ def test_pan_cc_matches_held_sfizz_and_restores_portable_ramp(
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
         pytest.skip('Exact note timing requires the pinned sfizz MIDI probe')
-    folder = output / f'pan-cc-{stereo}-{stepped}-{lfo}'
+    folder = output / f'pan-cc-{stereo}-{stepped}-{modulator}'
     folder.mkdir()
     rate = harness.RATE
     source = np.zeros((rate, 2 if stereo else 1))
@@ -38,6 +39,8 @@ def test_pan_cc_matches_held_sfizz_and_restores_portable_ramp(
     soundfile.write(folder / 'a.wav', source, rate, subtype='PCM_16')
     path = folder / 'instrument.sfz'
     depth = 100 if stepped else -70
+    envelope = modulator == 'cc-and-envelope'
+    sustain_level = -1 if stepped else 1
     path.write_text(
         '<control> set_cc7=127 set_cc1=20\n'
         '<region> sample=a.wav key=60 pitch_keytrack=0 amp_veltrack=0 pan=-25 '
@@ -45,7 +48,13 @@ def test_pan_cc_matches_held_sfizz_and_restores_portable_ramp(
         + (
             'lfo1_freq=8 lfo1_wave=0 lfo1_phase=0.25 lfo1_pan=20 '
             'lfo1_delay=0.015625 lfo1_fade=0.0625 '
-            if lfo
+            if modulator == 'cc-and-lfo'
+            else ''
+        )
+        + (
+            f'eg1_pan=20 eg1_time0=0.03125 eg1_level0={sustain_level} eg1_sustain=0 '
+            'eg1_time1=0.03125 eg1_level1=0 ampeg_release=0.4 '
+            if envelope
             else ''
         )
         + (
@@ -63,6 +72,7 @@ def test_pan_cc_matches_held_sfizz_and_restores_portable_ramp(
         path,
         pan_cc_response='portable_ramp',
         pan_lfo_response='sfizz_waveforms',
+        flex_envelope_response='portable_linear',
         midi_binding=binding,
     )
     assert imported.complete and imported.instrument is not None, imported.unimplemented
@@ -71,7 +81,7 @@ def test_pan_cc_matches_held_sfizz_and_restores_portable_ramp(
     converter = MidiConverter(
         source='keys', binding=imported.binding, instrument=document
     )
-    onset, change = 256, 1700
+    onset, change, release = 256, 1700, 4937
     events = [
         *converter.feed(
             NoteOn(channel=1, note=60, velocity=127), tick=onset, ordinal=0
@@ -80,6 +90,12 @@ def test_pan_cc_matches_held_sfizz_and_restores_portable_ramp(
             ControlChange(channel=1, controller=1, value=96), tick=change, ordinal=1
         ),
     ]
+    if envelope:
+        events.extend(
+            converter.feed(
+                NoteOff(channel=1, note=60, velocity=0), tick=release, ordinal=2
+            )
+        )
     actions = trace.prepare(document.body, events, seed=0).actions
     wheel = 20 + 76 * np.clip((np.arange(rate) - change) / 384, 0, 1)
     midi = np.arange(128)
@@ -89,11 +105,16 @@ def test_pan_cc_matches_held_sfizz_and_restores_portable_ramp(
         else depth * np.interp(midi, [0, 64, 127], [-0.3, 0.5, 0.1])
     )
     position = (-25 + np.interp(wheel, midi, levels)) / 100
-    if lfo:
+    if modulator == 'cc-and-lfo':
         elapsed = np.maximum(0, np.arange(rate) - onset - 750)
         phase = (0.5 + 8 * elapsed / rate) % 1
         triangle = 1 - 4 * np.abs(phase - 0.5)
         position += 0.2 * triangle * np.minimum(1, elapsed / 3000)
+    elif envelope:
+        age = np.arange(rate) - onset
+        level = np.clip(age / 1500, 0, 1)
+        level *= np.clip((release + 1500 - np.arange(rate)) / 1500, 0, 1)
+        position += 0.2 * sustain_level * level
     angle = (position + 1) * np.pi / 4
     compensation = 10 ** (6 / 20) / 2**0.5 if stereo else 10 ** (3 / 20)
     expected = np.zeros((rate, 2))
@@ -107,13 +128,17 @@ def test_pan_cc_matches_held_sfizz_and_restores_portable_ramp(
     exported = write(document, midi_binding=imported.binding)
     assert exported.complete, exported.unimplemented
     event_path = folder / 'events.txt'
-    event_path.write_text(f'{onset} n 60 127\n{change} c 1 96\n')
+    event_path.write_text(
+        f'{onset} n 60 127\n{change} c 1 96\n'
+        + (f'{release} f 60 0\n' if envelope else '')
+    )
     exported_path = folder / 'exported.sfz'
     exported_path.write_text(exported.contents)
     rebuilt = read(
         exported_path,
         pan_cc_response='portable_ramp',
         pan_lfo_response='sfizz_waveforms',
+        flex_envelope_response='portable_linear',
         midi_binding=binding,
     )
     assert rebuilt.complete and rebuilt.instrument is not None, rebuilt.unimplemented
@@ -127,15 +152,24 @@ def test_pan_cc_matches_held_sfizz_and_restores_portable_ramp(
         )
         audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
         soundfile.write(sfz.with_suffix('.wav'), audio, rate, subtype='FLOAT')
-        for window in (slice(1024, 1400), slice(4096, 7200)):
+        for window in (slice(1024, 1400), slice(4096, release if envelope else 7200)):
             np.testing.assert_allclose(
                 audio[window],
                 expected[window],
                 rtol=0,
                 atol=2 * harness.PCM_ERROR,
             )
+        if envelope:
+            window = slice(release + 16, 7200)
+            # Allow two intervals of sfizz's cosine table for pan and stereo position.
+            np.testing.assert_allclose(
+                _pan_direction(audio[window], stereo),
+                _pan_direction(expected[window], stereo),
+                rtol=0,
+                atol=np.pi / 4094,
+            )
     prepared = prepare(document, {document.assets[0].name: source})
-    split = change + 137
+    split = (release if envelope else change) + 137
     for backend in ('numpy', 'native'):
         renderer = OfflineSampler(prepared, backend)
         initial = renderer.advance(actions, 0, split)
@@ -145,5 +179,19 @@ def test_pan_cc_matches_held_sfizz_and_restores_portable_ramp(
         audio = np.concatenate([initial, renderer.advance([], split, rate)])
         audio *= harness.MASTER_GAIN
         soundfile.write(folder / f'{backend}.wav', audio, rate, subtype='FLOAT')
-        measurement = harness.compare(audio, expected)
+        stop = release if envelope else rate
+        measurement = harness.compare(audio[:stop], expected[:stop])
         assert measurement['passed'], measurement
+        if envelope:
+            window = slice(release, 7200)
+            np.testing.assert_allclose(
+                _pan_direction(audio[window], stereo),
+                _pan_direction(expected[window], stereo),
+                rtol=0,
+                atol=1e-10,
+            )
+
+
+def _pan_direction(audio: np.ndarray, stereo: bool) -> np.ndarray:
+    weighted = audio * [1, -2] if stereo else audio
+    return weighted / np.linalg.norm(weighted, axis=1, keepdims=True)
