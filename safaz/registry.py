@@ -115,7 +115,10 @@ def lfo_parameter_control(name: str) -> tuple[str, str, str, LfoControlInput] | 
         kind = 'oncc'
     else:
         return None
-    if field == 'freq' or not prefix.startswith('lfo'):
+    fields = (
+        ('freq', 'pitch', 'volume') if prefix.startswith('lfo') else ('freq', 'depth')
+    )
+    if field in fields:
         return prefix, field, 'amount' if kind == 'oncc' else kind, int(controller)
     return None
 
@@ -311,6 +314,9 @@ def support_table() -> str:
         'zero-centered wave without delay or fade. It applies additive '
         'event-timed dB or cents changes on one side of zero, including '
         'a zero base depth. First-filter cutoff keeps the verified bounds.',
+        'The same profile maps independent numbered `lfoN_pitch_onccX` and '
+        '`lfoN_volume_onccX` depths on a shared zero-centered single wave, '
+        'including an omitted base and changes crossing zero.',
         '',
         'Pitch bend requires an explicit MIDI binding and '
         '`pitch_bend_response="sfizz_symmetric"`. `bend_up` and `bend_down` '
@@ -1152,7 +1158,7 @@ TEMPLATES = {
     if any(c in k for c in 'NX*')
 }
 LFO_PARAMETER_CC = re.compile(
-    r'(lfo\d+|amplfo|pitchlfo|fillfo)_(freq|depth)_(oncc|curvecc|stepcc|smoothcc)(\d+)'
+    r'(lfo\d+|amplfo|pitchlfo|fillfo)_(freq|depth|pitch|volume)_(oncc|curvecc|stepcc|smoothcc)(\d+)'
 )
 LEGACY_LFO_PARAMETER_ALIAS = re.compile(r'(amplfo|pitchlfo|fillfo)_(freq|depth)cc(\d+)')
 LEGACY_LFO_PRESSURE = re.compile(

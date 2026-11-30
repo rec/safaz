@@ -75,6 +75,7 @@ from .modulators import (
     legacy_lfo_depth_route,
     lfo_rate_controls,
     lfo_rate_modulation,
+    numbered_lfo_route,
     numbered_lfos,
     numbered_source_extent,
     selected_wave,
@@ -1514,7 +1515,7 @@ def _slot(
     for declaration in region.opcodes:
         if (m := lfo_parameter_control(declaration.opcode)) and m[1] == 'depth':
             depth_controls.setdefault(m[0], []).append(declaration)
-    numbered = numbered_lfos(
+    numbered, numbered_depths = numbered_lfos(
         region.opcodes,
         pitch_lfo_response,
         amplitude_lfo_response,
@@ -1524,6 +1525,8 @@ def _slot(
         output_rate,
         ordinary_attack,
         unimplemented,
+        depth_response=lfo_depth_response,
+        midi_available=midi_available,
     )
     eq_modulators = [
         (d, r) for d, r, _ in controller_routes if r.target.name.startswith('eq-')
@@ -2065,41 +2068,16 @@ def _slot(
         for field, (_, depth) in depths.items():
             if field not in ('pitch', 'volume', 'amplitude'):
                 continue
-            volume = field == 'volume'
-            gain = field != 'pitch'
-            gain_modulated |= gain
-            amount = (depth / 100 if field == 'amplitude' else depth) * extent
-            routes.append(
-                modulation.Route(
-                    name=f'{source}-{field}' if gain else source,
-                    source=source,
-                    target=modulation.Target(
-                        name='processing',
-                        parameter='amplitude' if gain else 'tuning_cents',
-                    ),
-                    operation=modulation.Operation.multiply
-                    if gain
-                    else modulation.Operation.add,
-                    unit=modulation.Unit.ratio if gain else modulation.Unit.cents,
-                    points=[
-                        modulation.Point(
-                            input=0 if field == 'amplitude' else -extent,
-                            amount=10 ** (-amount / 20)
-                            if volume
-                            else 0
-                            if field == 'amplitude'
-                            else -amount,
-                        ),
-                        modulation.Point(
-                            input=extent,
-                            amount=10 ** (amount / 20) if volume else amount,
-                        ),
-                    ],
-                    interpolation=modulation.Interpolation.exponential
-                    if volume
-                    else modulation.Interpolation.linear,
-                )
-            )
+            gain_modulated |= field != 'pitch'
+            carrier = numbered_lfo_route(source, field, depth, extent)
+            if live := numbered_depths.get(carrier.name):
+                scale, definition, control_bindings = live
+                carrier = numbered_lfo_route(source, field, scale, extent)
+                parameters.extend(definition.parameters)
+                sources.extend(definition.sources)
+                routes.extend(definition.routes)
+                bindings.extend(control_bindings)
+            routes.append(carrier)
     if bend := _pitch_bend(
         values,
         declarations,

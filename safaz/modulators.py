@@ -7,6 +7,7 @@ from math import (
     copysign,
     floor,
     frexp,
+    fsum,
     inf,
     isfinite,
     nextafter,
@@ -44,6 +45,7 @@ EqLfoResponse = Literal['diagnose', 'sfizz_waveforms', 'portable_seeded']
 LfoRateResponse = Literal['diagnose', 'portable_step']
 LfoDepthResponse = Literal['diagnose', 'portable_step']
 LfoRateControls = dict[str, list[tuple[LfoControlInput, ParsedOpcode, float]]]
+LfoDepthModulation = tuple[float, modulation.Modulation, list[ControlBinding]]
 LEGACY_LFO_SOURCES = {
     'amplfo': 'amplitude-lfo',
     'pitchlfo': 'pitch-lfo',
@@ -98,18 +100,36 @@ def numbered_lfos(
     output_rate: float,
     ordinary_attack: bool,
     unimplemented: list[UnimplementedFeature],
-) -> list[
-    tuple[
-        int, float, dict[str, tuple[ParsedOpcode, float]], envelfo.LFO | envelfo.Patch
-    ]
+    *,
+    depth_response: LfoDepthResponse,
+    midi_available: bool,
+) -> tuple[
+    list[
+        tuple[
+            int,
+            float,
+            dict[str, tuple[ParsedOpcode, float]],
+            envelfo.LFO | envelfo.Patch,
+        ]
+    ],
+    dict[str, LfoDepthModulation],
 ]:
     groups: dict[int, dict[str, ParsedOpcode]] = {}
     step_groups: dict[int, list[tuple[str, ParsedOpcode]]] = {}
+    controller_groups: dict[
+        tuple[int, str], dict[tuple[LfoControlInput, str], ParsedOpcode]
+    ] = {}
     for declaration in declarations:
         if match := NUMBERED_LFO.fullmatch(declaration.opcode):
-            if lfo_parameter_control(declaration.opcode) is not None:
-                continue
             number = int(match[1])
+            if parameter_control := lfo_parameter_control(declaration.opcode):
+                _, field, kind, controller = parameter_control
+                if field in ('pitch', 'volume'):
+                    groups.setdefault(number, {})
+                    controller_groups.setdefault((number, field), {})[
+                        controller, kind
+                    ] = declaration
+                continue
             field = {
                 'wave1': 'wave',
                 'offset1': 'offset',
@@ -121,6 +141,10 @@ def numbered_lfos(
             groups.setdefault(number, {})[field] = declaration
             if field.startswith('step') and field in NUMBERED_LFO_FIELDS:
                 step_groups.setdefault(number, []).append((field, declaration))
+    admitted = _numbered_depth_controls(
+        controller_groups, depth_response, midi_available, output_rate, unimplemented
+    )
+    live_depths: dict[str, LfoDepthModulation] = {}
     result: list[
         tuple[
             int,
@@ -154,7 +178,9 @@ def numbered_lfos(
                 for n, (_, f) in NUMBERED_EQ_FIELDS.items()
             ),
         ):
-            if (declaration := group.get(field)) is None:
+            controls = admitted.get((number, field), [])
+            declaration = group.get(field)
+            if declaration is None and not controls:
                 continue
             reason = None
             if not 1 <= number < 2**32:
@@ -164,11 +190,19 @@ def numbered_lfos(
             elif response not in ('sfizz_waveforms', 'portable_seeded'):
                 reason = f'SFZ numbered LFO requires {choice}="sfizz_waveforms"'
             if reason:
-                _add_unimplemented(unimplemented, declaration, reason)
+                if declaration is not None:
+                    _add_unimplemented(unimplemented, declaration, reason)
             else:
-                depth = _numbered_value(declaration, low, high, unimplemented)
-                if depth is not None and (depth or field == 'amplitude'):
-                    depths[field] = (declaration, depth)
+                depth = (
+                    _numbered_value(declaration, low, high, unimplemented)
+                    if declaration is not None
+                    else 0.0
+                )
+                if depth is not None and (depth or field == 'amplitude' or controls):
+                    depths[field] = (
+                        declaration if declaration is not None else controls[0][1],
+                        depth,
+                    )
         if not depths:
             continue
         prefix = f'lfo{number}'
@@ -275,8 +309,30 @@ def numbered_lfos(
                 'Bipolar SFZ amplitude modulation requires signed sample gain',
             )
             del depths['amplitude']
-        result.append((number, extent, depths, body))
-    return result
+        for field in ('pitch', 'volume'):
+            if field not in depths or not (
+                controls := admitted.pop((number, field), [])
+            ):
+                continue
+            name = f'numbered-lfo-{number}' + ('-volume' if field == 'volume' else '')
+            base = depths[field][1]
+            live = _numbered_depth_modulation(
+                name, field, body, base, controls, unimplemented
+            )
+            if live is not None:
+                live_depths[name] = live
+            elif not base:
+                del depths[field]
+        if depths:
+            result.append((number, extent, depths, body))
+    for group in admitted.values():
+        for _, declaration, _ in group:
+            _add_unimplemented(
+                unimplemented,
+                declaration,
+                'SFZ numbered depth control requires a supported LFO destination',
+            )
+    return result, live_depths
 
 
 def lfo_control_route(
@@ -297,6 +353,51 @@ def lfo_control_route(
             modulation.Point(input=0, amount=0),
             modulation.Point(input=1, amount=amount),
         ],
+    )
+
+
+def numbered_lfo_control_route(
+    name: str, controller: LfoControlInput, amount: float
+) -> modulation.Route:
+    route = lfo_control_route(name, 'depth', controller, amount)
+    return route.model_copy(
+        update={'target': modulation.Target(name=f'route-{name}', parameter='depth')}
+    )
+
+
+def numbered_lfo_route(
+    source: str,
+    field: Literal['pitch', 'volume', 'amplitude'],
+    depth: float,
+    extent: float = 1.0,
+) -> modulation.Route:
+    gain = field != 'pitch'
+    amount = (depth / 100 if field == 'amplitude' else depth) * extent
+    return modulation.Route(
+        name=f'{source}-{field}' if gain else source,
+        source=source,
+        target=modulation.Target(
+            name='processing', parameter='amplitude' if gain else 'tuning_cents'
+        ),
+        operation=modulation.Operation.multiply if gain else modulation.Operation.add,
+        unit=modulation.Unit.ratio if gain else modulation.Unit.cents,
+        points=[
+            modulation.Point(
+                input=0 if field == 'amplitude' else -extent,
+                amount=10 ** (-amount / 20)
+                if field == 'volume'
+                else 0
+                if field == 'amplitude'
+                else -amount,
+            ),
+            modulation.Point(
+                input=extent,
+                amount=10 ** (amount / 20) if field == 'volume' else amount,
+            ),
+        ],
+        interpolation=modulation.Interpolation.exponential
+        if field == 'volume'
+        else modulation.Interpolation.linear,
     )
 
 
@@ -472,7 +573,7 @@ def legacy_lfo_depth_modulation(
     midi_available: bool,
     output_rate: float,
     unimplemented: list[UnimplementedFeature],
-) -> tuple[float, modulation.Modulation, list[ControlBinding]] | None:
+) -> LfoDepthModulation | None:
     group = {
         (m[3], m[2]): d
         for d in declarations
@@ -565,6 +666,104 @@ def _plain_lfo_controls(
         elif amount := _numbered_value(declaration, minimum, maximum, unimplemented):
             admitted.append((controller, declaration, amount))
     return admitted
+
+
+def _numbered_depth_controls(
+    groups: dict[tuple[int, str], dict[tuple[LfoControlInput, str], ParsedOpcode]],
+    response: LfoDepthResponse,
+    midi_available: bool,
+    output_rate: float,
+    unimplemented: list[UnimplementedFeature],
+) -> dict[tuple[int, str], list[tuple[LfoControlInput, ParsedOpcode, float]]]:
+    reason = None
+    if response == 'diagnose':
+        reason = 'SFZ numbered LFO depth requires lfo_depth_response="portable_step"'
+    elif not midi_available:
+        reason = 'SFZ numbered LFO depth requires a shared MIDI channel binding request'
+    elif not output_rate.is_integer() or not 0 < output_rate < 2**32:
+        reason = 'SFZ numbered LFO depth requires a positive 32-bit integer sample rate'
+    admitted = {}
+    for (number, field), group in groups.items():
+        if reason:
+            for declaration in group.values():
+                _add_unimplemented(unimplemented, declaration, reason)
+        else:
+            low, high = (-144, 48) if field == 'volume' else (-12000, 12000)
+            if plain := _plain_lfo_controls(
+                group, f'numbered LFO {field} depth', low, high, unimplemented
+            ):
+                admitted[number, field] = plain
+    return admitted
+
+
+def numbered_lfo_depth_scale(
+    field: Literal['pitch', 'volume'], base: float, amounts: list[float]
+) -> float | None:
+    low = base + fsum(min(0, a) for a in amounts)
+    high = base + fsum(max(0, a) for a in amounts)
+    extent = max(abs(low), abs(high))
+    limit = (
+        AMPLFO_DEPTH_SCALE_LIMIT
+        if field == 'volume'
+        else PITCH_FILTER_DEPTH_SCALE_LIMIT
+    )
+    if not 0 < extent <= limit:
+        return None
+    fraction, exponent = frexp(extent)
+    # A positive binary power preserves signed amounts through normalization.
+    return 2.0 ** max(0, exponent - (fraction == 0.5))
+
+
+def _numbered_depth_modulation(
+    name: str,
+    field: Literal['pitch', 'volume'],
+    body: envelfo.LFO | envelfo.Patch,
+    base: float,
+    admitted: list[tuple[LfoControlInput, ParsedOpcode, float]],
+    unimplemented: list[UnimplementedFeature],
+) -> LfoDepthModulation | None:
+    amounts = [a for _, _, a in admitted]
+    scale = numbered_lfo_depth_scale(field, base, amounts)
+    reason = None
+    if not isinstance(body, envelfo.LFO) or body.center or body.delay or body.fade_in:
+        reason = (
+            'SFZ numbered LFO depth requires a zero-centered single wave '
+            'without delay or fade'
+        )
+    elif scale is None:
+        reason = 'Combined SFZ numbered LFO depth exceeds the finite modulation basis'
+    elif (base / scale) * scale != base or any(
+        (a / scale) * scale != a for a in amounts
+    ):
+        reason = 'SFZ numbered LFO depth loses precision'
+    if reason is not None:
+        for _, declaration, _ in admitted:
+            _add_unimplemented(unimplemented, declaration, reason)
+        return None
+    assert scale is not None
+    routes = [numbered_lfo_control_route(name, c, a / scale) for c, _, a in admitted]
+    sources, bindings = zip(
+        *(
+            _lfo_control_source(r, c)
+            for r, (c, _, _) in zip(routes, admitted, strict=True)
+        ),
+        strict=True,
+    )
+    definition = modulation.Modulation(
+        parameters=[
+            modulation.Parameter(
+                target=routes[0].target,
+                scope='voice',
+                unit=modulation.Unit.ratio,
+                minimum=-1,
+                maximum=1,
+                default=base / scale,
+            )
+        ],
+        sources=list(sources),
+        routes=routes,
+    )
+    return scale, definition, list(bindings)
 
 
 def _lfo_control_source(

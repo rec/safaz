@@ -62,6 +62,9 @@ from .modulators import (
     legacy_lfo_depth_scale,
     lfo_control_route,
     lfo_values,
+    numbered_lfo_control_route,
+    numbered_lfo_depth_scale,
+    numbered_lfo_route,
     numbered_signal_minimum,
     numbered_source_extent,
     stepped_bend_values,
@@ -2956,6 +2959,88 @@ def _numbered_lfo_export(
     return values, reference
 
 
+def _numbered_audio_lfo_export(
+    slot: SampleSlot,
+    carrier: modulation.Route,
+    output_rate: float,
+    enabled: bool,
+    inputs: Mapping[str, LfoControlInput],
+) -> tuple[dict[str, str], str, list[modulation.Route]] | None:
+    name = f'route-{carrier.name}'
+    parameter = next(
+        (
+            p
+            for p in slot.modulation.parameters
+            if p.target.name == name and p.target.parameter == 'depth'
+        ),
+        None,
+    )
+    if parameter is None:
+        static = _numbered_lfo_export(slot, carrier, output_rate)
+        return (*static, []) if static is not None else None
+    if (
+        not enabled
+        or not output_rate.is_integer()
+        or not 0 < output_rate < 2**32
+        or (parameter.minimum, parameter.maximum) != (-1, 1)
+        or len(carrier.points) != 2
+    ):
+        return None
+    field = 'pitch' if carrier.target.parameter == 'tuning_cents' else 'volume'
+    body = slot.envelfos.get(carrier.source)
+    if not isinstance(body, envelfo.LFO) or body.center or body.delay or body.fade_in:
+        return None
+    endpoint = carrier.points[1].amount
+    if endpoint <= 0 or (field == 'volume' and endpoint <= 1):
+        return None
+    estimate = endpoint if field == 'pitch' else 20 * math.log10(endpoint)
+    limit = (
+        PITCH_FILTER_DEPTH_SCALE_LIMIT if field == 'pitch' else AMPLFO_DEPTH_SCALE_LIMIT
+    )
+    if not 0.5 <= estimate <= limit * 2:
+        return None
+    scale = 2.0 ** round(math.log2(estimate))
+    if carrier != numbered_lfo_route(carrier.source, field, scale):
+        return None
+    low, high = (-12000, 12000) if field == 'pitch' else (-144, 48)
+    base = parameter.default * scale
+    if not low <= base <= high or base / scale != parameter.default:
+        return None
+    routes = [r for r in slot.modulation.routes if r.target == parameter.target]
+    amounts: dict[int, float] = {}
+    for route in routes:
+        control = _lfo_control_input(slot, route, inputs)
+        amount = route.points[-1].amount * scale
+        if (
+            not isinstance(control, int)
+            or control in amounts
+            or not amount
+            or not low <= amount <= high
+            or amount / scale != route.points[-1].amount
+            or route
+            != numbered_lfo_control_route(carrier.name, control, amount / scale)
+        ):
+            return None
+        amounts[control] = amount
+    if (
+        not amounts
+        or numbered_lfo_depth_scale(field, base, list(amounts.values())) != scale
+    ):
+        return None
+    standard = _numbered_lfo_export(
+        slot, numbered_lfo_route(carrier.source, field, 1), output_rate
+    )
+    if standard is None:
+        return None
+    values, reference = standard
+    opcode = f'lfo{reference.removeprefix("numbered-lfo-")}_{field}'
+    values[opcode] = _number_text(base)
+    values.update(
+        {_lfo_control_opcode(opcode, c): _number_text(a) for c, a in amounts.items()}
+    )
+    return values, reference, routes
+
+
 def _pitch_modulation_export(
     document: SampleInstrumentScore,
     slot: SampleSlot,
@@ -3006,10 +3091,13 @@ def _pitch_modulation_export(
             return {}, [], set()
         if route.source.startswith('numbered-lfo-'):
             if (
-                numbered := _numbered_lfo_export(slot, route, _output_rate(document))
+                numbered := _numbered_audio_lfo_export(
+                    slot, route, _output_rate(document), lfo_depth_enabled, lfo_inputs
+                )
             ) is None:
                 return {}, [], set()
-            opcodes, reference = numbered
+            opcodes, reference, consumed = numbered
+            depth_routes.extend(consumed)
             values.update(opcodes)
             generators.add(reference)
             continue
@@ -3465,10 +3553,13 @@ def _amplitude_lfo_export(
             supported.extend(depth_routes)
         elif route.source.startswith('numbered-lfo-'):
             if (
-                lfo := _numbered_lfo_export(slot, route, _output_rate(document))
+                lfo := _numbered_audio_lfo_export(
+                    slot, route, _output_rate(document), lfo_depth_enabled, lfo_inputs
+                )
             ) is None:
                 return {}, [], set()
-            opcodes, reference = lfo
+            opcodes, reference, depth_routes = lfo
+            supported.extend(depth_routes)
         elif route.source.startswith('flex-envelope-'):
             destination = (
                 'amplitude'

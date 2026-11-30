@@ -12,6 +12,119 @@ from safaz.model import SfzCompileResult, SfzMidiBindingRequest
 from safaz.modulators import LfoDepthResponse, LfoRateResponse
 
 
+@pytest.mark.parametrize('volume_base', ['', 'lfo1_volume=0 '])
+def test_numbered_lfo_round_trips_independent_pitch_and_volume_depths(
+    volume_base: str,
+) -> None:
+    text = (
+        '<region> sample=a.wav key=60 amp_veltrack=0 '
+        'lfo1_wave=6 lfo1_freq_oncc20=12 lfo1_pitch=-75 '
+        f'lfo1_pitch_oncc21=150 {volume_base}lfo1_volume_oncc22=6'
+    )
+    result = _compile(text, profile='portable_step', depth_profile='portable_step')
+    assert result.complete and result.instrument and result.binding, (
+        result.unimplemented
+    )
+    slot = result.instrument.body.slots[0]
+    assert list(slot.envelfos) == ['numbered-lfo-1']
+    body = slot.envelfos['numbered-lfo-1']
+    assert isinstance(body, envelfo.LFO) and body.depth == 1
+    carriers = [r for r in slot.modulation.routes if r.source == 'numbered-lfo-1']
+    assert [r.target.parameter for r in carriers] == ['tuning_cents', 'amplitude']
+    depths = [p for p in slot.modulation.parameters if p.target.parameter == 'depth']
+    assert [p.target.name for p in depths] == [
+        'route-numbered-lfo-1',
+        'route-numbered-lfo-1-volume',
+    ]
+    assert [p.default for p in depths] == [-75 / 128, 0]
+    controls = [r for r in slot.modulation.routes if r.target.parameter == 'depth']
+    assert [r.points[-1].amount for r in controls] == [150 / 128, 6 / 8]
+    assert all(
+        processing.ControlBinding(name=r.source, control=f'cc-{c}', smoothing=0)
+        in slot.bindings
+        for r, c in zip(controls, (21, 22), strict=True)
+    )
+
+    denied = exporter.write(
+        result.instrument,
+        midi_binding=result.binding,
+        lfo_rate_response='portable_step',
+    )
+    assert not denied.complete and 'lfo1_pitch=128' not in denied.contents
+    restored_text = exporter.write(
+        result.instrument,
+        midi_binding=result.binding,
+        lfo_rate_response='portable_step',
+        lfo_depth_response='portable_step',
+    )
+    assert restored_text.complete, restored_text.unimplemented
+    assert {
+        'lfo1_pitch=-75',
+        'lfo1_pitch_oncc21=150',
+        'lfo1_volume=0',
+        'lfo1_volume_oncc22=6',
+    }.issubset(restored_text.contents.splitlines())
+    restored = _compile(
+        restored_text.contents, profile='portable_step', depth_profile='portable_step'
+    )
+    assert restored.complete and restored.instrument and restored.binding, (
+        restored.unimplemented
+    )
+    assert restored.instrument.body == result.instrument.body
+    assert restored.binding.body == result.binding.body
+
+
+@pytest.mark.parametrize(
+    ('text', 'profile', 'midi', 'opcodes', 'reason'),
+    [
+        (
+            'lfo1_pitch_oncc21=150',
+            'diagnose',
+            True,
+            {'lfo1_pitch_oncc21'},
+            'portable_step',
+        ),
+        (
+            'lfo1_volume_oncc22=6',
+            'portable_step',
+            False,
+            {'lfo1_volume_oncc22'},
+            'MIDI',
+        ),
+        (
+            'lfo1_wave=2 lfo1_pitch_oncc21=150',
+            'portable_step',
+            True,
+            {'lfo1_pitch_oncc21'},
+            'zero-centered',
+        ),
+        (
+            'lfo1_pitch_oncc21=150 lfo1_pitch_stepcc21=1',
+            'portable_step',
+            True,
+            {'lfo1_pitch_oncc21', 'lfo1_pitch_stepcc21'},
+            'plain CC',
+        ),
+        ('lfo1_pan_oncc21=150', 'portable_step', True, {'lfo1_pan_oncc21'}, 'modifier'),
+    ],
+)
+def test_numbered_lfo_depth_diagnoses_unsupported_controls(
+    text: str,
+    profile: LfoDepthResponse,
+    midi: bool,
+    opcodes: set[str],
+    reason: str,
+) -> None:
+    result = _compile(
+        f'<region> sample=a.wav lfo1_freq=12 {text}',
+        profile='diagnose',
+        depth_profile=profile,
+        bind_midi=midi,
+    )
+    assert {d.location.opcode for d in result.unimplemented} == opcodes
+    assert all(reason in d.reason for d in result.unimplemented)
+
+
 @pytest.mark.parametrize(
     ('base', 'amount', 'bounds'),
     [(0, 12, (0, 12)), (12, -12, (0, 12))],
