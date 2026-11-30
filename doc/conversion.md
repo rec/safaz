@@ -65,9 +65,17 @@ when it follows `loop_mode`. A later `loop_continuous` or `loop_sustain` uses
 `loop_count` for wraps, with no whole-sample repetitions. A later `one_shot`
 retains the total play count. With this profile, `count=0` adds no repetitions.
 A later `no_loop` with `count` above one is diagnosed because it would require
-note-off-sensitive sample repeats. Export emits the resolved playback mode and
-repeat count in canonical order. The profile leaves the native repeat period
-described above.
+note-off-sensitive sample repeats. This profile leaves the native repeat
+period described above.
+
+Select `sample_count_response="sfizz_repeat"` on import and export for a
+directional restart span two frames shorter than the native slice length.
+Each restart preserves fractional overshoot. A later `no_loop` keeps an
+ordinary note release, with source repeats continuing while the voice sounds.
+Use `sample_end_response="portable_hold"` to hold the final source frame on
+the last pass. The profile requires a fixed source offset and at least three
+source frames. Backward repeats require `reverse_coordinates="sfizz_stream"`.
+The cursor supports advances of at most one repeat span per output tick.
 
 Imported channel maps are identity or the standard mono-to-stereo law.
 Each imported instrument selects `body.pan_law="sfizz"`. Mono `pan` and stereo

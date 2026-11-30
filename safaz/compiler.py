@@ -105,10 +105,12 @@ from .registry import (
 )
 from .release import (
     FAST_RELEASE_TIME_CONSTANT,
+    SampleCountResponse,
     SampleEndResponse,
     TimedChokeResponse,
     can_hold_sample_end,
     release_stage,
+    sfizz_repeat_span,
 )
 from .spatial import (
     OutputResponse,
@@ -155,9 +157,7 @@ def compile_instrument(
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
     reverse_coordinates: Literal['source_frames', 'sfizz_stream'] = 'source_frames',
     sample_end_response: SampleEndResponse = 'source_exhaustion',
-    sample_count_response: Literal[
-        'portable_one_shot', 'sfizz_order'
-    ] = 'portable_one_shot',
+    sample_count_response: SampleCountResponse = 'portable_one_shot',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     volume_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
@@ -243,7 +243,11 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ reverse coordinates: {reverse_coordinates}')
     if sample_end_response not in ('source_exhaustion', 'portable_hold'):
         raise ValueError(f'Unknown SFZ sample end response: {sample_end_response}')
-    if sample_count_response not in ('portable_one_shot', 'sfizz_order'):
+    if sample_count_response not in (
+        'portable_one_shot',
+        'sfizz_order',
+        'sfizz_repeat',
+    ):
         raise ValueError(f'Unknown SFZ sample count response: {sample_count_response}')
     if cc_crossfade_response not in ('diagnose', 'portable_ramp', 'sfizz_endpoints'):
         raise ValueError(f'Unknown SFZ CC crossfade response: {cc_crossfade_response}')
@@ -418,7 +422,7 @@ def compile_instrument(
                 variation_response,
                 reverse_coordinates == 'sfizz_stream',
                 sample_end_response == 'portable_hold',
-                sample_count_response == 'sfizz_order',
+                sample_count_response,
                 cc_crossfade_response,
                 live_cc_responses,
                 filter_pressure_response,
@@ -1049,7 +1053,7 @@ def _slot(
     variation_response: Literal['diagnose', 'portable_seeded'],
     sfizz_reverse_coordinates: bool,
     hold_sample_end: bool,
-    sfizz_count_order: bool,
+    sample_count_response: SampleCountResponse,
     cc_crossfade_response: CcCrossfadeResponse,
     live_cc_responses: dict[str, Literal['diagnose', 'portable_ramp']],
     filter_pressure_response: Literal['diagnose', 'portable_step'],
@@ -1076,7 +1080,10 @@ def _slot(
         value = item.value
         values[opcode] = value
         declarations[opcode] = item
-        if sfizz_count_order and opcode in ('count', 'loop_mode'):
+        if sample_count_response != 'portable_one_shot' and opcode in (
+            'count',
+            'loop_mode',
+        ):
             last_playback_mode_opcode = opcode
         if opcode == 'key':
             last_key = position
@@ -1345,6 +1352,7 @@ def _slot(
         unimplemented,
         sfizz_reverse_coordinates,
         last_playback_mode_opcode,
+        sample_count_response == 'sfizz_repeat',
     )
     sample_slice = playback.Slice.model_validate(
         dict(
@@ -1355,6 +1363,31 @@ def _slot(
             loop=result.pop('loop', None),
         )
     )
+    if (
+        sample_count_response == 'sfizz_repeat'
+        and isinstance(plays := result.get('play_count'), int)
+        and plays > 1
+    ):
+        span = sfizz_repeat_span(sample_slice)
+        reason = None
+        if control_trigger is not None or values.get('trigger', 'attack') != 'attack':
+            reason = 'SFZ repeat seams require ordinary note-on regions'
+        elif span <= 0:
+            reason = 'SFZ repeat seams require at least three source frames'
+        elif (
+            result.get('direction') == enums.Direction.backward
+            and not sfizz_reverse_coordinates
+        ):
+            reason = (
+                'SFZ reverse repeat seams require reverse_coordinates="sfizz_stream"'
+            )
+        elif _integer(values.get('offset_random', '0'), 'offset_random', minimum=0):
+            reason = 'SFZ repeat seams require a fixed start offset'
+        if reason is None:
+            result['repeat_span_frames'] = span
+        else:
+            _add_unimplemented(unimplemented, declarations['count'], reason)
+            result.pop('play_count')
     slot_playback = playback.SlotPlayback.model_validate(result)
     kwargs['playback'] = slot_playback
     processing_values = _processing(
@@ -2280,6 +2313,7 @@ def _playback(
     unimplemented: list[UnimplementedFeature],
     sfizz_reverse_coordinates: bool,
     sfizz_mode_opcode: str | None,
+    sfizz_repeat: bool,
 ) -> dict[str, object]:
     result: dict[str, object] = {}
     reversed_stream = sfizz_reverse_coordinates and values.get('direction') == 'reverse'
@@ -2309,7 +2343,9 @@ def _playback(
         if sfizz_mode_opcode is not None:
             if sfizz_mode_opcode == 'count':
                 mode = 'one_shot'
-            if count and mode == 'one_shot':
+            if count and (
+                mode == 'one_shot' or sfizz_repeat and count > 1 and mode == 'no_loop'
+            ):
                 result['play_count'] = count
             elif count > 1 and mode == 'no_loop':
                 _add_unimplemented(

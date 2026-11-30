@@ -560,6 +560,68 @@ def test_sfizz_count_order_respects_inherited_modes_and_region_overrides() -> No
     ]
 
 
+def test_sfizz_repeat_profile_preserves_seams_and_count_order() -> None:
+    assets = {
+        'source.wav': AudioMetadata(
+            channels=1,
+            frames=48000,
+            sample_rate=48000,
+            encoding='WAV/PCM_16',
+            byte_length=96044,
+            sha256='0' * 64,
+            embedded_loop_known=True,
+        )
+    }
+
+    def compile_regions(text: str) -> SfzCompileResult:
+        return compiler.compile_instrument(
+            parser.parse(text),
+            name='repeat',
+            title='Repeat',
+            assets=assets,
+            output_timebase=Timebase(name='output', rate=Rate(numerator=48000)),
+            output_channels=['left', 'right'],
+            sample_count_response='sfizz_repeat',
+            sample_end_response='portable_hold',
+            reverse_coordinates='sfizz_stream',
+        )
+
+    original = compile_regions(
+        '<global> sample=source.wav offset=64 end=322 direction=reverse\n'
+        '<region> key=60 loop_mode=no_loop count=3\n'
+        '<region> key=61 count=3 loop_mode=no_loop\n'
+    )
+    assert original.complete and original.instrument is not None, original.unimplemented
+    first, second = (s.playback for s in original.instrument.body.slots)
+    assert first.mode == enums.PlaybackMode.one_shot
+    assert second.mode is None
+    assert first.play_count == second.play_count == 3
+    assert first.repeat_span_frames == second.repeat_span_frames == 257
+    assert first.end_hold_release_time_constant_seconds == 0.006 / 9
+    assert second.end_hold_release_time_constant_seconds == 0.006 / 9
+    written = exporter.write(
+        original.instrument,
+        sample_count_response='sfizz_repeat',
+        sample_end_response='portable_hold',
+        reverse_coordinates='sfizz_stream',
+    )
+    assert written.complete, written.unimplemented
+    recovered = compile_regions(written.contents)
+    assert recovered.complete and recovered.instrument is not None, (
+        recovered.unimplemented
+    )
+    assert recovered.instrument.body == original.instrument.body
+    ordinary = exporter.write(original.instrument, reverse_coordinates='sfizz_stream')
+    assert any(
+        'Repeat seam differs' in issue.reason for issue in ordinary.unimplemented
+    )
+
+    short = compile_regions('<region> sample=source.wav offset=64 end=65 count=3')
+    assert [(i.location.opcode, i.reason) for i in short.unimplemented] == [
+        ('count', 'SFZ repeat seams require at least three source frames')
+    ]
+
+
 def test_sfz_delay_postpones_voice_start_and_reports_one_shot_ambiguity() -> None:
     metadata = AudioMetadata(
         channels=1,

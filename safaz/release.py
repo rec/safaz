@@ -1,4 +1,4 @@
-"""SFZ release law shared by amplitude and filter-envelope conversion."""
+"""Shared SFZ repeat boundaries and release policies."""
 
 from typing import Literal
 
@@ -7,6 +7,7 @@ from ufor.samples import enums, playback
 
 TimedChokeResponse = Literal['diagnose', 'portable_fade', 'portable_captured']
 SampleEndResponse = Literal['source_exhaustion', 'portable_hold']
+SampleCountResponse = Literal['portable_one_shot', 'sfizz_order', 'sfizz_repeat']
 FAST_RELEASE_TIME_CONSTANT = 0.006 / 9
 
 
@@ -15,13 +16,18 @@ def can_hold_sample_end(
     settings: playback.SlotPlayback,
     sample: playback.Slice,
 ) -> bool:
+    one_shot = mode == enums.PlaybackMode.one_shot and settings.play_count in (None, 1)
+    finite_repeat = settings.repeat_span_frames is not None
     return (
-        mode == enums.PlaybackMode.one_shot
-        and settings.play_count in (None, 1)
+        (one_shot or finite_repeat)
         and not settings.end_fade_seconds
         and sample.loop is None
         and sample.end_frame - sample.start_frame >= 2
     )
+
+
+def sfizz_repeat_span(sample: playback.Slice) -> int:
+    return sample.end_frame - sample.start_frame - 2
 
 
 def release_stage(seconds: float) -> ExponentialApproach:

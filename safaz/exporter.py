@@ -71,9 +71,11 @@ from .polyphony import MAX_NOTE_VOICES, oversized_batch
 from .registry import LfoControlInput, lfo_parameter_control
 from .release import (
     FAST_RELEASE_TIME_CONSTANT,
+    SampleCountResponse,
     SampleEndResponse,
     TimedChokeResponse,
     can_hold_sample_end,
+    sfizz_repeat_span,
 )
 from .spatial import (
     OutputResponse,
@@ -105,6 +107,7 @@ def write(
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
     reverse_coordinates: Literal['source_frames', 'sfizz_stream'] = 'source_frames',
     sample_end_response: SampleEndResponse = 'source_exhaustion',
+    sample_count_response: SampleCountResponse = 'portable_one_shot',
 ) -> SfzExportResult:
     """Serialize a native instrument without reading or writing sample assets."""
     if output_response not in ('diagnose', 'stereo_pairs'):
@@ -139,6 +142,12 @@ def write(
         raise ValueError(f'Unknown SFZ reverse coordinates: {reverse_coordinates}')
     if sample_end_response not in ('source_exhaustion', 'portable_hold'):
         raise ValueError(f'Unknown SFZ sample end response: {sample_end_response}')
+    if sample_count_response not in (
+        'portable_one_shot',
+        'sfizz_order',
+        'sfizz_repeat',
+    ):
+        raise ValueError(f'Unknown SFZ sample count response: {sample_count_response}')
     issues: list[UnimplementedFeature] = []
     note_off_selection = logical_release_response == 'sfizz_note_off'
     if note_off_selection != instrument.body.logical_release_at_note_off and any(
@@ -223,6 +232,7 @@ def write(
             variation_response == 'portable_seeded',
             reverse_coordinates == 'sfizz_stream',
             sample_end_response == 'portable_hold',
+            sample_count_response,
             output_response == 'stereo_pairs',
             issues,
         )
@@ -488,6 +498,7 @@ def _region(
     seeded_variation: bool,
     sfizz_reverse_coordinates: bool,
     hold_sample_end: bool,
+    sample_count_response: SampleCountResponse,
     route_stereo_pairs: bool,
     issues: list[UnimplementedFeature],
 ) -> list[Opcode] | None:
@@ -620,7 +631,14 @@ def _region(
         opcodes.extend(_trigger_opcodes(slot, path, issues))
     opcodes.extend(_choking(slot, groups, victims))
     opcodes.extend(
-        _playback_opcodes(document, slot, path, issues, sfizz_reverse_coordinates)
+        _playback_opcodes(
+            document,
+            slot,
+            path,
+            issues,
+            sfizz_reverse_coordinates,
+            sample_count_response,
+        )
     )
     seeded_variation &= slot.trigger == enums.TriggerKind.start
     if seeded_variation:
@@ -1460,6 +1478,7 @@ def _playback_opcodes(
     path: str,
     issues: list[UnimplementedFeature],
     sfizz_reverse_coordinates: bool,
+    sample_count_response: SampleCountResponse = 'portable_one_shot',
 ) -> list[Opcode]:
     instrument = document.body.settings.playback
     value = slot.playback
@@ -1596,7 +1615,8 @@ def _playback_opcodes(
             )
         )
     if value.play_count is not None:
-        if value.play_count > 2**32:
+        maximum = 2**32 if sample_count_response == 'portable_one_shot' else 2**32 - 1
+        if value.play_count > maximum:
             _issue(
                 issues,
                 f'{path}.playback.play_count',
@@ -1604,7 +1624,30 @@ def _playback_opcodes(
                 'SFZ count exceeds its supported range',
             )
         else:
-            result.append(Opcode(name='count', value=str(value.play_count)))
+            count = Opcode(name='count', value=str(value.play_count))
+            if (
+                value.repeat_span_frames is not None
+                and mode == enums.PlaybackMode.while_held
+            ):
+                result.insert(len(result) - 1, count)
+            else:
+                result.append(count)
+    expected_span = (
+        sfizz_repeat_span(sample_slice)
+        if sample_count_response == 'sfizz_repeat'
+        and (value.play_count or 0) > 1
+        and slot.trigger == enums.TriggerKind.start
+        and slot.control_trigger is None
+        and (direction != enums.Direction.backward or sfizz_reverse_coordinates)
+        else None
+    )
+    if value.repeat_span_frames != expected_span:
+        _issue(
+            issues,
+            f'{path}.playback.repeat_span_frames',
+            value.repeat_span_frames,
+            'Repeat seam differs from the selected SFZ sample_count_response',
+        )
     if value.start_delay_seconds:
         seconds = Fraction(str(value.start_delay_seconds))
         if (

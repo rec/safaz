@@ -5,6 +5,12 @@ import harness
 import numpy as np
 import pytest
 import soundfile
+from enge import sample_instrument
+from ufor.events import Release, Trigger
+from ufor.interface import ScoreReference
+
+from safaz.model import SfzMidiBindingRequest
+from safaz.reader import read
 
 
 @pytest.mark.parametrize('direction', ['forward', 'reverse'])
@@ -95,3 +101,56 @@ def test_finite_sample_repeat_preserves_the_fractional_source_position(
         )
     else:
         assert reference[note_off + 24, 1] < reference[note_off - 1, 1]
+
+    compiled = read(
+        sfz,
+        reverse_coordinates='sfizz_stream',
+        sample_count_response='sfizz_repeat',
+        sample_end_response='portable_hold',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert compiled.complete and compiled.instrument is not None, compiled.unimplemented
+    document = compiled.instrument
+    source = soundfile.read(folder / 'source.wav', always_2d=True)[0]
+    prepared = sample_instrument.prepare(document, {document.assets[0].name: source})
+    trace: list[Trigger | Release] = [
+        Trigger(tick=onset, ordinal=0, part='main', trigger_id='note', key=60)
+    ]
+    if note_off is not None:
+        trace.append(Release(tick=note_off, ordinal=1, part='main', trigger_id='note'))
+    actions = sample_instrument.prepare_trace(document.body, trace, seed=0).actions
+    portable_hold = hold - 1
+    blocks = [0, next_block, portable_hold, harness.RATE]
+    for backend in ('numpy', 'native'):
+        renderer = sample_instrument.OfflineSampler(prepared, backend)
+        parts = [
+            renderer.advance([a for a in actions if lo <= a.tick < hi], lo, hi)
+            for lo, hi in zip(blocks[:-1], blocks[1:], strict=True)
+        ]
+        rendered = np.concatenate(parts)
+        soundfile.write(
+            folder / f'{backend}.wav', rendered, harness.RATE, subtype='FLOAT'
+        )
+        # The portable cursor advances through the block boundary. Align
+        # source coordinates before comparing them with the pinned fixture.
+        aligned = rendered[ticks - (ticks >= next_block)]
+        gain = rendered[onset] / audio[offset]
+        assert np.min(aligned[:, 1]) > 10 * harness.PCM_ERROR
+        position_values = aligned[:, 0] / aligned[:, 1]
+        position_values *= audio[offset, 1] * gain[1] / gain[0]
+        np.testing.assert_allclose(
+            position_values, expected, rtol=0, atol=harness.PCM_ERROR
+        )
+        if note_off is None:
+            expected_tail = rendered[portable_hold - 1, 1] * np.exp(-np.arange(64) / 32)
+            np.testing.assert_allclose(
+                rendered[portable_hold : portable_hold + 64, 1],
+                expected_tail,
+                rtol=0,
+                atol=harness.PCM_ERROR,
+            )
+        assert not np.any(rendered[portable_hold + 3000 :])

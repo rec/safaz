@@ -60,8 +60,13 @@ claim support.
   fixtures at 24 and 48 kHz. The reference probe aligns source positions after
   the one frame held by sfizz at its first subsequent render block. enge covers
   fractional taps, finite-repeat exhaustion, release during a fade and snapshot
-  restore. Matching sfizz's fractional interpolation at the wrap, finite-repeat
-  block timing and sustain-loop release timing remains open.
+  restore. The half-rate fixtures verify that both enge offline backends and
+  pinned sfizz use the next in-stream sample beyond the loop end for the
+  outgoing tap and interpolate the incoming tap into the loop start. Both
+  taps use the same fractional phase. The tested maximum difference after
+  gain alignment is `1.746e-5` sample units, explained by the 128-knot sfizz
+  cosine table and enge's analytic cosine. Finite-repeat block timing and
+  sustain-loop release timing remain open.
 - **Sample-end retirement.** Pinned sfizz switches to the final source
   frame and starts a fast amplitude release upon reaching the penultimate
   source frame. Forward and reverse fixtures cover both explicit `end` and
@@ -76,23 +81,21 @@ claim support.
   frame and applies the captured amplitude release in NumPy, native offline
   and native live playback. Forward and reverse reference fixtures cover
   both source rates, explicit end and physical EOF, and snapshot replay.
-  Finite repeats and note-off ordering for non-one-shot regions remain open.
+  Note-off ordering around the final hold in non-one-shot regions remains open.
 - **Finite repetitions.** At 48 kHz with no transposition, positive `count`
   agrees with pinned sfizz on the number of whole-sample plays. Forward
   continuous loops starting at frame zero agree on the number of `loop_count`
-  wraps, including zero, and then play the suffix. The whole-sample repeat
-  period remains different. For the tested explicit bounds, sfizz advances
-  by `end - offset - 1` source frames per repeat while the native slice uses
-  `end - offset + 1`. Pinned forward and reverse probes verify a restart at a
-  render-block boundary, interpolation toward the in-stream knot before a
-  seam, fractional overshoot carried into the restart, and a terminal hold
-  after the final repeat. Give the portable cursor distinct repeat and terminal
-  coordinates before importing that period. The `sfizz_order` profile follows
-  authored `count` and `loop_mode` precedence for one-shots and loops, including
-  `count=0`. A later `no_loop` with `count` above one needs note-off-sensitive
-  sample repeats. The pinned fixture verifies that source repeats continue
-  while that note's release is active. Qualify continuous and sustain loop
-  wraps with nonzero loop starts, fractional advance and release during a wrap.
+  wraps, including zero, and then play the suffix. The default portable
+  whole-sample repeat period differs. For the tested explicit bounds, sfizz advances
+  by `end - offset - 1` source frames per repeat. `sfizz_repeat` maps that
+  restart span for fixed bounds, honors `count` and `loop_mode` order, and
+  keeps repeats through the ordinary release of a later `no_loop`. Both
+  enge offline backends and pinned sfizz qualify in-stream interpolation before
+  the seam, fractional overshoot, and the separate final hold in both traversal
+  directions. The comparison aligns the source clock after sfizz's held render
+  frame. Advance beyond one repeat span per tick and dynamic onset bounds
+  remain outside the profile. Qualify continuous and sustain loop wraps with
+  nonzero loop starts, fractional advance and release during a wrap.
 - **Filter envelopes and expressive controls.** Specify whether each modifier is
   sampled at voice start or evaluated while a voice sounds. uFor and the
   consumer must agree on parameter targets, interpolation, release capture
@@ -129,8 +132,12 @@ claim support.
   and negative-only intervals. Both offline backends verify amplitude rate
   and depth controls through a phase hold and snapshot restore. Held pitch
   and cutoff controls match equivalent static tuning and cutoff in pinned
-  sfizz and both enge offline backends. Depths crossing zero and
-  per-destination numbered depth still need portable mappings.
+  sfizz and both enge offline backends. Depths crossing zero still need a
+  portable mapping. A pinned fixture checks independent pitch and volume
+  CC depths on one numbered oscillator, including a pitch sign crossing and
+  omitted volume depth. uFor models signed depth on individual pitch and
+  amplitude routes. enge needs to scale the shared wave per route before
+  the target conversion and qualify the staged controls in live playback.
   Up to eight deterministic subwaves combine with per-wave frequency ratios,
   output scales and offsets before the shared delay and fade. A pinned sfizz
   fixture checks a static sum above unity against both enge backends. A second
@@ -217,9 +224,12 @@ claim support.
   Continuous analytic square-root curves between MIDI values and sfizz's
   block interpolation and 16-frame gain smoothing remain open.
 - **Equalizer.** Shaped envelope segments and controller-driven depths and
-  stages remain open. The pinned player samples power curves into its
-  lookup table. The portable envelope model currently uses exponential
-  segments, so this needs an explicit curve contract. Fixed linear EQ
+  stages remain open. The pinned amplitude fixture verifies linear
+  interpolation across 128 samples of both power-curve directions. Release
+  begins from the last emitted attack level. The portable envelope model
+  needs a segment shape that preserves the sampled curve. Pinned sfizz
+  advances its single-precision stage position before lookup, so exact
+  render timing needs its own policy. Fixed linear EQ
   envelopes already capture the current level at voice release. enge
   resolves live frequency, gain, and width per sample. Fixed
   numbered LFO depths can share a source with other destinations. Held
