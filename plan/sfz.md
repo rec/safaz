@@ -45,9 +45,9 @@ claim support.
 
 | Area | Ownership and acceptance boundary |
 | --- | --- |
-| Beat-synchronized controls | uFor and consumers need a sampler transport contract that identifies the beat clock available to a voice. Define phase origin, behavior across tempo changes, and whether retriggers reset phase. Verify the same event sequence across block partitions and snapshot restore. safaz supplies opcode defaults and reports absent transport configuration. |
-| Buses, sends and effects | Pinned sfizz dry renders verify that inherited `output` selects an independent stereo pair and that a stereo client folds the tested pairs together. Map output numbers to configured stereo pairs and qualify static pan within a pair. Live spatial targets still require a per-pair layout. Define where dry and wet signals branch relative to voice gain, filtering and pan, and how shared effect state and tails survive voice retirement. |
-| Generated sources and waveguides | uFor needs a source model for generated voices with pitch, channel and lifetime semantics independently of a file asset. Consumers must implement generation and preserve oscillator or waveguide state on restore. safaz maps each supported source family and diagnoses waveform or physical-model options without a matching source. |
+| Beat-synchronized controls | Pinned sfizz source uses host beat position for positive `lfoN_beats` while transport plays and uses the voice frequency phase otherwise. The sampler has no host transport input. Scope fixed numbered LFO periods first. Verify phase across note starts, tempo changes, transport stops, block partitions and snapshot restore. Keep live beat-period modulation and sample synchronization separate. |
+| Buses, sends and effects | `output_response="stereo_pairs"` maps dry output numbers to configured stereo pairs and supports static pan, width and position within a pair. Pinned sfizz folds the tested pairs in a stereo client. The portable profile reports a missing pair at the authored opcode. A pinned identity-bus fixture verifies independent direct and return gains, post-pan sends, and isolation between pairs. Live spatial targets still need pair-local routing. Specify shared effect state and the lifetime of effect tails after voice retirement. |
+| Generated sources and waveguides | uFor needs a source model for generated voices with pitch, channel and lifetime semantics independently of a file asset. Start with a fixed-phase pitched sine and silence. The pinned probe verifies both, including independent release of concurrent sine voices at different pitches. Consumers must preserve oscillator state on restore. Other waveform families, unison and waveguides still need specific contracts. |
 | Vendor directives and opcodes | Quoted local includes now resolve against the main SFZ directory. Other vendor directives and opcodes still need named compatibility profiles with tests for conflicts with standard spellings. |
 | Player-dependent sample units | The `sfizz_stream` reverse profile reflects offsets and explicit loop coordinates, ignores embedded reverse loops, and matches pinned sfizz onsets and settled values across frame-zero loops at 24 and 48 kHz source rates. Qualify interpolation at the wrap, exact sample-end retirement and controller-dependent boundaries. |
 
@@ -83,12 +83,16 @@ claim support.
   wraps, including zero, and then play the suffix. The whole-sample repeat
   period remains different. For the tested explicit bounds, sfizz advances
   by `end - offset - 1` source frames per repeat while the native slice uses
-  `end - offset + 1`. Specify a repeat boundary independently of final voice
-  retirement before matching that period. The `sfizz_order` profile follows
+  `end - offset + 1`. Pinned forward and reverse probes verify a restart at a
+  render-block boundary, interpolation toward the in-stream knot before a
+  seam, fractional overshoot carried into the restart, and a terminal hold
+  after the final repeat. Give the portable cursor distinct repeat and terminal
+  coordinates before importing that period. The `sfizz_order` profile follows
   authored `count` and `loop_mode` precedence for one-shots and loops, including
   `count=0`. A later `no_loop` with `count` above one needs note-off-sensitive
-  sample repeats. Qualify finite wraps at block boundaries, nonzero loop starts,
-  fractional source advances, and release during a finite sustain loop.
+  sample repeats. The pinned fixture verifies that source repeats continue
+  while that note's release is active. Qualify continuous and sustain loop
+  wraps with nonzero loop starts, fractional advance and release during a wrap.
 - **Filter envelopes and expressive controls.** Specify whether each modifier is
   sampled at voice start or evaluated while a voice sounds. uFor and the
   consumer must agree on parameter targets, interpolation, release capture
