@@ -3,7 +3,7 @@ revision = 3
 requires-python = ">=3.13"
 
 [options]
-exclude-newer = "2026-11-24T11:48:46.962937Z"
+exclude-newer = "2026-11-24T13:06:11.466205Z"
 exclude-newer-span = "P1W"
 
 [manifest]
@@ -11,7 +11,7 @@ overrides = [
     { name = "envelfo", git = "ssh://git@github.com/rec/envelfo.git?rev=7b3520f01836be1b38f34463ba124cf4839fb906" },
     { name = "middy", git = "ssh://git@github.com/rec/middy.git?rev=145a4808b4829782f260ed5afced53793f6a030f" },
     { name = "reccy", git = "https://github.com/rec/reccy.git?rev=a140875bafe35354530853ff473e2e22ac203719" },
-    { name = "ufor", git = "ssh://git@github.com/rec/ufor.git?rev=96331b53fe10ff8c88681d0ae05351ef68130f12" },
+    { name = "ufor", git = "ssh://git@github.com/rec/ufor.git?rev=649de4ceb4e1ecd6b43fc76aeaa0d45e3582f968" },
 ]
 
 [[package]]
@@ -117,7 +117,7 @@ wheels = [
 [[package]]
 name = "enge"
 version = "0.2.0"
-source = { git = "ssh://git@github.com/rec/enge.git?rev=7e3e91cb922da280b3ec7659d6af9ddb5277fa7e#7e3e91cb922da280b3ec7659d6af9ddb5277fa7e" }
+source = { git = "ssh://git@github.com/rec/enge.git?rev=ffa667aa66ecdda0d6b9d1ee890d881f64fb0a75#ffa667aa66ecdda0d6b9d1ee890d881f64fb0a75" }
 dependencies = [
     { name = "envelfo" },
     { name = "middy" },
@@ -600,7 +600,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.13.4" },
     { name = "reccy", git = "https://github.com/rec/reccy.git?rev=a140875bafe35354530853ff473e2e22ac203719" },
     { name = "soundfile" },
-    { name = "ufor", git = "ssh://git@github.com/rec/ufor.git?rev=96331b53fe10ff8c88681d0ae05351ef68130f12" },
+    { name = "ufor", git = "ssh://git@github.com/rec/ufor.git?rev=649de4ceb4e1ecd6b43fc76aeaa0d45e3582f968" },
 ]
 
 [package.metadata.requires-dev]
@@ -614,7 +614,7 @@ dev = [
     { name = "ty" },
 ]
 reference = [
-    { name = "enge", git = "ssh://git@github.com/rec/enge.git?rev=7e3e91cb922da280b3ec7659d6af9ddb5277fa7e" },
+    { name = "enge", git = "ssh://git@github.com/rec/enge.git?rev=ffa667aa66ecdda0d6b9d1ee890d881f64fb0a75" },
     { name = "mido" },
     { name = "numpy" },
 ]
@@ -742,7 +742,7 @@ wheels = [
 [[package]]
 name = "ufor"
 version = "0.2.1"
-source = { git = "ssh://git@github.com/rec/ufor.git?rev=96331b53fe10ff8c88681d0ae05351ef68130f12#96331b53fe10ff8c88681d0ae05351ef68130f12" }
+source = { git = "ssh://git@github.com/rec/ufor.git?rev=649de4ceb4e1ecd6b43fc76aeaa0d45e3582f968#649de4ceb4e1ecd6b43fc76aeaa0d45e3582f968" }
 dependencies = [
     { name = "pydantic" },
     { name = "reccy" },
