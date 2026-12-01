@@ -1,4 +1,5 @@
 import subprocess
+from math import cos, pi
 from pathlib import Path
 
 import harness
@@ -9,6 +10,7 @@ from enge import sample_instrument
 from enge.live import NativeLiveEngine
 from enge.performance import MidiConverter
 from middy.messages import NoteOn
+from ufor.instrument_trace import TraceAction
 from ufor.interface import ScoreReference
 
 from safaz import exporter, reader
@@ -142,6 +144,194 @@ def test_sfizz_sums_dry_and_effect_returns_within_the_selected_pair(
     _compare_renderers(imported, folder, onsets, rendered)
 
 
+@pytest.mark.parametrize(
+    ('width', 'same', 'cross'),
+    [
+        (None, 0, 4094),
+        (-100, 2067, 2027),
+        (0, 2047, 2047),
+        (37.5, 2039, 2055),
+        (100, 2027, 2067),
+    ],
+    ids=['omitted', 'negative', 'midpoint', 'fractional', 'positive'],
+)
+def test_static_effect_width_uses_pinned_crossmix(
+    width: float | None,
+    same: int,
+    cross: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Effect-send routing requires the pinned sfizz MIDI probe')
+    source, _, _, output = reference_paths
+    harness.verify_source(source)
+    folder = output / f'effect-width-{width}'
+    folder.mkdir()
+    amplitude = 1 / 32
+    soundfile.write(
+        folder / 'source.wav',
+        np.full(harness.RATE, amplitude),
+        harness.RATE,
+        subtype='PCM_16',
+    )
+    sfz = folder / 'instrument.sfz'
+    setting = '' if width is None else f' width={width}'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<effect> output=1 bus=fx1 directtomain=30 fx1tomain=50 '
+        f'fx1tomix=25 type=width{setting}\n'
+        '<global> sample=source.wav end=4095 loop_mode=one_shot amp_veltrack=0 '
+        'pitch_keytrack=0\n'
+        '<region> key=60 output=0 pan=-100\n'
+        '<group> output=1 effect1=40\n'
+        '<region> key=61 pan=-100\n'
+        '<region> key=62 pan=100 effect1=65\n'
+    )
+    onsets = [256, 512, 768]
+    events = folder / 'events.txt'
+    events.write_text(
+        ''.join(f'{onset} n {key} 127\n' for key, onset in enumerate(onsets, 60))
+    )
+    raw = folder / 'reference.f32'
+    subprocess.run(
+        [probe, str(sfz), str(events), str(raw), '4'], check=True, timeout=120
+    )
+    reference = np.fromfile(raw, dtype=np.float32).reshape(-1, 4)[: harness.RATE]
+    assert len(reference) == harness.RATE
+    soundfile.write(raw.with_suffix('.wav'), reference, harness.RATE, subtype='FLOAT')
+
+    # Width.cpp normalizes the percentage twice for explicit values. These
+    # indices are the resulting Panning.cpp table entries.
+    diagonal = cos(same * pi / (2 * 4094))
+    off_diagonal = cos(cross * pi / (2 * 4094))
+    voice_gain = amplitude * 10 ** (3 / 20) * harness.MASTER_GAIN
+    wet_left, wet_right = 0.4 * 0.75, 0.65 * 0.75
+    expected = [
+        (1, 0, 0, 0),
+        (1, 0, 0.3 + wet_left * diagonal, wet_left * off_diagonal),
+        (
+            1,
+            0,
+            0.3 + wet_left * diagonal + wet_right * off_diagonal,
+            0.3 + wet_left * off_diagonal + wet_right * diagonal,
+        ),
+    ]
+    for onset, levels in zip(onsets, expected, strict=True):
+        np.testing.assert_allclose(
+            reference[onset + 64 : onset + 128],
+            np.broadcast_to(np.asarray(levels) * voice_gain, (64, 4)),
+            rtol=0,
+            atol=harness.FLOAT_ERROR,
+        )
+
+    imported = reader.read(
+        sfz,
+        output_channels=['left', 'right', 'aux-left', 'aux-right'],
+        output_response='sfizz_static_buses',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert imported.complete and imported.instrument is not None, imported.unimplemented
+    exported = exporter.write(
+        imported.instrument,
+        midi_binding=imported.binding,
+        output_response='sfizz_static_buses',
+        effect_routing=imported.effect_routing,
+    )
+    assert exported.complete, exported.unimplemented
+    restored = folder / 'round-trip.sfz'
+    restored.write_text(exported.contents)
+    restored_raw = folder / 'round-trip.f32'
+    subprocess.run(
+        [probe, str(restored), str(events), str(restored_raw), '4'],
+        check=True,
+        timeout=120,
+    )
+    rendered = np.fromfile(restored_raw, dtype=np.float32).reshape(-1, 4)
+    rendered = rendered[: harness.RATE]
+    soundfile.write(
+        restored_raw.with_suffix('.wav'), rendered, harness.RATE, subtype='FLOAT'
+    )
+    np.testing.assert_array_equal(rendered, reference)
+    _compare_renderers(imported, folder, onsets, reference)
+
+
+def test_parallel_static_buses_match_pinned_and_round_trip(
+    reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Parallel effect buses require the pinned sfizz MIDI probe')
+    _, _, _, output = reference_paths
+    folder = output / 'effect-parallel-buses'
+    folder.mkdir()
+    soundfile.write(
+        folder / 'source.wav',
+        np.full(harness.RATE, 1 / 32),
+        harness.RATE,
+        subtype='PCM_16',
+    )
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<effect> output=1 bus=fx1 directtomain=65 fx1tomain=50 fx2tomain=20\n'
+        '<effect> output=1 bus=fx2 directtomain=30 type=gain gain=-6 '
+        'fx1tomix=25 fx2tomix=40\n'
+        '<global> sample=source.wav end=4095 loop_mode=one_shot amp_veltrack=0 '
+        'pitch_keytrack=0\n'
+        '<region> key=60 output=0 pan=-100\n'
+        '<master> effect2=35\n'
+        '<group> output=1 effect1=40\n'
+        '<region> key=61 pan=-100\n'
+        '<region> key=62 pan=100 effect1=10 effect2=0\n'
+        '<region> key=63 pan=-100 effect1=65 effect2=75\n'
+    )
+    onsets = [256, 512, 768, 1024]
+    events = folder / 'events.txt'
+    events.write_text(
+        ''.join(f'{onset} n {key} 127\n' for key, onset in enumerate(onsets, 60))
+    )
+    imported = reader.read(
+        sfz,
+        output_channels=['left', 'right', 'aux-left', 'aux-right'],
+        output_response='sfizz_static_buses',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert imported.complete and imported.instrument is not None, imported.unimplemented
+    exported = exporter.write(
+        imported.instrument,
+        midi_binding=imported.binding,
+        output_response='sfizz_static_buses',
+        effect_routing=imported.effect_routing,
+    )
+    assert exported.complete, exported.unimplemented
+    round_trip = folder / 'round-trip.sfz'
+    round_trip.write_text(exported.contents)
+
+    pinned = []
+    for instrument in (sfz, round_trip):
+        raw = instrument.with_suffix('.f32')
+        subprocess.run(
+            [probe, str(instrument), str(events), str(raw), '4'],
+            check=True,
+            timeout=120,
+        )
+        audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 4)[: harness.RATE]
+        soundfile.write(raw.with_suffix('.wav'), audio, harness.RATE, subtype='FLOAT')
+        pinned.append(audio)
+    np.testing.assert_array_equal(pinned[1], pinned[0])
+    _compare_renderers(imported, folder, onsets, pinned[0])
+
+
 def _compare_renderers(
     imported: SfzCompileResult, folder: Path, onsets: list[int], reference: np.ndarray
 ) -> None:
@@ -155,7 +345,9 @@ def _compare_renderers(
             NoteOn(channel=1, note=key, velocity=127), tick=onset, ordinal=0
         )
     ]
-    actions = sample_instrument.prepare_trace(score.body, events, seed=0).actions
+    actions: list[TraceAction] = list(
+        sample_instrument.prepare_trace(score.body, events, seed=0).actions
+    )
     decoded, _ = soundfile.read(folder / 'source.wav', always_2d=True)
     prepared = sample_instrument.prepare(score, {score.assets[0].name: decoded})
     block_size = 256

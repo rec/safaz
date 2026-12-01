@@ -11,7 +11,6 @@ from math import (
     inf,
     isfinite,
     nextafter,
-    prod,
     sqrt,
     trunc,
 )
@@ -336,11 +335,12 @@ def numbered_lfos(
             (amplitude := depths.get('amplitude')) is not None
             and amplitude[1]
             and numbered_signal_minimum(body) < 0
+            and not signed_numbered_amplitude(body)
         ):
             _add_unimplemented(
                 unimplemented,
                 amplitude[0],
-                'Bipolar SFZ amplitude modulation requires signed sample gain',
+                'Signed SFZ numbered amplitude requires one untimed wave 0 triangle',
             )
             del depths['amplitude']
         for field in ('pitch', 'volume', 'cutoff', 'cutoff2'):
@@ -520,6 +520,8 @@ def numbered_lfo_route(
     ],
     depth: float,
     extent: float = 1.0,
+    *,
+    signed_amplitude: bool = False,
 ) -> modulation.Route:
     if field in ('cutoff', 'cutoff2', 'resonance', 'resonance2'):
         index = 2 if field.endswith('2') else 1
@@ -542,6 +544,7 @@ def numbered_lfo_route(
             ],
         )
     gain = field != 'pitch'
+    unipolar_amplitude = field == 'amplitude' and not signed_amplitude
     amount = (depth / 100 if field == 'amplitude' else depth) * extent
     return modulation.Route(
         name=f'{source}-{field}' if gain else source,
@@ -553,11 +556,11 @@ def numbered_lfo_route(
         unit=modulation.Unit.ratio if gain else modulation.Unit.cents,
         points=[
             modulation.Point(
-                input=0 if field == 'amplitude' else -extent,
+                input=0 if unipolar_amplitude else -extent,
                 amount=10 ** (-amount / 20)
                 if field == 'volume'
                 else 0
-                if field == 'amplitude'
+                if unipolar_amplitude
                 else -amount,
             ),
             modulation.Point(
@@ -1016,12 +1019,19 @@ def additive_parameter(
 
 
 def amplitude_parameter(routes: list[modulation.Route]) -> modulation.Parameter:
+    # Keep zero and neutral unity in the bounds as signed factors are combined.
+    minimum, maximum = 0.0, 1.0
+    for route in routes:
+        low = min(0, *(p.amount for p in route.points))
+        high = max(1, *(p.amount for p in route.points))
+        products = (minimum * low, minimum * high, maximum * low, maximum * high)
+        minimum, maximum = min(products), max(products)
     return modulation.Parameter(
         target=modulation.Target(name='processing', parameter='amplitude'),
         unit=modulation.Unit.ratio,
         scope='voice',
-        minimum=0,
-        maximum=prod(max(1, *(p.amount for p in r.points)) for r in routes),
+        minimum=minimum,
+        maximum=maximum,
         default=1,
     )
 
@@ -1563,6 +1573,18 @@ def numbered_source_extent(body: envelfo.LFO | envelfo.Patch) -> float:
     return max(1.0, -low, high)
 
 
+def signed_numbered_amplitude(body: envelfo.LFO | envelfo.Patch) -> bool:
+    return (
+        isinstance(body, envelfo.LFO)
+        and body.clock == Clock.seconds
+        and body.shape == envelfo.Waveform.triangle
+        and body.duty_cycle == Fraction(1, 2)
+        and body.center == 0
+        and body.depth == 1
+        and not (body.delay or body.fade_in)
+    )
+
+
 def numbered_signal_minimum(body: envelfo.LFO | envelfo.Patch) -> float:
     if isinstance(body, envelfo.LFO):
         return _lfo_minimum(body)
@@ -1883,7 +1905,7 @@ CONTROLLER_DEPTHS = {
     'pitch': (-12000, 12000, 'cents', 120000),
     'pan': (-200, 200, 'percent', 200),
     'volume': (-144, 48, 'dB', 6000),
-    'amplitude': (0, 10000, 'percent', 10000),
+    'amplitude': (-10000, 10000, 'percent', 10000),
     'cutoff': (-12000, 12000, 'cents', 1_000_000),
     'cutoff2': (-12000, 12000, 'cents', 1_000_000),
     'resonance': (0, 96, 'dB', 6000),

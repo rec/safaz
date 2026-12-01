@@ -105,6 +105,21 @@ traversal through release. A native live fixture verifies snapshot replay.
 Offset CCs, finite loops, sustain loops, and reverse loops still produce a
 diagnostic when combined with controller bounds.
 
+`sample_sync_response="portable_grid"` imports and exports `sync_beats`
+and `sync_offset` as exact decimal beats from 0 to 32. A zero period
+disables the grid. A positive offset requires a positive period. Eligible
+regions play from a file on an ordinary note-on, with no fixed or random
+start delay and no controller-dependent source window.
+
+The sampler trace uses a predeclared host tempo map and the output sample
+rate. It selects regions at the note and starts each on the first
+`offset + n × period` grid line at or after that note, with the time
+rounded up to a frame. Pending starts wait through stopped transport,
+retain their target through tempo changes, and cancel at a seek or physical
+note-off. Authored events on a deferred start's frame run first. The pinned
+sfizz build has no handler for these opcodes. Pass the map to enge's sampler
+`prepare_trace`. A prepared sampler supplies its output sample rate.
+
 Imported channel maps are identity or the standard mono-to-stereo law.
 Each imported instrument selects `body.pan_law="sfizz"`. Mono `pan` and stereo
 `stereo_balance` positions retain SFZ `pan / 100`; the selected law supplies the
@@ -128,11 +143,22 @@ Pinned sfizz folds pairs onto available stereo outputs.
 The portable profile reports an index outside the configured pairs at its
 source location.
 
-`output_response="sfizz_static_buses"` also imports and exports one static
-`<effect> bus=fx1` identity or `type=gain` stage per selected stereo pair.
-Inherited `effect1` values send a percentage of each slot's post-pan signal.
-`directtomain` independently scales every slot's dry signal on that pair.
-`fx1tomain` and `fx1tomix` sum into the pair's portable stereo return. Pass
+`output_response="sfizz_static_buses"` also imports and exports parallel
+`<effect>` buses `fx1` through `fx256` within each selected stereo pair.
+Each bus supports identity or one explicit `type=gain` or `type=width` stage.
+Explicit effect `width` values from -100 to 100 follow the pinned
+sfizz effect's double percentage normalization and use its constant-power
+lookup coefficients in a static stereo matrix. Omitted effect `width`
+preserves stereo. Export needs a matrix reachable by the pinned lookup and
+selects a canonical percentage when several values produce that matrix.
+The portable lookup uses the qualified binary32 fused rounding. A sfizz build
+with different rounding can select an adjacent table entry at a bin boundary.
+Inherited `effectN` values send a percentage of each slot's post-pan signal
+to the numbered bus. The last inherited or local value wins for each index.
+The last `directtomain` scales every slot's dry signal on that pair.
+The last `fxNtomain` and `fxNtomix` values for each index independently set
+its return gains, including in sections selecting another bus. These gains
+sum into the bus's portable stereo return. Pass
 `effect_routing=imported.effect_routing` to `write` to preserve the original
 Main/Mix split. Without that metadata export fills Main first, up to 100%,
 then uses Mix for any remaining return gain. A send without a declared bus,
@@ -204,6 +230,36 @@ existing file, and passes those facts to the compiler. Its explicit file-reader 
 is 48 kHz stereo output; callers may select another supported output layout/rate.
 It does not generate audio. `safaz.reader` and `safaz.assets` own file acquisition
 and asset inspection.
+
+## Generated sources
+
+`generated_source_response="sfizz_fixed_phase"` models note-on
+`sample=*sine` and `sample=*silence` without a file asset. Fixed sine accepts
+`oscillator_phase` from zero through one cycle, with one wrapping to zero.
+The portable sine starts at the authored phase plus half a cycle, matching
+the pinned negative-going phase-zero waveform. Omitted phase defaults to
+zero and negative random phases remain diagnosed. Use the same profile to
+import and export those sources. Export requires an exact portable phase
+round trip.
+
+`generated_source_response="portable_band_limited"` also imports
+`*tri` and `*triangle`, `*square`, and `*saw`, using phase-zero
+band-limited sources. Export spells both triangle aliases `*triangle`.
+The portable triangle starts at zero and rises toward its peak at a
+quarter cycle. The square is positive in its first half-cycle. The
+centered saw rises through zero and jumps down at a half-cycle.
+Their ideal full-band waveforms have unity peak scale and positive
+fundamentals of `8/π²`, `4/π`, and `2/π`. Renderers limit harmonics using
+the output sample rate and resolved source pitch, including pitch modulation.
+
+Pinned sfizz's signed fundamental ratios relative to `*sine` at 440 Hz
+are about −0.811 for triangle, −1.040 for square, and +0.520 for saw.
+At oscillator quality 1, the pinned saw drops its fourth harmonic as
+pitch crosses the table boundary near 5209.7 Hz. The portable profile
+uses the positive-fundamental, ideal-gain convention above and its own
+resolved-pitch band limiting. Alternate oscillator phases, unison,
+oscillator quality and generated source file bounds remain diagnosed.
+[Pinned generated-waveform reference](../reference_test/test_generated_waveforms_source.py)
 
 ## Local SFZ includes
 
@@ -392,6 +448,12 @@ from −144 to +48 dB becomes a gain multiplier of `10^(depth * signal / 20)`.
 Multiple volume routes multiply with velocity gain and legacy `amplfo_*`.
 A numbered LFO can drive pitch and volume from the same oscillator. Export
 writes the oscillator settings once and preserves both destinations.
+
+With the same waveform profiles, numbered `lfoN_amplitude` can multiply
+signed sample gain using one untimed wave-0 triangle. A depth of 50 percent
+scales the centered triangle to −0.5 through +0.5, including during release.
+Export preserves the oscillator and its amplitude depth. Other bipolar
+waveforms and timed or composite bipolar amplitude retain diagnostics.
 
 `lfo_beat_response="portable_transport"` uses fixed positive `lfoN_beats`
 periods for numbered pitch, volume, pan, cutoff, resonance, and EQ frequency,
@@ -602,7 +664,7 @@ and octaves respectively. Filters and EQ use their existing response
 profiles and combined modulation bounds. `egN_amplitude` multiplies gain
 by the envelope level times its percentage depth. Nonzero amplitude
 depths require nonnegative envelope levels. A zero depth explicitly mutes
-the route's voice. Controller-driven depths and stages remain diagnosed.
+the route's voice. Controller-driven destination depths remain diagnosed.
 
 The sfizz extension `egN_ampeg` replaces the voice amplitude envelope.
 The lowest enabled index wins. The flag accepts on/off and integer
@@ -615,6 +677,22 @@ pedal, and choke release. A flexible envelope keeps its own release under
 fast, normal, and timed choking. Export writes normal choking
 for flexible-envelope victims. A triggering group can still choke
 conventional fast-choke victims immediately.
+
+With `flex_envelope_response="portable_stage_entry"`, an ordinary note-on
+`egN_ampeg` replacement can also use `egN_timeX_onccN` and
+`egN_levelX_onccN` with a shared MIDI channel binding. A segment captures
+its normalized part controls at entry and adds the specified seconds
+and level depths to its authored duration and target. Fixed linear and
+sampled shapes apply to the resulting segment. All control combinations
+must produce nonnegative durations, targets in [0, 1], and a final release
+target of zero. Export writes canonical `_onccN` declarations when the
+envelope and MIDI binding are representable.
+
+The portable clock reads controls at the exact stage boundary. Pinned
+sfizz's fixed stage-entry path can read the callback-start value when a
+CC changes earlier in the same callback. Dynamic refresh
+(`egN_dynamic=1`), other envelope destinations with stage controls, and
+controller bindings outside ordinary 7-bit CCs remain diagnosed.
 
 ## Timed chokes
 
@@ -772,13 +850,14 @@ The portable ramp interpolates the volume curve in dB before converting to
 linear gain. Export preserves representable curves and smoothing times.
 
 `amplitude_cc_response="portable_ramp"` maps sfizz's `amplitude_onccN`
-and `amplitude_ccN` to linear gain. It accepts depths from 0 to 10000 percent
-and uses the same MIDI defaults, controller curves, and part-local smoothing.
-Each route multiplies the other gain terms, including dB volume CC routes.
-An explicit zero depth gives zero gain. `amplitude_stepccN` truncates the
-held levels in percent before conversion to gain. Curves that require negative
-gain retain a source-located diagnostic. Export preserves the effective
-curve and smoothing with the MIDI binding.
+and `amplitude_ccN` to signed linear gain. It accepts depths from −10000
+to 10000 percent and uses the same MIDI defaults, controller curves, and
+part-local smoothing. Each route multiplies the other gain terms, including
+dB volume CC routes. An explicit zero depth gives zero gain.
+`amplitude_stepccN` truncates effective held levels toward zero in percent
+before conversion to gain, for positive depths. Negative depths keep the
+unstepped curve. Export preserves the effective curve and smoothing with the
+MIDI binding.
 
 `pitch_stepccN` and `volume_stepccN` truncate the 128 held MIDI levels toward
 zero to a multiple of the step in cents or dB. As in pinned sfizz, the step
@@ -903,15 +982,23 @@ defaults, and release profiles. Pressure starts at zero for each key and
 can arrive before note-on. The binding enables polyphonic pressure
 explicitly. Export writes both bounds with that binding enabled.
 
-Plain `pitch_oncc129` and `volume_oncc129` drive live pitch and gain from
-the same MIDI 1 channel pressure binding. They use the existing
-`pitch_cc_response="portable_ramp"` and `volume_cc_response="portable_ramp"`
-profiles. At pressure zero the depth contributes zero cents or unity gain.
-At 127 it contributes the full authored depth in cents or decibels. Export
-writes the extended CC129 spellings. Curve, step, and smoothing modifiers
-on CC129 remain diagnosed. Pinned sfizz caches CC130 from the first voice
-requesting it in each render block. This shares pressure across keys, so
-safaz diagnoses CC130 pitch and volume routes.
+Plain `pitch_oncc129`, `volume_oncc129`, `amplitude_oncc129`, and
+`pan_oncc129` use the shared MIDI 1 channel pressure binding. Each uses
+its existing `portable_ramp` profile, including the sample and routing
+requirements of the pan profile. At pressure zero, pitch and pan add zero,
+volume contributes unity gain, and amplitude multiplies by zero. At 127 each
+uses the full authored depth. Export writes the extended CC129 spellings.
+Curve, step, and smoothing modifiers on CC129 remain diagnosed.
+
+`direct_key_pressure_response="portable_step"` admits plain `*_oncc130`
+for the same four targets, with each target's existing `portable_ramp` profile
+and a shared MIDI binding. Ordinary note-on regions start from the latest
+pressure for their part and key, which defaults to zero. Later events update
+all matching voices at the event frame, including release tails. Curve, step,
+and smoothing modifiers remain diagnosed. Export requires the same explicit
+profile. Pinned sfizz caches CC130 from the first voice requesting it in each
+render block and can share that value across keys. The default profile
+diagnoses those routes.
 
 ## Release conditions
 

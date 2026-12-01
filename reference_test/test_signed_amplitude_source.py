@@ -1,0 +1,208 @@
+import subprocess
+from pathlib import Path
+from typing import Literal
+
+import harness
+import numpy as np
+import pytest
+import soundfile
+from enge import sample_instrument
+from enge.live import NativeLiveEngine
+from enge.performance import MidiConverter
+from middy.messages import ControlChange, NoteOff, NoteOn
+from ufor.interface import ScoreReference
+
+from safaz.model import SfzMidiBindingRequest
+from safaz.reader import read
+
+
+@pytest.mark.parametrize('source', ['cc', 'lfo'])
+def test_sfizz_signed_amplitude_multiplies_an_independent_release_level(
+    source: Literal['cc', 'lfo'],
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip(
+            'Signed amplitude qualification requires the pinned sfizz MIDI probe'
+        )
+    folder = reference_paths[3] / f'signed-amplitude-{source}'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 1 / 8), rate, subtype='PCM_16')
+    onset = 512
+    period = 16_384
+    release = onset + 3 * period // 4
+    notes = f'{onset} n 60 127\n{release} f 60 0\n'
+    baseline = _render(probe, folder, 'neutral', '', notes)
+    held = baseline[release - 256, 0]
+    assert held > 0.02
+    assert 0 < baseline[release + period // 2, 0] < held
+
+    if source == 'cc':
+        for name, opcodes, start, end in (
+            ('linear', 'amplitude_oncc1=-50', 0, -0.5),
+            ('reverse', 'amplitude_oncc1=-50 amplitude_curvecc1=2', -0.5, 0),
+            ('bipolar', 'amplitude_oncc1=50 amplitude_curvecc1=1', -0.5, 0.5),
+            ('negative-step', 'amplitude_oncc1=-50 amplitude_stepcc1=25', 0, -0.5),
+        ):
+            for value in (0, 64, 127):
+                audio = _render(
+                    probe,
+                    folder,
+                    f'{name}-{value}',
+                    opcodes,
+                    f'0 c 1 {value}\n' + notes,
+                )
+                factor = start + (end - start) * value / 127
+                np.testing.assert_allclose(
+                    audio, baseline * factor, rtol=0, atol=harness.PCM_ERROR
+                )
+                if factor < -0.1:
+                    assert audio[release + period // 2, 0] < -4 * harness.PCM_ERROR
+    else:
+        audio = _render(
+            probe,
+            folder,
+            'triangle',
+            f'lfo1_freq={rate / period} lfo1_wave=0 lfo1_amplitude=50',
+            notes,
+        )
+        phase = ((np.arange(len(audio)) - onset) % period) / period
+        triangle = 1 - 4 * np.abs((phase + 0.25) % 1 - 0.5)
+        expected = baseline * (0.5 * triangle[:, None])
+        np.testing.assert_allclose(audio, expected, rtol=0, atol=harness.PCM_ERROR)
+        positive = onset + period // 4
+        assert audio[positive, 0] > 4 * harness.PCM_ERROR
+        assert audio[release, 0] < -4 * harness.PCM_ERROR
+        # A later positive lobe retains its sign while the amplitude EG releases.
+        assert audio[release + period // 2, 0] > 4 * harness.PCM_ERROR
+
+
+@pytest.mark.parametrize('source', ['cc', 'cc-ramp', 'lfo'])
+def test_converted_signed_amplitude_survives_release_and_live_restore(
+    source: Literal['cc', 'cc-ramp', 'lfo'], tmp_path: Path
+) -> None:
+    rate = harness.RATE
+    period = 16_384
+    onset = 512
+    release = onset + 3 * period // 4
+    sample = np.full((rate, 1), 0.125)
+    soundfile.write(tmp_path / 'sample.wav', sample, rate, subtype='PCM_16')
+    sfz = tmp_path / 'amplitude.sfz'
+    cc_change = 4096
+    initial_cc = 0 if source == 'cc-ramp' else 64
+    factor: float | np.ndarray
+    if source == 'cc':
+        opcodes = 'amplitude_oncc1=-50'
+        factor = -0.5 * initial_cc / 127
+    elif source == 'cc-ramp':
+        opcodes = 'amplitude_oncc1=50 amplitude_curvecc1=1 amplitude_smoothcc1=10'
+        progress = np.clip((np.arange(rate) - cc_change) / (rate // 100), 0, 1)
+        factor = progress[:, None] - 0.5
+    else:
+        opcodes = f'lfo1_freq={rate / period} lfo1_wave=0 lfo1_amplitude=50'
+        phases = ((np.arange(rate) - onset) % period) / period
+        factor = (0.5 * (1 - 4 * np.abs((phases + 0.25) % 1 - 0.5)))[:, None]
+    baseline: dict[str, np.ndarray] = {}
+    for label, amplitude in (('neutral', ''), ('signed', opcodes)):
+        _write_sfz(sfz, amplitude)
+        imported = read(
+            sfz,
+            amplitude_cc_response='portable_ramp',
+            amplitude_lfo_response='sfizz_waveforms',
+            midi_binding=SfzMidiBindingRequest(
+                instrument=ScoreReference(path='instrument.toml'),
+                part='main',
+                repeated_key_release='oldest',
+            ),
+        )
+        assert imported.complete and imported.instrument and imported.binding, (
+            imported.unimplemented
+        )
+        score = imported.instrument
+        prepared = sample_instrument.prepare(score, {score.assets[0].name: sample})
+        converter = MidiConverter(
+            source='keys', binding=imported.binding, instrument=score
+        )
+        events = [
+            e
+            for tick, message in (
+                (0, ControlChange(channel=1, controller=1, value=initial_cc)),
+                (onset, NoteOn(channel=1, note=60, velocity=127)),
+                (
+                    cc_change,
+                    ControlChange(
+                        channel=1,
+                        controller=1,
+                        value=127 if source == 'cc-ramp' else initial_cc,
+                    ),
+                ),
+                (release, NoteOff(channel=1, note=60, velocity=0)),
+            )
+            for e in converter.feed(message, tick=tick, ordinal=0)
+        ]
+        actions = sample_instrument.prepare_trace(prepared, events, seed=0).actions
+        live = NativeLiveEngine(
+            {'sampler': sample_instrument.PersistentSampler(prepared, voices=1)}, rate
+        )
+        live_audio = np.empty((rate, 2))
+        split = release + 61
+        live.advance_into({'sampler': actions}, [], 0, split, live_audio[:split])
+        saved = live.snapshot()
+        live.advance_into({'sampler': []}, [], split, rate, live_audio[split:])
+        if label == 'signed':
+            live.restore(saved)
+            replay = np.empty_like(live_audio[split:])
+            live.advance_into({'sampler': []}, [], split, rate, replay)
+            np.testing.assert_array_equal(replay, live_audio[split:])
+        for backend, audio in (
+            (
+                'numpy',
+                sample_instrument.OfflineSampler(prepared, 'numpy').advance(
+                    actions, 0, rate
+                ),
+            ),
+            (
+                'native',
+                sample_instrument.OfflineSampler(prepared, 'native').advance(
+                    actions, 0, rate
+                ),
+            ),
+            ('live', live_audio),
+        ):
+            if label == 'neutral':
+                assert audio[release + period // 2, 0] > 4 * harness.PCM_ERROR
+                baseline[backend] = audio
+            else:
+                np.testing.assert_allclose(
+                    audio, baseline[backend] * factor, rtol=0, atol=harness.FLOAT_ERROR
+                )
+            soundfile.write(
+                tmp_path / f'{label}-{backend}.wav', audio, rate, subtype='FLOAT'
+            )
+
+
+def _render(
+    probe: str, folder: Path, name: str, opcodes: str, events_text: str
+) -> np.ndarray:
+    sfz = folder / f'{name}.sfz'
+    _write_sfz(sfz, opcodes)
+    events = folder / f'{name}.txt'
+    events.write_text(events_text)
+    raw = folder / f'{name}.f32'
+    subprocess.run([probe, str(sfz), str(events), str(raw)], check=True, timeout=120)
+    audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+    soundfile.write(raw.with_suffix('.wav'), audio, harness.RATE, subtype='FLOAT')
+    return audio
+
+
+def _write_sfz(path: Path, opcodes: str) -> None:
+    path.write_text(
+        '<control> set_cc7=127\n'
+        '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 pan=-100 '
+        'loop_mode=loop_continuous loop_start=16 loop_end=4095 end=4095 '
+        'ampeg_sustain=40 ampeg_decay=0.1 ampeg_release=0.45 '
+        f'{opcodes}\n'
+    )

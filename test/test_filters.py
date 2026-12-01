@@ -1175,16 +1175,19 @@ def test_numbered_pitch_and_volume_share_wave_and_round_trip_with_legacy_gain() 
     assert restored.instrument.body.slots[0].modulation == slot.modulation
 
 
-@pytest.mark.parametrize('depth', [0, 62.5])
-def test_numbered_linear_amplitude_round_trips_alongside_volume(depth: float) -> None:
+@pytest.mark.parametrize(('wave', 'depth'), [(3, 0), (3, 62.5), (0, 62.5)])
+def test_numbered_linear_amplitude_round_trips_alongside_volume(
+    wave: int, depth: float
+) -> None:
     original = _compile(
         '<region> sample=audio/glass.wav amp_veltrack=0 '
-        f'lfo1_freq=5 lfo1_wave=3 lfo1_amplitude={depth} lfo1_volume=6',
+        f'lfo1_freq=5 lfo1_wave={wave} lfo1_amplitude={depth} lfo1_volume=6',
         amplitude_lfo_response='sfizz_waveforms',
     )
     assert original.complete and original.instrument is not None
     slot = original.instrument.body.slots[0]
-    for signal in (0.0, 0.5, 1.0):
+    signals = (-1.0, -0.5, 0.0, 0.5, 1.0) if wave == 0 else (0.0, 0.5, 1.0)
+    for signal in signals:
         measured = modulation.evaluate(
             slot.modulation, {'numbered-lfo-1': modulation.SourceValue(value=signal)}
         )
@@ -1198,10 +1201,10 @@ def test_numbered_linear_amplitude_round_trips_alongside_volume(depth: float) ->
     assert restored.instrument.body.slots[0].modulation == slot.modulation
 
 
-def test_bipolar_numbered_amplitude_diagnoses_only_the_signed_gain() -> None:
+def test_composite_bipolar_numbered_amplitude_diagnoses_only_the_signed_gain() -> None:
     result = _compile(
         '<region> sample=audio/glass.wav amp_veltrack=0 '
-        'lfo1_freq=5 lfo1_amplitude=25 lfo1_volume=6',
+        'lfo1_freq=5 lfo1_wave2=0 lfo1_amplitude=25 lfo1_volume=6',
         amplitude_lfo_response='sfizz_waveforms',
     )
     assert result.instrument is not None
@@ -1211,7 +1214,7 @@ def test_bipolar_numbered_amplitude_diagnoses_only_the_signed_gain() -> None:
     issue = result.unimplemented[0]
     assert isinstance(issue.location, SfzLocation)
     assert issue.location.opcode == 'lfo1_amplitude'
-    assert 'signed sample gain' in issue.reason
+    assert 'one untimed wave 0 triangle' in issue.reason
 
 
 def test_numbered_cutoff_lfos_round_trip_independent_filters_and_shared_source() -> (

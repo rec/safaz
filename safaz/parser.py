@@ -26,6 +26,7 @@ from .registry import (
     CONTROLLER_CONDITION,
     CONTROLLER_CROSSFADE,
     CONTROLLER_TRIGGER,
+    EFFECT_SEND,
     EQUALIZER_BAND,
     FLEX_ENVELOPE,
     INITIAL_CONTROLLER,
@@ -244,9 +245,11 @@ def _parse(
             regions.append(
                 ParsedRegion(
                     default_path=default_path,
-                    opcodes=[o for o in opcodes if o.opcode != 'effect1'],
+                    opcodes=[o for o in opcodes if not EFFECT_SEND.fullmatch(o.opcode)],
                     line=current_line,
-                    effect_sends=[o for o in opcodes if o.opcode == 'effect1'],
+                    effect_sends=[
+                        o for o in opcodes if EFFECT_SEND.fullmatch(o.opcode)
+                    ],
                 )
             )
 
@@ -358,7 +361,7 @@ def _parse(
                 _add_unimplemented(unimplemented, item, diagnostic_reason(name))
         elif INITIAL_CONTROLLER.fullmatch(name):
             _add_unimplemented(unimplemented, item, 'SFZ set_ccN requires <control>')
-        elif not supported and canonical != 'effect1':
+        elif not supported and not EFFECT_SEND.fullmatch(canonical):
             _add_unimplemented(unimplemented, item, diagnostic_reason(name))
         else:
             if not supported:

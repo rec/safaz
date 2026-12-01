@@ -1,6 +1,8 @@
-"""Convert the bounded sfizz static FX1 routing profile."""
+"""Convert the bounded sfizz static effect-bus routing profile."""
 
-from math import isclose
+import re
+from math import cos, isclose, pi
+from struct import pack, unpack
 
 from ufor import audio_effects
 from ufor.samples.instrument import (
@@ -17,11 +19,13 @@ from .model import (
     InstrumentLocation,
     Opcode,
     ParsedEffect,
+    ParsedOpcode,
     ParsedRegion,
     SfzEffectRouting,
     SfzLocation,
     UnimplementedFeature,
 )
+from .registry import EFFECT_SEND
 from .spatial import valid_stereo_pairs
 
 
@@ -49,43 +53,23 @@ def import_effects[Slot: SampleSlot | GeneratedSampleSlot](
 
     handled: set[tuple[int, int]] = set()
     unhandled_sends: set[tuple[int, int]] = set()
-    buses: dict[int, EffectBus] = {}
+    buses: dict[int, dict[int, EffectBus]] = {}
     direct_gains: dict[int, float] = {}
     splits = []
     for pair, declarations in pairs.items():
-        if len(declarations) != 1 or pair >= len(outputs) // 2:
+        if pair >= len(outputs) // 2:
             continue
-        section = declarations[0]
-        values = {o.opcode: o.value for o in section.opcodes}
-        if (
-            values.keys() - _SECTION_FIELDS
-            or values.get('bus') != 'fx1'
-            or values.get('type') not in (None, 'gain')
-            or ('gain' in values and 'type' not in values)
-        ):
-            continue
-        direct = _bounded(values.get('directtomain', '100'), 0, 100)
-        main = _bounded(values.get('fx1tomain', '0'), 0, 100)
-        mix = _bounded(values.get('fx1tomix', '0'), 0, 100)
-        gain_db = _bounded(values.get('gain', '0'), -144, 48)
-        if direct is None or main is None or mix is None or gain_db is None:
-            continue
-        bus_name = f'sfz-output-{pair}-fx1'
         channels = outputs[2 * pair : 2 * pair + 2]
-        split = SfzEffectRouting(bus=bus_name, main=main / 100, mix=mix / 100)
-        buses[pair] = EffectBus(
-            name=bus_name,
-            input_channels=channels,
-            graph=_gain_graph(owner, gain_db),
-            returns=[
-                ChannelRoute(input=i, output=o, gain=split.main + split.mix)
-                for i, o in zip(('left', 'right'), channels, strict=True)
-            ],
-        )
-        direct_gains[pair] = direct / 100
-        splits.append(split)
-        handled.add((section.line, section.column))
-        handled.update((o.line, o.column) for o in section.opcodes)
+        result = _import_pair(owner, pair, channels, declarations)
+        if result is None:
+            continue
+        direct, indexed, pair_splits = result
+        buses[pair] = indexed
+        direct_gains[pair] = direct
+        splits.extend(pair_splits)
+        for section in declarations:
+            handled.add((section.line, section.column))
+            handled.update((o.line, o.column) for o in section.opcodes)
 
     for index, (slot, region) in enumerate(zip(slots, regions, strict=True)):
         pair = _routed_pair(slot, outputs)
@@ -93,16 +77,27 @@ def import_effects[Slot: SampleSlot | GeneratedSampleSlot](
             unhandled_sends.update((o.line, o.column) for o in region.effect_sends)
             continue
         assert pair is not None
-        bus = buses[pair]
         changes: dict[str, object] = {'direct_gain': direct_gains[pair]}
-        if region.effect_sends:
-            declaration = region.effect_sends[-1]
-            amount = _bounded(declaration.value, 0, 100)
-            if amount is None:
+        declarations_by_index: dict[int, list[ParsedOpcode]] = {}
+        for declaration in region.effect_sends:
+            match = EFFECT_SEND.fullmatch(declaration.opcode)
+            number = _effect_index(match[1]) if match is not None else None
+            if number is None:
                 unhandled_sends.add((declaration.line, declaration.column))
             else:
-                changes['sends'] = [EffectSend(bus=bus.name, gain=amount / 100)]
-                handled.update((o.line, o.column) for o in region.effect_sends)
+                declarations_by_index.setdefault(number, []).append(declaration)
+        sends: list[EffectSend] = []
+        for number, send_declarations in sorted(declarations_by_index.items()):
+            bus = buses[pair].get(number)
+            amount = _bounded(send_declarations[-1].value, 0, 100)
+            locations = {(o.line, o.column) for o in send_declarations}
+            if bus is None or amount is None:
+                unhandled_sends.update(locations)
+            else:
+                sends.append(EffectSend(bus=bus.name, gain=amount / 100))
+                handled.update(locations)
+        if sends:
+            changes['sends'] = sends
         slots[index] = slot.model_copy(update=changes)
 
     handled.difference_update(unhandled_sends)
@@ -113,7 +108,65 @@ def import_effects[Slot: SampleSlot | GeneratedSampleSlot](
         or (issue.location.expanded_line or issue.location.line, issue.location.column)
         not in handled
     ]
-    return list(buses.values()), splits
+    return [b for pair in buses.values() for b in pair.values()], splits
+
+
+def _import_pair(
+    owner: str, pair: int, channels: list[str], declarations: list[ParsedEffect]
+) -> tuple[float, dict[int, EffectBus], list[SfzEffectRouting]] | None:
+    processors: dict[int, audio_effects.Gain | audio_effects.ChannelMatrix] = {}
+    return_text: dict[tuple[int, str], str] = {}
+    numbers: set[int] = set()
+    direct_text = '100'
+    for section in declarations:
+        values = {o.opcode: o.value for o in section.opcodes}
+        direct_text = values.get('directtomain', direct_text)
+        for opcode in section.opcodes:
+            if opcode.opcode in _SECTION_FIELDS:
+                continue
+            match = _RETURN.fullmatch(opcode.opcode)
+            number = _effect_index(match[1]) if match is not None else None
+            if number is None:
+                return None
+            assert match is not None
+            numbers.add(number)
+            return_text[number, match[2]] = opcode.value
+        bus = values.get('bus', 'main')
+        explicit_processor = bool(values.keys() & {'type', 'gain', 'width'})
+        if bus in ('', 'main') and not explicit_processor:
+            continue
+        if not bus.startswith('fx') or (number := _effect_index(bus[2:])) is None:
+            return None
+        numbers.add(number)
+        if explicit_processor:
+            processor = _effect_processor(values)
+            if number in processors or processor is None:
+                return None
+            processors[number] = processor
+    direct = _bounded(direct_text, 0, 100)
+    if direct is None or not numbers:
+        return None
+    indexed: dict[int, EffectBus] = {}
+    splits = []
+    for number in sorted(numbers):
+        main = _bounded(return_text.get((number, 'main'), '0'), 0, 100)
+        mix = _bounded(return_text.get((number, 'mix'), '0'), 0, 100)
+        if main is None or mix is None:
+            return None
+        bus_name = f'sfz-output-{pair}-fx{number}'
+        split = SfzEffectRouting(bus=bus_name, main=main / 100, mix=mix / 100)
+        processor = processors.get(number) or audio_effects.Gain(name='gain', gain_db=0)
+        indexed[number] = EffectBus(
+            name=bus_name,
+            input_channels=channels,
+            graph=_effect_graph(owner, processor),
+            returns=[
+                ChannelRoute(input=i, output=o, gain=split.main + split.mix)
+                for i, o in zip(('left', 'right'), channels, strict=True)
+            ],
+        )
+        splits.append(split)
+    return direct / 100, indexed, splits
 
 
 def export_effects(
@@ -121,7 +174,7 @@ def export_effects(
     routing: list[SfzEffectRouting],
     enabled: bool,
     issues: list[UnimplementedFeature],
-) -> tuple[list[list[str]], dict[str, Opcode]]:
+) -> tuple[list[list[str]], dict[str, list[Opcode]]]:
     if not (score.body.effect_buses or routing) and all(
         s.direct_gain == 1.0 and not s.sends for s in score.body.slots
     ):
@@ -143,8 +196,21 @@ def export_effects(
         if pair is not None:
             dry.setdefault(pair, set()).add(slot.direct_gain)
     bus_pairs = [_bus_pair(b, outputs) for b in score.body.effect_buses]
+    reserved: dict[int, set[int]] = {}
+    authored_numbers: dict[str, int] = {}
+    for bus, pair in zip(score.body.effect_buses, bus_pairs, strict=True):
+        if pair is None:
+            continue
+        prefix = f'sfz-output-{pair}-fx'
+        if bus.name.startswith(prefix):
+            suffix = bus.name.removeprefix(prefix)
+            number = _effect_index(suffix)
+            if number is not None and suffix == str(number):
+                authored_numbers[bus.name] = number
+                reserved.setdefault(pair, set()).add(number)
     sections: list[list[str]] = []
-    bus_for_pair: dict[int, str] = {}
+    addresses: dict[str, tuple[int, int]] = {}
+    exported_pairs: set[int] = set()
     for index, (bus, pair) in enumerate(
         zip(score.body.effect_buses, bus_pairs, strict=True)
     ):
@@ -155,7 +221,7 @@ def export_effects(
                 'SFZ effects require output_response="sfizz_static_buses"',
             )
             continue
-        gain = _static_gain(bus.graph)
+        effect = _effect_opcodes(bus.graph)
         wet = _return_gain(bus)
         matching = [r for r in routing if r.bus == bus.name]
         pair_gains = dry.get(pair, {1.0}) if pair is not None else set()
@@ -163,8 +229,7 @@ def export_effects(
         if (
             not valid_stereo_pairs(outputs)
             or pair is None
-            or bus_pairs.count(pair) != 1
-            or gain is None
+            or effect is None
             or wet is None
             or direct is None
             or not 0 <= direct <= 1
@@ -172,7 +237,7 @@ def export_effects(
             _issue(
                 issues,
                 f'body.effect_buses[{index}]',
-                'SFZ requires one static FX1 bus per pair with a common direct gain',
+                'SFZ effect buses require one output pair and a common direct gain',
             )
             continue
         if len(matching) > 1 or (
@@ -189,25 +254,40 @@ def export_effects(
             continue
         main = matching[0].main if matching else min(wet, 1.0)
         mix = matching[0].mix if matching else wet - main
+        occupied = reserved.setdefault(pair, set())
+        number = authored_numbers.get(bus.name)
+        if number is None:
+            number = next(
+                (n for n in range(1, _MAX_EFFECT_BUS + 1) if n not in occupied), None
+            )
+            if number is None:
+                _issue(
+                    issues,
+                    f'body.effect_buses[{index}]',
+                    'SFZ supports at most 256 effect buses per output pair',
+                )
+                continue
+            occupied.add(number)
         section = [
             '<effect>',
             f'output={pair}',
-            'bus=fx1',
-            f'directtomain={_percent(direct)}',
-            f'fx1tomain={_percent(main)}',
-            f'fx1tomix={_percent(mix)}',
+            f'bus=fx{number}',
         ]
-        if gain:
-            section.extend(['type=gain', f'gain={gain:.15g}'])
+        if pair not in exported_pairs:
+            section.append(f'directtomain={_percent(direct)}')
+            exported_pairs.add(pair)
+        section.extend(
+            [f'fx{number}tomain={_percent(main)}', f'fx{number}tomix={_percent(mix)}']
+        )
+        section.extend(effect)
         sections.append(section)
-        bus_for_pair[pair] = bus.name
+        addresses[bus.name] = (pair, number)
 
-    sends: dict[str, Opcode] = {}
+    sends: dict[str, list[Opcode]] = {}
     for index, (slot, pair) in enumerate(
         zip(score.body.slots, slot_pairs, strict=True)
     ):
-        bus = bus_for_pair.get(pair) if pair is not None else None
-        if slot.direct_gain != 1.0 and bus is None:
+        if slot.direct_gain != 1.0 and pair not in exported_pairs:
             _issue(
                 issues,
                 f'body.slots[{index}].direct_gain',
@@ -215,24 +295,50 @@ def export_effects(
                 'of an exported effect pair',
             )
         if slot.sends:
-            if (
-                len(slot.sends) == 1
-                and slot.sends[0].bus == bus
-                and slot.sends[0].gain <= 1
+            if all(
+                s.bus in addresses and addresses[s.bus][0] == pair and s.gain <= 1
+                for s in slot.sends
             ):
-                sends[slot.name] = Opcode(
-                    name='effect1', value=_percent(slot.sends[0].gain)
-                )
+                sends[slot.name] = [
+                    Opcode(name=f'effect{addresses[s.bus][1]}', value=_percent(s.gain))
+                    for s in sorted(slot.sends, key=lambda send: addresses[send.bus][1])
+                ]
             else:
                 _issue(
                     issues,
                     f'body.slots[{index}].sends',
-                    'SFZ supports a static FX1 send to the slot output pair',
+                    'SFZ supports static sends to effect buses on the slot output pair',
                 )
     return sections, sends
 
 
-def _gain_graph(owner: str, gain_db: float) -> audio_effects.EffectGraph:
+def _effect_processor(
+    values: dict[str, str],
+) -> audio_effects.Gain | audio_effects.ChannelMatrix | None:
+    kind = values.get('type')
+    if kind == 'width' and 'gain' not in values:
+        width = _bounded(values['width'], -100, 100) if 'width' in values else None
+        if width is None and 'width' in values:
+            return None
+        same, cross = _width_coefficients(width)
+        return audio_effects.ChannelMatrix(
+            name='width',
+            input_channels=['left', 'right'],
+            output_channels=['left', 'right'],
+            coefficients=[[same, cross], [cross, same]],
+        )
+    if kind in (None, 'gain') and 'width' not in values:
+        if kind is None and 'gain' in values:
+            return None
+        gain_db = _bounded(values.get('gain', '0'), -144, 48)
+        if gain_db is not None:
+            return audio_effects.Gain(name='gain', gain_db=gain_db)
+    return None
+
+
+def _effect_graph(
+    owner: str, processor: audio_effects.Gain | audio_effects.ChannelMatrix
+) -> audio_effects.EffectGraph:
     return audio_effects.EffectGraph(
         scope=audio_effects.AttachmentScope.instrument,
         owner=owner,
@@ -243,15 +349,15 @@ def _gain_graph(owner: str, gain_db: float) -> audio_effects.EffectGraph:
                 source=audio_effects.MainStream(),
             )
         ],
-        processors=[audio_effects.Gain(name='gain', gain_db=gain_db)],
+        processors=[processor],
         connections=[
             audio_effects.Connection(
-                processor='gain',
+                processor=processor.name,
                 port='input',
                 source=audio_effects.InputSource(input='send'),
             )
         ],
-        output=audio_effects.ProcessorSource(processor='gain'),
+        output=audio_effects.ProcessorSource(processor=processor.name),
         maximum_block_frames=512,
     )
 
@@ -286,7 +392,7 @@ def _return_gain(bus: EffectBus) -> float | None:
     return None
 
 
-def _static_gain(graph: audio_effects.EffectGraph) -> float | None:
+def _effect_opcodes(graph: audio_effects.EffectGraph) -> list[str] | None:
     if (
         len(graph.processors) != 1
         or graph.modulation.parameters
@@ -300,8 +406,71 @@ def _static_gain(graph: audio_effects.EffectGraph) -> float | None:
         and processor.mix == 1
         and -144 <= processor.gain_db <= 48
     ):
-        return processor.gain_db
+        if processor.gain_db:
+            return ['type=gain', f'gain={processor.gain_db:.15g}']
+        return []
+    if isinstance(processor, audio_effects.ChannelMatrix):
+        if (
+            len(graph.inputs) != 1
+            or graph.inputs[0].channels != ['left', 'right']
+            or not isinstance(graph.inputs[0].source, audio_effects.MainStream)
+            or graph.output != audio_effects.ProcessorSource(processor=processor.name)
+            or graph.connections
+            != [
+                audio_effects.Connection(
+                    processor=processor.name,
+                    port='input',
+                    source=audio_effects.InputSource(input=graph.inputs[0].name),
+                )
+            ]
+            or processor.input_channels != ['left', 'right']
+            or processor.output_channels != ['left', 'right']
+        ):
+            return None
+        (same, cross), (other_cross, other_same) = processor.coefficients
+        if (same, cross) != (other_same, other_cross):
+            return None
+        if (same, cross) == _width_coefficients(None):
+            return ['type=width']
+        if (width := _authored_width(same, cross)) is not None:
+            return ['type=width', f'width={width!r}']
     return None
+
+
+def _width_coefficients(width: float | None) -> tuple[float, float]:
+    # Width.cpp omits the normalization for its own default initializer.
+    if width is None:
+        return 1, 0
+    normalized = _float32(_float32(width) / 100)
+    position = _float32(0.5 + normalized * _float32(0.005))
+    return _pan_lookup(_float32(1 - position)), _pan_lookup(position)
+
+
+def _pan_lookup(position: float) -> float:
+    index = int(_float32(position * _PAN_TABLE_END + 0.5))
+    return _float32(cos(index * (pi / (2 * _PAN_TABLE_END))))
+
+
+def _authored_width(same: float, cross: float) -> float | None:
+    # Many percentages address the same table entries. Prefer the endpoints
+    # and center, then choose a deterministic representative in the matching bin.
+    for width in (-100.0, 0.0, 100.0):
+        if _width_coefficients(width) == (same, cross):
+            return width
+    lower, upper = -100.0, 100.0
+    while lower < (width := (lower + upper) / 2) < upper:
+        diag, off_diag = _width_coefficients(width)
+        if (diag, off_diag) == (same, cross):
+            return width
+        if (diag, -off_diag) < (same, -cross):
+            lower = width
+        else:
+            upper = width
+    return None
+
+
+def _float32(value: float) -> float:
+    return unpack('=f', pack('=f', value))[0]
 
 
 def _bounded(text: str, low: float, high: float) -> float | None:
@@ -312,6 +481,14 @@ def _bounded(text: str, low: float, high: float) -> float | None:
     except ValueError:
         return None
     return value if low <= value <= high else None
+
+
+def _effect_index(text: str) -> int | None:
+    digits = text.lstrip('0')
+    if not (0 < len(digits) <= 3 and digits.isascii() and digits.isdecimal()):
+        return None
+    number = int(digits)
+    return number if number <= _MAX_EFFECT_BUS else None
 
 
 def _percent(gain: float) -> str:
@@ -330,8 +507,11 @@ _SECTION_FIELDS = {
     'output',
     'bus',
     'directtomain',
-    'fx1tomain',
-    'fx1tomix',
     'type',
     'gain',
+    'width',
 }
+_RETURN = re.compile(r'fx([0-9]+)to(main|mix)')
+_MAX_EFFECT_BUS = 256
+
+_PAN_TABLE_END = 4094

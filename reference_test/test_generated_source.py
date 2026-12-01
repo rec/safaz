@@ -232,6 +232,65 @@ def test_converted_generated_sources_keep_phase_and_note_release(
     soundfile.write(tmp_path / 'native-live.wav', rendered, rate, subtype='DOUBLE')
 
 
+@pytest.mark.parametrize(
+    ('sample', 'coefficients'),
+    [
+        ('tri', (8 / np.pi**2, 0, -8 / (9 * np.pi**2))),
+        ('square', (4 / np.pi, 0, 4 / (3 * np.pi))),
+        ('saw', (2 / np.pi, -1 / np.pi, 2 / (3 * np.pi))),
+    ],
+)
+def test_portable_generated_source_matches_signed_harmonics_through_conversion(
+    sample: str, coefficients: tuple[float, float, float], tmp_path: Path
+) -> None:
+    rate = harness.RATE
+    sfz = tmp_path / 'instrument.sfz'
+    sfz.write_text(
+        f'<region> sample=*{sample} key=69 amp_veltrack=0 pan=-100 volume=-24 '
+        'ampeg_release=0.02\n'
+    )
+    imported = read(sfz, generated_source_response='portable_band_limited')
+    assert imported.complete and imported.instrument is not None, imported.unimplemented
+    prepared = prepare(imported.instrument, {})
+    onset, release, split = 512, 16_384, 6147
+    events = [
+        Trigger(
+            tick=onset, ordinal=0, part='main', trigger_id='note', key=69, pitch_hz=440
+        ),
+        Release(tick=release, ordinal=0, part='main', trigger_id='note'),
+    ]
+    actions = prepare_trace(prepared, events, seed=0).actions
+    numpy_audio = OfflineSampler(prepared, 'numpy').advance(actions, 0, rate)
+    native_audio = OfflineSampler(prepared, 'native').advance(actions, 0, rate)
+    live = NativeLiveEngine({'sampler': PersistentSampler(prepared, voices=1)}, rate)
+    live_audio = np.empty_like(native_audio)
+    head = [a for a in actions if a.tick < split]
+    tail = [a for a in actions if a.tick >= split]
+    live.advance_into({'sampler': head}, [], 0, split, live_audio[:split])
+    saved = live.snapshot()
+    live.advance_into({'sampler': tail}, [], split, rate, live_audio[split:])
+    live.restore(saved)
+    replay = np.empty_like(live_audio[split:])
+    live.advance_into({'sampler': tail}, [], split, rate, replay)
+    np.testing.assert_array_equal(replay, live_audio[split:])
+
+    frames = np.arange(2400, 14400)
+    phase = 2 * np.pi * 440 * frames / rate
+    basis = np.sin(np.arange(1, 4)[:, None] * phase)
+    gain = 10 ** ((-24 + 3) / 20)
+    for backend, rendered in (
+        ('numpy', numpy_audio),
+        ('native', native_audio),
+        ('native-live', live_audio),
+    ):
+        measured = 2 * basis @ rendered[onset + frames, 0] / (len(frames) * gain)
+        np.testing.assert_allclose(measured, coefficients, rtol=0, atol=1e-6)
+        np.testing.assert_allclose(rendered, numpy_audio, rtol=0, atol=5e-12)
+        assert np.max(np.abs(rendered[release : release + 100, 0])) > 0.01
+        assert np.max(np.abs(rendered[release + 3000 :])) < harness.PCM_ERROR
+        soundfile.write(tmp_path / f'{backend}.wav', rendered, rate, subtype='DOUBLE')
+
+
 GENERATED_SFZ = (
     '<control> set_cc7=127\n'
     '<global> amp_veltrack=0 volume=-24 pitch_keycenter=69 ampeg_release=0.02\n'

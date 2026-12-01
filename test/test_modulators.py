@@ -28,6 +28,7 @@ def compile_modulation(
     volume_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     amplitude_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     pan_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    direct_key_pressure: Literal['diagnose', 'portable_step'] = 'diagnose',
     pan_lfo: Literal['diagnose', 'sfizz_waveforms', 'portable_seeded'] = 'diagnose',
     flex_envelope: Literal['diagnose', 'portable_linear'] = 'diagnose',
 ) -> SfzCompileResult:
@@ -58,6 +59,7 @@ def compile_modulation(
         volume_cc_response=volume_cc,
         amplitude_cc_response=amplitude_cc,
         pan_cc_response=pan_cc,
+        direct_key_pressure_response=direct_key_pressure,
         pan_lfo_response=pan_lfo,
         flex_envelope_response=flex_envelope,
         midi_binding=SfzMidiBindingRequest(
@@ -256,9 +258,15 @@ def test_direct_channel_pressure_round_trips_pitch_and_volume_with_ordinary_cc()
     [
         ('pitch_oncc129', False, 'shared MIDI channel binding'),
         ('volume_oncc129', False, 'shared MIDI channel binding'),
+        ('amplitude_oncc129', False, 'shared MIDI channel binding'),
+        ('pan_oncc129', False, 'shared MIDI channel binding'),
         ('pitch_oncc130', True, 'first requesting voice'),
         ('volume_oncc130', True, 'first requesting voice'),
-        ('volume_curvecc129', True, 'plain pitch or volume depth'),
+        ('amplitude_oncc130', True, 'first requesting voice'),
+        ('pan_oncc130', True, 'first requesting voice'),
+        ('volume_curvecc129', True, 'plain volume depth'),
+        ('amplitude_smoothcc129', True, 'plain amplitude depth'),
+        ('pan_stepcc129', True, 'plain pan depth'),
     ],
 )
 def test_direct_pressure_diagnostics_keep_the_authored_opcode_location(
@@ -269,6 +277,8 @@ def test_direct_pressure_diagnostics_keep_the_authored_opcode_location(
         midi=midi,
         pitch_cc='portable_ramp',
         volume_cc='portable_ramp',
+        amplitude_cc='portable_ramp',
+        pan_cc='portable_ramp',
     )
     assert result.instrument is not None
     (issue,) = result.unimplemented
@@ -276,6 +286,83 @@ def test_direct_pressure_diagnostics_keep_the_authored_opcode_location(
     assert issue.location.opcode == opcode
     assert reason in issue.reason
     assert result.instrument.body.slots[0].modulation.routes == []
+
+
+@pytest.mark.parametrize(
+    ('target', 'depth'),
+    [('pitch', 1200), ('volume', 6), ('amplitude', -50), ('pan', 200)],
+)
+def test_direct_key_pressure_round_trips_only_with_explicit_profile(
+    target: str, depth: int
+) -> None:
+    options = dict(
+        midi=True,
+        direct_key_pressure='portable_step',
+        pitch_cc='portable_ramp',
+        volume_cc='portable_ramp',
+        amplitude_cc='portable_ramp',
+        pan_cc='portable_ramp',
+    )
+    imported = compile_modulation(f'{target}_oncc130={depth} amp_veltrack=0', **options)
+    assert imported.complete and imported.instrument and imported.binding, (
+        imported.unimplemented
+    )
+    assert imported.binding.body.midi[0].polyphonic_pressure
+    assert imported.instrument.body.settings.key_pressure_control == 'key-pressure'
+    (slot,) = imported.instrument.body.slots
+    (source,) = slot.modulation.sources
+    assert source.scope == 'trigger'
+    (binding,) = slot.bindings
+    assert binding == processing.ControlBinding(
+        name=source.name, control='key-pressure', smoothing=Fraction(0)
+    )
+    declined = exporter.write(imported.instrument, midi_binding=imported.binding)
+    assert not declined.complete
+    assert f'{target}_oncc130=' not in declined.contents
+    exported = exporter.write(
+        imported.instrument,
+        midi_binding=imported.binding,
+        direct_key_pressure_response='portable_step',
+    )
+    assert exported.complete, exported.unimplemented
+    assert f'{target}_oncc130={depth}' in exported.contents
+    restored = compile_modulation(exported.contents, document=True, **options)
+    assert restored.complete and restored.instrument and restored.binding, (
+        restored.unimplemented
+    )
+    assert restored.binding.body == imported.binding.body
+    assert restored.instrument.body.slots[0].bindings == slot.bindings
+    assert restored.instrument.body.slots[0].modulation == slot.modulation
+
+
+@pytest.mark.parametrize(
+    ('opcode', 'extra', 'midi', 'pitch_profile', 'reason'),
+    [
+        ('pitch_oncc130', '', False, 'portable_ramp', 'shared MIDI channel binding'),
+        ('pitch_oncc130', '', True, 'diagnose', 'pitch_cc_response'),
+        ('pitch_oncc130', 'trigger=release', True, 'portable_ramp', 'ordinary note-on'),
+        ('pitch_curvecc130', '', True, 'portable_ramp', 'plain pitch depth'),
+        ('pitch_stepcc130', '', True, 'portable_ramp', 'plain pitch depth'),
+        ('pitch_smoothcc130', '', True, 'portable_ramp', 'plain pitch depth'),
+    ],
+)
+def test_key_pressure_requires_a_bound_plain_note_on_route(
+    opcode: str,
+    extra: str,
+    midi: bool,
+    pitch_profile: Literal['diagnose', 'portable_ramp'],
+    reason: str,
+) -> None:
+    result = compile_modulation(
+        f'{opcode}=6 amp_veltrack=0 {extra}',
+        midi=midi,
+        direct_key_pressure='portable_step',
+        pitch_cc=pitch_profile,
+    )
+    (issue,) = result.unimplemented
+    assert isinstance(issue.location, SfzLocation)
+    assert issue.location.opcode == opcode
+    assert reason in issue.reason
 
 
 @pytest.mark.parametrize('volume_depth,expected_db', [(12, 2.5), (-12, -384 / 127)])
@@ -321,6 +408,7 @@ def test_controller_steps_quantize_held_levels_and_preserve_the_effective_curve(
     ('amplitude', 'gain'),
     [
         ('amplitude_cc1=125', 1.25),
+        ('amplitude_oncc1=-50', -0.5),
         ('amplitude_oncc1=0', 0),
         ('amplitude_curvecc1=0', 0),
     ],
@@ -437,15 +525,96 @@ def test_numbered_pan_sample_hold_round_trips_with_the_seeded_profile() -> None:
     assert restored_slot.envelfos == original_slot.envelfos
 
 
-def test_amplitude_cc_diagnoses_a_curve_that_requires_signed_sample_gain() -> None:
+@pytest.mark.parametrize(
+    ('amplitude', 'start', 'end', 'smooth'),
+    [
+        (
+            'amplitude_oncc1=50 amplitude_curvecc1=1',
+            -0.5,
+            0.5,
+            0,
+        ),
+        (
+            'amplitude_oncc1=-50 amplitude_curvecc1=2',
+            -0.5,
+            0,
+            0,
+        ),
+        (
+            'amplitude_oncc1=-50 amplitude_stepcc1=25 amplitude_smoothcc1=10',
+            0,
+            -0.5,
+            10,
+        ),
+    ],
+)
+def test_signed_amplitude_cc_curves_and_smoothing_round_trip(
+    amplitude: str, start: float, end: float, smooth: int
+) -> None:
     imported = compile_modulation(
-        'amplitude_oncc1=100 amplitude_curvecc1=1',
+        f'{amplitude} amp_veltrack=0',
         midi=True,
         amplitude_cc='portable_ramp',
     )
-    assert [(d.location.opcode, d.reason) for d in imported.unimplemented] == [
-        ('amplitude_curvecc1', 'SFZ amplitude CC curve requires signed sample gain'),
-    ]
+    assert imported.complete and imported.instrument is not None, imported.unimplemented
+    slot = imported.instrument.body.slots[0]
+    (route,) = slot.modulation.routes
+    assert [p.amount for p in route.points] == [start, end]
+    assert slot.bindings[0].smoothing == Fraction(smooth, 1000)
+    exported = exporter.write(imported.instrument, midi_binding=imported.binding)
+    assert exported.complete, exported.unimplemented
+    restored = compile_modulation(
+        exported.contents, document=True, midi=True, amplitude_cc='portable_ramp'
+    )
+    assert restored.complete and restored.instrument is not None, restored.unimplemented
+    assert restored.instrument.body.slots[0].modulation == slot.modulation
+    assert restored.instrument.body.slots[0].bindings == slot.bindings
+
+
+def test_signed_amplitude_cc_retains_a_stepped_custom_curve() -> None:
+    original = compile_modulation(
+        '<curve> curve_index=7 v000=-1 v064=0.25 v127=1\n'
+        '<region> sample=a.wav amp_veltrack=0 loop_mode=no_loop '
+        'amplitude_oncc1=50 amplitude_curvecc1=7 amplitude_stepcc1=20',
+        document=True,
+        midi=True,
+        amplitude_cc='portable_ramp',
+    )
+    assert original.complete and original.instrument is not None, original.unimplemented
+    slot = original.instrument.body.slots[0]
+    (route,) = slot.modulation.routes
+    assert [route.points[i].amount for i in (0, 64, 127)] == [-0.4, 0, 0.4]
+    exported = exporter.write(original.instrument, midi_binding=original.binding)
+    assert exported.complete, exported.unimplemented
+    restored = compile_modulation(
+        exported.contents, document=True, midi=True, amplitude_cc='portable_ramp'
+    )
+    assert restored.complete and restored.instrument is not None, restored.unimplemented
+    assert restored.instrument.body.slots[0].modulation == slot.modulation
+
+
+def test_two_negative_amplitude_cc_factors_retain_the_positive_product() -> None:
+    imported = compile_modulation(
+        'amplitude_oncc1=-200 amplitude_oncc2=-300 amp_veltrack=0',
+        midi=True,
+        amplitude_cc='portable_ramp',
+    )
+    assert imported.complete and imported.instrument is not None, imported.unimplemented
+    slot = imported.instrument.body.slots[0]
+    (parameter,) = slot.modulation.parameters
+    assert (parameter.minimum, parameter.maximum, parameter.default) == (-3, 6, 1)
+    (resolved,) = modulation.evaluate(
+        slot.modulation,
+        {s.name: modulation.SourceValue(value=1) for s in slot.modulation.sources},
+    )
+    assert resolved.value == 6
+    exported = exporter.write(imported.instrument, midi_binding=imported.binding)
+    assert exported.complete, exported.unimplemented
+    restored = compile_modulation(
+        exported.contents, document=True, midi=True, amplitude_cc='portable_ramp'
+    )
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[0].modulation == slot.modulation
 
 
 def test_sparse_pitch_cc_curves_keep_sfizz_indexing_and_round_trip() -> None:

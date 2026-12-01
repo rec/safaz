@@ -1,4 +1,4 @@
-"""Fixed stages for numbered SFZ envelopes."""
+"""Fixed and CC-captured stages for numbered SFZ envelopes."""
 
 from bisect import bisect_left
 from fractions import Fraction
@@ -19,10 +19,13 @@ from .registry import (
     FLEX_ENVELOPE,
     FLEX_ENVELOPE_DESTINATIONS,
     FLEX_ENVELOPE_FIELDS,
+    FLEX_STAGE_CC,
     NUMBERED_EQ_FIELDS,
 )
 
-FlexEnvelopeResponse = Literal['diagnose', 'portable_linear', 'portable_sampled']
+FlexEnvelopeResponse = Literal[
+    'diagnose', 'portable_linear', 'portable_sampled', 'portable_stage_entry'
+]
 
 
 def flex_envelopes(
@@ -31,6 +34,8 @@ def flex_envelopes(
     ordinary_attack: bool,
     pan_target: str | None,
     unimplemented: list[UnimplementedFeature],
+    *,
+    midi_available: bool,
 ) -> tuple[
     envelfo.Envelope | None,
     dict[str, envelfo.Envelope],
@@ -58,6 +63,44 @@ def flex_envelopes(
             )
         replaces_amplitude = not ampeg_selected and flag is True and 1 <= number <= 4
         ampeg_selected |= replaces_amplitude
+        stage_ccs = {n: d for n, d in group.items() if FLEX_STAGE_CC.fullmatch(n)}
+        if stage_ccs:
+            dynamic = group.get('dynamic')
+            if response != 'portable_stage_entry':
+                reason = (
+                    'SFZ stage controls require '
+                    'flex_envelope_response="portable_stage_entry"'
+                )
+            elif dynamic is not None and _flag(dynamic.value) is not False:
+                reason = 'SFZ stage-entry controls require egN_dynamic=0'
+                _add_unimplemented(unimplemented, dynamic, reason)
+            elif (
+                not ordinary_attack
+                or not replaces_amplitude
+                or group.keys() & set(FLEX_ENVELOPE_DESTINATIONS)
+            ):
+                reason = (
+                    'SFZ stage controls require ordinary note-on '
+                    'amplitude replacement only'
+                )
+            elif not midi_available:
+                reason = (
+                    'SFZ stage controls require a shared MIDI channel binding request'
+                )
+            else:
+                controlled = _stage_entry_envelope(
+                    {n: d.value for n, d in group.items()}
+                )
+                if controlled is not None:
+                    amplitude = controlled
+                    continue
+                reason = (
+                    'SFZ stage controls require standard 7-bit CCs, finite stage '
+                    'durations and unipolar targets, with release ending at zero'
+                )
+            for declaration in stage_ccs.values():
+                _add_unimplemented(unimplemented, declaration, reason)
+            continue
         if not replaces_amplitude and (
             not group
             or (
@@ -85,14 +128,14 @@ def flex_envelopes(
         elif (
             body := _fixed_envelope(
                 {n: d.value for n, d in group.items()},
-                sampled=response == 'portable_sampled',
+                sampled=response != 'portable_linear',
             )
         ) is None:
             reason = (
                 'SFZ flexible envelope requires fixed stages ending at zero and '
                 'a resolvable shape in [-100, 100] under '
                 'flex_envelope_response="portable_sampled"'
-                if response == 'portable_sampled'
+                if response != 'portable_linear'
                 else 'SFZ flexible envelope requires fixed linear stages ending at zero'
             )
         if reason is not None:
@@ -262,7 +305,9 @@ def flex_envelope_export(
     return values, binding.reference
 
 
-def flex_envelope_values(body: envelfo.Envelope, index: str) -> dict[str, str] | None:
+def flex_envelope_values(
+    body: envelfo.Envelope, index: str, controllers: dict[str, int] | None = None
+) -> dict[str, str] | None:
     if not body.release or len(body.segments) + len(body.release) > 8:
         return None
     prefix = f'eg{index}'
@@ -280,8 +325,34 @@ def flex_envelope_values(body: envelfo.Envelope, index: str) -> dict[str, str] |
             if shape is None:
                 return None
             values[f'{prefix}_shape{point}'] = repr(shape)
+    if body.stage_controls:
+        if controllers is None:
+            return None
+        for control in body.stage_controls:
+            point = control.segment_index
+            if control.phase == 'release':
+                point += len(body.segments)
+            for lane, depths in (
+                ('time', control.duration_depths),
+                ('level', control.target_depths),
+            ):
+                if any(not 0 <= controllers.get(n, -1) <= 127 for n in depths):
+                    return None
+                for name in sorted(depths, key=controllers.__getitem__):
+                    depth = depths[name]
+                    text = (
+                        _decimal(depth) if isinstance(depth, Fraction) else repr(depth)
+                    )
+                    if text is None:
+                        return None
+                    values[f'{prefix}_{lane}{point}_oncc{controllers[name]}'] = text
     canonical = {n.removeprefix(f'{prefix}_'): v for n, v in values.items()}
-    if _fixed_envelope(canonical, sampled=True) != body:
+    rebuilt = (
+        _stage_entry_envelope(canonical, {v: k for k, v in controllers.items()})
+        if body.stage_controls and controllers is not None
+        else _fixed_envelope(canonical, sampled=True)
+    )
+    if rebuilt != body:
         return None
     return values
 
@@ -379,6 +450,56 @@ def _fixed_envelope(
         release=stages[sustain + 1 :],
         polarity=Polarity.bipolar if min(levels) < 0 else Polarity.unipolar,
     )
+
+
+def _stage_entry_envelope(
+    values: dict[str, str], control_names: dict[int, str] | None = None
+) -> envelfo.Envelope | None:
+    fixed: dict[str, str] = {}
+    durations: dict[int, dict[str, Fraction]] = {}
+    targets: dict[int, dict[str, float]] = {}
+    try:
+        for name, value in values.items():
+            if (match := FLEX_STAGE_CC.fullmatch(name)) is None:
+                fixed[name] = value
+                continue
+            lane, point, number = match[1], int(match[2]), int(match[3])
+            if point > 7 or number > 127:
+                return None
+            control = (
+                control_names[number]
+                if control_names is not None
+                else ('sustain' if number == 64 else f'cc-{number}')
+            )
+            fixed.setdefault(f'{lane}{point}', '0')
+            if lane == 'time':
+                duration = Fraction(value)
+                if not -100 <= duration <= 100:
+                    return None
+                durations.setdefault(point, {})[control] = duration
+            else:
+                target = float(value)
+                if not -1 <= target <= 1:
+                    return None
+                targets.setdefault(point, {})[control] = target
+        fixed_body = _fixed_envelope(fixed, sampled=True)
+        if fixed_body is None or fixed_body.polarity != Polarity.unipolar:
+            return None
+        onset_count = len(fixed_body.segments)
+        captured = [
+            envelfo.EnvelopeStageControls(
+                phase='on' if p < onset_count else 'release',
+                segment_index=p if p < onset_count else p - onset_count,
+                duration_depths=durations.get(p, {}),
+                target_depths=targets.get(p, {}),
+            )
+            for p in sorted(durations.keys() | targets.keys())
+        ]
+        return envelfo.Envelope.model_validate(
+            fixed_body.model_dump() | {'stage_controls': captured}
+        )
+    except (ValueError, ZeroDivisionError, OverflowError):
+        return None
 
 
 def _f32(value: float) -> float:

@@ -10,7 +10,7 @@ Numeric `polyphony` imports as a group-scoped voice pool using oldest-immediate 
 
 `off_time` preserves a conventional release when its duration matches `ampeg_release`. The explicit `timed_choke_response="portable_fade"` profile round-trips positive durations as linear fades. `timed_choke_response="portable_captured"` maps timed and fast chokes to captured amplitude releases with the victim envelope minimum and tail. Flexible amplitude envelopes keep their authored release.
 
-`generated_source_response="sfizz_fixed_phase"` imports and exports `sample=*sine` and `sample=*silence` on note-on regions. Fixed phase-zero sine uses the pinned wavetable polarity. Generated slots participate in note release and chokes without a file asset. Other waveforms, oscillator phases and file traversal remain diagnosed.
+`generated_source_response="sfizz_fixed_phase"` imports and exports `sample=*sine` and `sample=*silence` on note-on regions. Fixed sine phase accepts zero through one cycle with the pinned half-cycle offset. `generated_source_response="portable_band_limited"` also maps `*tri`/`*triangle`, `*square`, and `*saw` to portable phase-zero band-limited waves. Export spells the triangle `*triangle`. Generated slots participate in note release and chokes without a file asset. Other waveforms, random phase and file traversal remain diagnosed.
 
 Static two-pole `lpf_2p`, `hpf_2p`, `bpf_2p`, and `brf_2p` filters require `filter_response="sfizz_rbj"` to accept the verified sfizz static response. Without that choice, the filter is omitted with a diagnostic. `fil_type`/`cutoff`/`resonance` and their second-filter counterparts map to ordered native filters with Q = 10^(resonance/20). `fil_keytrack`/`fil_keycenter` and their second-filter counterparts map exact integer-key cutoff ratios over each region's playable keys. Tracking is 0-1200 cents per key, with center key 60 by default. `fil_veltrack`/`fil2_veltrack` map exact continuous exponential velocity ratios from -9600 to 9600 cents. Export recognizes exact keyboard and velocity routes on either filter. Keyboard and velocity ratios multiply; an out-of-range combination retains only the static filter. Controller and release-trigger velocity tracking remain diagnosed. Unverified tracking and tracked cutoff outside the verified range retain the static filter with a diagnostic. Declared filters without cutoff, explicit zero, unsupported types, other modulation, and cutoff outside the unclamped native/output-rate bounds remain diagnosed. Accepted static responses use native `filter_order=after_amplitude` to match the sfizz voice pipeline. Export writes up to two supported static filters in this order. Static peaking and shelf EQ require `eq_response="sfizz_rbj"`. Up to three ordered bands use digital octave-bandwidth correction and run after the amplitude envelope and resonant filters. Frequency and gain can latch from velocity. With `eq_cc_response="portable_ramp"` and a MIDI binding, CCs add live frequency, gain, and width within the combined EQ bounds. Export preserves effective curves and smoothing. Numbered LFOs can drive the same destinations with `eq_lfo_response="sfizz_waveforms"` or `"portable_seeded"`. With `flex_envelope_response="portable_linear"`, fixed envelope stages can drive EQ, both filters, pitch, volume, pan, and nonnegative amplitude. With `flex_envelope_response="portable_sampled"`, `egN_shapeX` additionally uses the 128 sampled-power knots for that stage. The sfizz extension `egN_ampeg` can replace the voice amplitude envelope for note, pedal, and choke release. Controller-driven depths and envelope modifiers remain diagnosed. Export recovers representable widths at the same rate. Basic first-filter LFOs additionally require `filter_lfo_response="sfizz_parabolic"` or `"sfizz_triangle"`. Fixed frequency and signed depth use a voice-local waveform starting at zero rising after its delay. Fade scales the signal before cutoff exponentiation. Nonordinary triggers remain diagnosed. Combined cutoff modulation outside bounds retains only the static filter. Export recognizes the verified first-filter waveforms, including delay and fade. First-filter envelopes additionally require `filter_envelope_response="portable_exponential"`: fixed DAHDSR/start and signed depth use captured exponential approaches and terminal fades. The convention uses continuous crossings, rather than sfizz sample/block threshold observation. Combined modulation must stay within cutoff bounds. Only ordinary note-on triggers are supported. Export writes the bounded first-filter envelope if it can recreate the native shape at the same rate, including combinations with supported tracking. Richer modifiers and other cutoff modulation remain diagnosed.
 
@@ -50,11 +50,11 @@ Live CC crossfades require a shared MIDI binding, explicit 7-bit endpoints, `xf_
 
 Static stereo `width` and `position` use the mathematical sfizz pan law. Input pan precedes width mixing and output position follows it. Export verifies the reconstructed channel matrix.
 
-Plain `pitch_oncc129` and `volume_oncc129` use the shared MIDI channel pressure binding with the existing pitch and volume portable ramp profiles. Pinned sfizz shares a requesting voice’s key pressure across the render block for generic CC130; safaz diagnoses those routes.
+Plain `pitch_oncc129`, `volume_oncc129`, `amplitude_oncc129`, and `pan_oncc129` use the shared MIDI channel pressure binding with their existing portable ramp profiles. With `direct_key_pressure_response="portable_step"`, the equivalent plain CC130 opcodes follow timed MIDI key pressure for each note-on voice and its release tail. The same choice enables export. Pinned sfizz can share one key’s value across a render block, so the default diagnoses CC130.
 
 `output_response="stereo_pairs"` imports and exports dry mono and stereo regions over the caller’s ordered stereo pairs. Static pan, width and position are represented by routes to the selected pair.
 With `pan_cc_response="portable_ramp"`, mono pan CCs and stereo balance CCs act within the selected pair. Stereo balance requires identity width and zero output position.
-`output_response="sfizz_static_buses"` adds one `<effect> bus=fx1` identity or static `type=gain` per pair, with inherited `effect1` sends and independent `directtomain`, `fx1tomain` and `fx1tomix` gains.
+`output_response="sfizz_static_buses"` adds parallel identity, static `type=gain` or `type=width` buses `fx1` through `fx256` per pair, with inherited `effectN` sends and independent `directtomain`, `fxNtomain` and `fxNtomix` gains.
 
 `variation_response="portable_seeded"` accepts bounded random gain, pitch, offset and delay in ordinary note-on regions. It preserves the variation ranges using independent, deterministic native draws. Export with the same profile preserves representable distributions. Unsafe offsets, ambiguous delays and seed portability retain diagnostics.
 
@@ -67,6 +67,8 @@ With `pan_cc_response="portable_ramp"`, mono pan CCs and stereo balance CCs act 
 `sample_end_response="portable_hold"` round-trips a held final frame and fast release for eligible conventional one-shots and finite repeats.
 
 `sample_window_response="portable_onset"` imports and exports controller-dependent offset and end on note-on regions with a shared MIDI binding. Unlooped backward traversal uses `sfizz_stream`. Empty unlooped windows apply their choke rules without starting a voice. End-only depths preserve eligible forward continuous loops.
+
+`sample_sync_response="portable_grid"` round-trips `sync_beats` and `sync_offset` on file-backed note-on regions without start delays or controller-dependent source windows. Playback requires a predeclared host clock.
 
 | Kind | Name | Version | Classification |
 | --- | --- | --- | --- |
@@ -497,8 +499,8 @@ With `pan_cc_response="portable_ramp"`, mono pan CCs and stereo balance CCs act 
 | Opcode | `sw_previous` | SFZ v1 | supported |
 | Opcode | `sw_up` | SFZ v1 | supported |
 | Opcode | `sw_vel` | SFZ v1 | controller_binding |
-| Opcode | `sync_beats` | SFZ v1 | new_model |
-| Opcode | `sync_offset` | SFZ v1 | new_model |
+| Opcode | `sync_beats` | SFZ v1 | ambiguous |
+| Opcode | `sync_offset` | SFZ v1 | ambiguous |
 | Opcode | `tdfir_dry` | SFZ v2 | new_model |
 | Opcode | `tdfir_gain` | SFZ v2 | new_model |
 | Opcode | `tdfir_impulse` | SFZ v2 | new_model |

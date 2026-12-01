@@ -32,6 +32,7 @@ from .parser import PreprocessorResponse, parse, sample_paths
 from .release import (
     SampleCountResponse,
     SampleEndResponse,
+    SampleSyncResponse,
     SampleWindowResponse,
     TimedChokeResponse,
 )
@@ -76,6 +77,7 @@ def read(
     reverse_coordinates: Literal['source_frames', 'sfizz_stream'] = 'source_frames',
     sample_end_response: SampleEndResponse = 'source_exhaustion',
     sample_count_response: SampleCountResponse = 'portable_one_shot',
+    sample_sync_response: SampleSyncResponse = 'diagnose',
     generated_source_response: GeneratedSourceResponse = 'diagnose',
     sample_window_response: SampleWindowResponse = 'diagnose',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
@@ -85,6 +87,7 @@ def read(
     pan_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     filter_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
+    direct_key_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
     eq_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     midi_binding: SfzMidiBindingRequest | None = None,
 ) -> SfzCompileResult:
@@ -148,6 +151,7 @@ def read(
         reverse_coordinates=reverse_coordinates,
         sample_end_response=sample_end_response,
         sample_count_response=sample_count_response,
+        sample_sync_response=sample_sync_response,
         generated_source_response=generated_source_response,
         sample_window_response=sample_window_response,
         cc_crossfade_response=cc_crossfade_response,
@@ -157,6 +161,7 @@ def read(
         pan_cc_response=pan_cc_response,
         filter_cc_response=filter_cc_response,
         filter_pressure_response=filter_pressure_response,
+        direct_key_pressure_response=direct_key_pressure_response,
         eq_cc_response=eq_cc_response,
         midi_binding=midi_binding,
     )

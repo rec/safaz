@@ -17,6 +17,7 @@ from ufor.assets import (
 )
 from ufor.control import Scope
 from ufor.interface import AudioBinding, EventType, Input, Output, PerformanceBinding
+from ufor.number import bounded_number
 from ufor.performance_binding import (
     MidiController,
     MidiPerformanceInput,
@@ -34,7 +35,13 @@ from ufor.samples.instrument import (
     Slot,
 )
 from ufor.samples.metadata import AudioMetadata
-from ufor.samples.source import GeneratedSource, SilenceSource, SineSource
+from ufor.samples.onset import OnsetGrid
+from ufor.samples.source import (
+    BandLimitedSource,
+    GeneratedSource,
+    SilenceSource,
+    SineSource,
+)
 from ufor.samples.variation import Variation
 from ufor.samples.window import SourceWindowControls
 from ufor.streams import AudioType
@@ -52,7 +59,11 @@ from .filters import (
     eq_velocity_in_range,
 )
 from .flex_envelope import FlexEnvelopeResponse, flex_envelopes
-from .generated import SFIZZ_SINE_PHASE, GeneratedSourceResponse
+from .generated import (
+    BAND_LIMITED_SOURCE_WAVES,
+    GeneratedSourceResponse,
+    shift_sine_phase,
+)
 from .loop_crossfade import DEFAULT_CROSSFADE_SECONDS, pre_entry_crossfade_frames
 from .model import (
     ParsedOpcode,
@@ -87,6 +98,7 @@ from .modulators import (
     lfo_rate_modulation,
     numbered_lfo_route,
     numbered_lfos,
+    numbered_signal_minimum,
     numbered_source_extent,
     selected_wave,
     stepped_bend_points,
@@ -109,7 +121,10 @@ from .registry import (
     CONTROLLER_CONDITION,
     CONTROLLER_CROSSFADE,
     CONTROLLER_TRIGGER,
+    DIRECT_PRESSURE_TARGETS,
     EQUALIZER_BAND,
+    FLEX_ENVELOPE,
+    FLEX_STAGE_CC,
     INITIAL_CONTROLLER,
     NUMBERED_EQ_FIELDS,
     OPCODE_ALIASES,
@@ -119,8 +134,10 @@ from .registry import (
 )
 from .release import (
     FAST_RELEASE_TIME_CONSTANT,
+    MAX_SAMPLE_SYNC_BEATS,
     SampleCountResponse,
     SampleEndResponse,
+    SampleSyncResponse,
     SampleWindowResponse,
     TimedChokeResponse,
     can_hold_sample_end,
@@ -175,6 +192,7 @@ def compile_instrument(
     reverse_coordinates: Literal['source_frames', 'sfizz_stream'] = 'source_frames',
     sample_end_response: SampleEndResponse = 'source_exhaustion',
     sample_count_response: SampleCountResponse = 'portable_one_shot',
+    sample_sync_response: SampleSyncResponse = 'diagnose',
     generated_source_response: GeneratedSourceResponse = 'diagnose',
     sample_window_response: SampleWindowResponse = 'diagnose',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
@@ -184,6 +202,7 @@ def compile_instrument(
     pan_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     filter_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
+    direct_key_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
     eq_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     midi_binding: SfzMidiBindingRequest | None = None,
 ) -> SfzCompileResult:
@@ -226,6 +245,7 @@ def compile_instrument(
         'diagnose',
         'portable_linear',
         'portable_sampled',
+        'portable_stage_entry',
     ):
         raise ValueError(
             f'Unknown SFZ flexible envelope response: {flex_envelope_response}'
@@ -274,7 +294,13 @@ def compile_instrument(
         'sfizz_repeat',
     ):
         raise ValueError(f'Unknown SFZ sample count response: {sample_count_response}')
-    if generated_source_response not in ('diagnose', 'sfizz_fixed_phase'):
+    if sample_sync_response not in ('diagnose', 'portable_grid'):
+        raise ValueError(f'Unknown SFZ sample sync response: {sample_sync_response}')
+    if generated_source_response not in (
+        'diagnose',
+        'sfizz_fixed_phase',
+        'portable_band_limited',
+    ):
         raise ValueError(
             f'Unknown SFZ generated source response: {generated_source_response}'
         )
@@ -297,6 +323,10 @@ def compile_instrument(
     if filter_pressure_response not in ('diagnose', 'portable_step'):
         raise ValueError(
             f'Unknown SFZ filter pressure response: {filter_pressure_response}'
+        )
+    if direct_key_pressure_response not in ('diagnose', 'portable_step'):
+        raise ValueError(
+            f'Unknown SFZ direct key pressure response: {direct_key_pressure_response}'
         )
     if eq_cc_response not in ('diagnose', 'portable_ramp'):
         raise ValueError(f'Unknown SFZ EQ CC response: {eq_cc_response}')
@@ -387,6 +417,15 @@ def compile_instrument(
             for d in r.opcodes
             if (m := SAMPLE_WINDOW_CC.fullmatch(d.opcode)) and int(m[2]) <= 127
         )
+    if flex_envelope_response == 'portable_stage_entry':
+        sfizz_cc_numbers.update(
+            int(cc[3])
+            for r in source.regions
+            for d in r.opcodes
+            if (envelope := FLEX_ENVELOPE.fullmatch(d.opcode))
+            and (cc := FLEX_STAGE_CC.fullmatch(envelope[2]))
+            and int(cc[3]) <= 127
+        )
     controller_numbers.update(sfizz_cc_numbers)
     release_history_triggers: set[str] = set()
     if release_key_response == 'sfizz_live':
@@ -464,11 +503,13 @@ def compile_instrument(
                 reverse_coordinates == 'sfizz_stream',
                 sample_end_response == 'portable_hold',
                 sample_count_response,
+                sample_sync_response,
                 generated_source_response,
                 sample_window_response,
                 cc_crossfade_response,
                 live_cc_responses,
                 filter_pressure_response,
+                direct_key_pressure_response,
                 custom_curves,
             )
         ) is not None:
@@ -1108,11 +1149,13 @@ def _slot(
     sfizz_reverse_coordinates: bool,
     hold_sample_end: bool,
     sample_count_response: SampleCountResponse,
+    sample_sync_response: SampleSyncResponse,
     generated_source_response: GeneratedSourceResponse,
     sample_window_response: SampleWindowResponse,
     cc_crossfade_response: CcCrossfadeResponse,
     live_cc_responses: dict[str, Literal['diagnose', 'portable_ramp']],
     filter_pressure_response: Literal['diagnose', 'portable_step'],
+    direct_key_pressure_response: Literal['diagnose', 'portable_step'],
     custom_curves: dict[int, list[float] | None],
 ) -> tuple[Slot, playback.Slice | None, tuple[str, selection.Choke] | None] | None:
     control_trigger = None
@@ -1205,7 +1248,7 @@ def _slot(
         highest_key=high_key,
         reference_pitch_hz=(
             440.0 * 2 ** ((pitch_keycenter - 69) / 12)
-            if tracking or isinstance(generated, SineSource)
+            if tracking or isinstance(generated, (SineSource, BandLimitedSource))
             else None
         ),
         minimum_velocity=_velocity(values.get('lovel', '1'), 'lovel'),
@@ -1552,6 +1595,9 @@ def _slot(
             pan_target = 'pan'
         elif source_channels == 2 and width == 1 and position == 0:
             pan_target = 'stereo_balance'
+    ordinary_attack = (
+        control_trigger is None and values.get('trigger', 'attack') == 'attack'
+    )
     controller_routes = _continuous_cc(
         region.opcodes,
         midi_available,
@@ -1560,6 +1606,8 @@ def _slot(
         {f.name for f in filters},
         pan_target,
         unimplemented,
+        key_pressure_enabled=direct_key_pressure_response == 'portable_step',
+        ordinary_attack=ordinary_attack,
     )
     for number, suffix, control in (
         (1, 'chanaft', 'channel-pressure'),
@@ -1609,9 +1657,6 @@ def _slot(
                     processing.ControlBinding(name=name, control=control),
                 )
             )
-    ordinary_attack = (
-        control_trigger is None and values.get('trigger', 'attack') == 'attack'
-    )
     rate_controls = lfo_rate_controls(
         region.opcodes, lfo_rate_response, midi_available, output_rate, unimplemented
     )
@@ -1668,6 +1713,7 @@ def _slot(
         ordinary_attack,
         pan_target,
         unimplemented,
+        midi_available=midi_available,
     )
     eq_modulators.extend(
         (d, r) for d, r in flex_routes if r.target.name.startswith('eq-')
@@ -2159,7 +2205,17 @@ def _slot(
                 continue
             _, depth = setting
             gain_modulated |= field != 'pitch'
-            carrier = numbered_lfo_route(source, field, depth, extent)
+            carrier = numbered_lfo_route(
+                source,
+                field,
+                depth,
+                extent,
+                signed_amplitude=(
+                    field == 'amplitude'
+                    and depth != 0
+                    and numbered_signal_minimum(oscillator) < 0
+                ),
+            )
             if live := numbered_depths.get(carrier.name):
                 scale, definition, control_bindings = live
                 carrier = numbered_lfo_route(source, field, scale, extent)
@@ -2370,6 +2426,21 @@ def _slot(
                     release_time_constant_seconds=release_time_constant,
                 ),
             )
+    if ('sync_beats' in declarations or 'sync_offset' in declarations) and (
+        grid := _sample_onset_grid(
+            declarations,
+            sample_sync_response,
+            ordinary_attack and generated is None,
+            bool(
+                slot_playback.start_delay_seconds
+                or _number(values.get('delay', '0'), 'delay')
+                or _number(values.get('delay_random', '0'), 'delay_random')
+            ),
+            'source_window' in kwargs,
+            unimplemented,
+        )
+    ) is not None:
+        kwargs['onset_grid'] = grid
     slot_type = SampleSlot if generated is None else GeneratedSampleSlot
     return slot_type.model_validate(kwargs), sample_slice, victim
 
@@ -2382,6 +2453,15 @@ def _generated_source(
     issues: list[UnimplementedFeature],
 ) -> GeneratedSource | None:
     sample = values['sample']
+    waveform = BAND_LIMITED_SOURCE_WAVES.get(sample)
+    if waveform is not None and response != 'portable_band_limited':
+        _add_unimplemented(
+            issues,
+            declarations['sample'],
+            'Generated SFZ waveform requires '
+            'generated_source_response="portable_band_limited"',
+        )
+        return None
     if response == 'diagnose':
         _add_unimplemented(
             issues,
@@ -2390,11 +2470,16 @@ def _generated_source(
             'generated_source_response="sfizz_fixed_phase"',
         )
         return None
-    if sample not in ('*sine', '*silence'):
+    if waveform is None and sample not in ('*sine', '*silence'):
         _add_unimplemented(
             issues,
             declarations['sample'],
-            'Generated source profile supports *sine and *silence',
+            'Generated source profile supports *sine and *silence'
+            if response == 'sfizz_fixed_phase'
+            else (
+                'Generated source profile supports *sine, *silence, '
+                '*triangle, *square, and *saw'
+            ),
         )
         return None
     if control_triggered or values.get('trigger', 'attack') != 'attack':
@@ -2404,13 +2489,20 @@ def _generated_source(
             'Generated SFZ sources require a note-on region',
         )
         return None
-    if (phase := declarations.get('oscillator_phase')) is not None and _number(
-        phase.value, 'oscillator_phase'
-    ) != 0:
-        _add_unimplemented(
-            issues, phase, 'Generated source profile requires oscillator_phase=0'
-        )
-        return None
+    phase_cycles = 0.0
+    if (phase := declarations.get('oscillator_phase')) is not None:
+        phase_cycles = _number(phase.value, 'oscillator_phase')
+        if sample == '*sine':
+            if not 0 <= phase_cycles <= 1:
+                _add_unimplemented(
+                    issues, phase, 'Fixed SFZ sine phase must be between 0 and 1 cycles'
+                )
+                return None
+        elif phase_cycles != 0:
+            _add_unimplemented(
+                issues, phase, 'Generated source profile requires oscillator_phase=0'
+            )
+            return None
     incompatible = [
         d
         for name, d in declarations.items()
@@ -2438,8 +2530,78 @@ def _generated_source(
             )
         return None
     if sample == '*sine':
-        return SineSource(phase_cycles=SFIZZ_SINE_PHASE)
+        return SineSource(phase_cycles=shift_sine_phase(phase_cycles % 1))
+    if waveform is not None:
+        return BandLimitedSource(waveform=waveform, phase_cycles=0)
     return SilenceSource()
+
+
+def _sample_onset_grid(
+    declarations: dict[str, ParsedOpcode],
+    response: SampleSyncResponse,
+    file_attack: bool,
+    delayed: bool,
+    windowed: bool,
+    issues: list[UnimplementedFeature],
+) -> OnsetGrid | None:
+    period = declarations.get('sync_beats')
+    offset = declarations.get('sync_offset')
+    if period is None and offset is None:
+        return None
+    if response == 'diagnose':
+        for opcode in (period, offset):
+            if opcode is not None:
+                _add_unimplemented(
+                    issues,
+                    opcode,
+                    'SFZ sample sync requires sample_sync_response="portable_grid"',
+                )
+        return None
+    beats = []
+    for opcode in (period, offset):
+        if opcode is None:
+            beats.append(Fraction(0))
+            continue
+        try:
+            decimal = Decimal(opcode.value)
+            if (
+                not decimal.is_finite()
+                or not 0 <= decimal <= MAX_SAMPLE_SYNC_BEATS
+                or (decimal and decimal.adjusted() < -19)
+            ):
+                raise ValueError
+            value = Fraction(decimal)
+            bounded_number(value)
+        except (InvalidOperation, ValueError):
+            _add_unimplemented(
+                issues,
+                opcode,
+                'SFZ sample sync requires exact decimal beats in the range [0, 32]',
+            )
+        else:
+            beats.append(value)
+    if len(beats) != 2:
+        return None
+    period_beats, offset_beats = beats
+    reason = None
+    if not period_beats:
+        if offset is not None and offset_beats:
+            _add_unimplemented(
+                issues, offset, 'SFZ sync_offset requires positive sync_beats'
+            )
+        return None
+    if not file_attack:
+        reason = 'SFZ sample sync requires a file-backed ordinary note-on region'
+    elif delayed:
+        reason = 'SFZ sample sync requires zero fixed and randomized start delay'
+    elif windowed:
+        reason = 'SFZ sample sync cannot capture controller-dependent source windows'
+    if reason is not None:
+        for opcode in (period, offset):
+            if opcode is not None:
+                _add_unimplemented(issues, opcode, reason)
+        return None
+    return OnsetGrid(period_beats=period_beats, offset_beats=offset_beats)
 
 
 def _start_delay(
@@ -3564,6 +3726,9 @@ def _continuous_cc(
     filters: set[str],
     pan_target: str | None,
     unimplemented: list[UnimplementedFeature],
+    *,
+    key_pressure_enabled: bool,
+    ordinary_attack: bool,
 ) -> list[tuple[ParsedOpcode, modulation.Route, processing.ControlBinding]]:
     groups: dict[tuple[str, int], dict[str, ParsedOpcode]] = {}
     for declaration in declarations:
@@ -3575,8 +3740,9 @@ def _continuous_cc(
             ] = declaration
     result: list[tuple[ParsedOpcode, modulation.Route, processing.ControlBinding]] = []
     for (target, number), group in sorted(groups.items()):
-        direct_pressure = target in ('pitch', 'volume')
+        direct_pressure = target in DIRECT_PRESSURE_TARGETS
         channel_pressure = direct_pressure and number == CHANNEL_PRESSURE_CC
+        key_pressure = direct_pressure and number == POLYPHONIC_PRESSURE_CC
         ratio = CONTROLLER_RATIOS.get(target)
         amplitude = target == 'amplitude'
         pan = target == 'pan'
@@ -3601,10 +3767,12 @@ def _continuous_cc(
         except ValueError:
             curve = smooth = -1
         reason = None
-        if direct_pressure and number == POLYPHONIC_PRESSURE_CC:
+        if key_pressure and not key_pressure_enabled:
             reason = (
                 'Pinned sfizz CC130 shares pressure from the first requesting voice '
-                'across the render block'
+                'across the render block. Use '
+                'direct_key_pressure_response="portable_step" for event-timed '
+                'key pressure'
             )
         elif responses[target] == 'diagnose':
             profile = 'eq' if eq else 'filter' if filter_name else target
@@ -3616,10 +3784,14 @@ def _continuous_cc(
             )
         elif not midi_available:
             reason = f'SFZ {target} CC requires a shared MIDI channel binding request'
-        elif not channel_pressure and not 0 <= number <= 127:
+        elif key_pressure and not ordinary_attack:
+            reason = 'SFZ portable CC130 requires an ordinary note-on region'
+        elif not (channel_pressure or key_pressure or 0 <= number <= 127):
             reason = f'SFZ {target} CC requires a standard 7-bit MIDI controller'
         elif channel_pressure and group.keys() - {'oncc'}:
-            reason = 'SFZ channel pressure CC129 requires a plain pitch or volume depth'
+            reason = f'SFZ channel pressure CC129 requires a plain {target} depth'
+        elif key_pressure and (group.keys() - {'oncc'} or 0 in custom_curves):
+            reason = f'SFZ key pressure CC130 requires a plain {target} depth'
         elif pan and pan_target is None:
             reason = (
                 'SFZ pan CC requires mono or canonical left/right stereo to one '
@@ -3656,13 +3828,6 @@ def _continuous_cc(
             step=step,
             percent=amplitude or pan,
         )
-        if amplitude and any(p.amount < 0 for p in points):
-            _add_unimplemented(
-                unimplemented,
-                group.get('curvecc', declaration),
-                'SFZ amplitude CC curve requires signed sample gain',
-            )
-            continue
         name = f'{target}-cc-{number}'
         if eq is not None:
             address = modulation.Target(
@@ -3706,6 +3871,8 @@ def _continuous_cc(
                     name=name,
                     control='channel-pressure'
                     if channel_pressure
+                    else 'key-pressure'
+                    if key_pressure
                     else 'sustain'
                     if number == 64
                     else f'cc-{number}',

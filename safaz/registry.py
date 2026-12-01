@@ -11,6 +11,7 @@ from typing import Literal
 LfoControlInput = int | Literal['chanaft', 'polyaft']
 CHANNEL_PRESSURE_CC = 129
 POLYPHONIC_PRESSURE_CC = 130
+DIRECT_PRESSURE_TARGETS = ('pitch', 'volume', 'amplitude', 'pan')
 
 
 class Support(StrEnum):
@@ -147,7 +148,11 @@ def _flex_envelope_option(name: str) -> bool:
         field = match[2]
     else:
         return False
-    return field == 'ampeg' or field in FLEX_ENVELOPE_FIELDS
+    return (
+        field in ('ampeg', 'time0_onccN', 'level0_onccN')
+        or field in FLEX_ENVELOPE_FIELDS
+        or FLEX_STAGE_CC.fullmatch(field) is not None
+    )
 
 
 def diagnostic_reason(name: str, *, header: bool = False) -> str:
@@ -172,7 +177,7 @@ def diagnostic_reason(name: str, *, header: bool = False) -> str:
     category = opcode_support(name)[2] or ''
     if category.startswith('Performance Parameters/Filter'):
         return 'SFZ filter behavior has no implemented conversion'
-    if category == 'Effects':
+    if category == 'Effects' or EFFECT_SEND.fullmatch(name):
         return 'SFZ effect requires a native effects routing model'
     if category == 'Wavetable Oscillator':
         return 'SFZ oscillator requires a synthesis-source model'
@@ -226,9 +231,13 @@ def support_table() -> str:
         '',
         '`generated_source_response="sfizz_fixed_phase"` imports and exports '
         '`sample=*sine` and `sample=*silence` on note-on regions. Fixed '
-        'phase-zero sine uses the pinned wavetable polarity. Generated slots '
-        'participate in note release and chokes without a file asset. Other '
-        'waveforms, oscillator phases and file traversal remain diagnosed.',
+        'sine phase accepts zero through one cycle with the pinned half-cycle offset. '
+        '`generated_source_response="portable_band_limited"` also maps '
+        '`*tri`/`*triangle`, `*square`, and `*saw` to portable phase-zero '
+        'band-limited waves. Export spells the triangle `*triangle`. '
+        'Generated slots participate in note release and chokes without a '
+        'file asset. Other waveforms, random phase and file traversal '
+        'remain diagnosed.',
         '',
         'Static two-pole `lpf_2p`, `hpf_2p`, `bpf_2p`, and `brf_2p` filters '
         'require `filter_response="sfizz_rbj"` to accept the verified sfizz '
@@ -418,11 +427,13 @@ def support_table() -> str:
         'law. Input pan precedes width mixing and output position follows it. '
         'Export verifies the reconstructed channel matrix.',
         '',
-        'Plain `pitch_oncc129` and `volume_oncc129` use the shared MIDI '
-        'channel pressure binding with the existing pitch and volume '
-        'portable ramp profiles. Pinned sfizz shares a requesting voice’s '
-        'key pressure across the render block for generic CC130; safaz '
-        'diagnoses those routes.',
+        'Plain `pitch_oncc129`, `volume_oncc129`, `amplitude_oncc129`, and '
+        '`pan_oncc129` use the shared MIDI channel pressure binding with '
+        'their existing portable ramp profiles. With '
+        '`direct_key_pressure_response="portable_step"`, the equivalent plain CC130 '
+        'opcodes follow timed MIDI key pressure for each note-on voice and its '
+        'release tail. The same choice enables export. Pinned sfizz can share one '
+        'key’s value across a render block, so the default diagnoses CC130.',
         '',
         '`output_response="stereo_pairs"` imports and exports dry mono and stereo '
         'regions over the caller’s ordered stereo pairs. Static pan, width and '
@@ -430,9 +441,10 @@ def support_table() -> str:
         'With `pan_cc_response="portable_ramp"`, mono pan CCs and stereo '
         'balance CCs act within the selected pair. Stereo balance requires '
         'identity width and zero output position.',
-        '`output_response="sfizz_static_buses"` adds one `<effect> bus=fx1` '
-        'identity or static `type=gain` per pair, with inherited `effect1` sends '
-        'and independent `directtomain`, `fx1tomain` and `fx1tomix` gains.',
+        '`output_response="sfizz_static_buses"` adds parallel identity, static '
+        '`type=gain` or `type=width` buses `fx1` through `fx256` per pair, with '
+        'inherited `effectN` sends and independent `directtomain`, `fxNtomain` '
+        'and `fxNtomix` gains.',
         '',
         '`variation_response="portable_seeded"` accepts bounded random gain, '
         'pitch, offset and delay in ordinary note-on regions. It preserves '
@@ -461,6 +473,11 @@ def support_table() -> str:
         'MIDI binding. Unlooped backward traversal uses `sfizz_stream`. Empty '
         'unlooped windows apply their choke rules without starting a voice. '
         'End-only depths preserve eligible forward continuous loops.',
+        '',
+        '`sample_sync_response="portable_grid"` round-trips `sync_beats` and '
+        '`sync_offset` on file-backed note-on regions without start delays or '
+        'controller-dependent source windows. Playback requires a predeclared '
+        'host clock.',
         '',
         '| Kind | Name | Version | Classification |',
         '| --- | --- | --- | --- |',
@@ -496,6 +513,8 @@ STANDARD_HEADERS = {
     'sample': 'SFZ v2',
 }
 PARSABLE_OPCODES = {
+    'sync_beats',
+    'sync_offset',
     'bend_up',
     'bend_down',
     'bend_step',
@@ -657,6 +676,8 @@ ASSET_OPCODES = {
     'md5',
 }
 AMBIGUOUS_OPCODES = {
+    'sync_beats',
+    'sync_offset',
     'note_polyphony',
     'note_selfmask',
     'off_time',
@@ -730,6 +751,7 @@ CONTINUOUS_CC = re.compile(
     r'(oncc|cc|curvecc|smoothcc|stepcc)(\d+)'
 )
 SAMPLE_WINDOW_CC = re.compile(r'(offset|end)_(?:oncc|cc)(\d+)')
+EFFECT_SEND = re.compile(r'effect([0-9]+)')
 CONTINUOUS_CC_ALIASES = {
     'tune': 'pitch',
     'gain': 'volume',
@@ -738,6 +760,7 @@ CONTINUOUS_CC_ALIASES = {
 }
 INITIAL_CONTROLLER = re.compile(r'set_cc(\d+)')
 FLEX_ENVELOPE = re.compile(r'eg(\d+)_(\w+)')
+FLEX_STAGE_CC = re.compile(r'(time|level)(\d)_oncc(\d+)')
 EQUALIZER_BAND = re.compile(r'eq(\d+|N)_(freq|bw|gain|type|vel(?:2|to)(?:freq|gain))')
 STANDARD_OPCODES: dict[str, tuple[str, str]] = {
     '#define': ('SFZ v2', 'Instrument Settings'),

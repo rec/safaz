@@ -1,7 +1,7 @@
 from textwrap import dedent
 
 import pytest
-from ufor.audio_effects import Gain
+from ufor.audio_effects import ChannelMatrix, Gain
 from ufor.samples.instrument import GeneratedSampleSlot, SampleSlot
 from ufor.samples.metadata import AudioMetadata
 from ufor.time import Rate, Timebase
@@ -63,13 +63,116 @@ def test_static_buses_round_trip_return_split_and_inherited_sends() -> None:
     assert not exporter.write(score, output_response='stereo_pairs').complete
 
 
+def test_parallel_effects_round_trip_by_output_and_numeric_index() -> None:
+    imported = compile_effects(
+        dedent("""
+        <effect> output=0 output=1 bus=fx1 directtomain=91
+            fx1tomain=95 fx1tomix=25 fx2tomain=70 fx2tomix=96
+        <effect> output=1 bus=fx1 bus=fx2 type=gain gain=-6
+            fx01tomain=35 fx1tomain=40 fx2tomix=15 directtomain=30
+        <effect> output=1 fx256tomix=60
+        <global> sample=source.wav
+        <region> key=60 output=0
+        <group> output=1 effect1=40 effect2=35
+        <region> key=61
+        <region> key=62 effect2=65 effect02=0 effect256=10
+        """)
+    )
+    assert imported.complete and (score := imported.instrument) is not None, (
+        imported.unimplemented
+    )
+    names = [f'sfz-output-1-fx{n}' for n in (1, 2, 256)]
+    assert [b.name for b in score.body.effect_buses] == names
+    assert [(r.main, r.mix) for r in imported.effect_routing] == [
+        (0.4, 0.25),
+        (0.7, 0.15),
+        (0, 0.6),
+    ]
+    assert [b.graph.processors[0] for b in score.body.effect_buses] == [
+        Gain(name='gain', gain_db=0),
+        Gain(name='gain', gain_db=-6),
+        Gain(name='gain', gain_db=0),
+    ]
+    assert [s.direct_gain for s in score.body.slots] == [1, 0.3, 0.3]
+    assert [[(e.bus, e.gain) for e in s.sends] for s in score.body.slots] == [
+        [],
+        [(names[0], 0.4), (names[1], 0.35)],
+        [(names[0], 0.4), (names[1], 0), (names[2], 0.1)],
+    ]
+    written = exporter.write(
+        score, output_response=PROFILE, effect_routing=imported.effect_routing
+    )
+    assert written.complete, written.unimplemented
+    assert written.contents.count('directtomain=30') == 1
+    assert 'bus=fx256\nfx256tomain=0\nfx256tomix=60' in written.contents
+    assert 'effect2=0\neffect256=10' in written.contents
+    restored = compile_effects(written.contents)
+    assert restored.complete and restored.instrument is not None, restored.unimplemented
+    assert restored.instrument.body.effect_buses == score.body.effect_buses
+    assert restored.effect_routing == imported.effect_routing
+    assert [s.sends for s in restored.instrument.body.slots] == [
+        s.sends for s in score.body.slots
+    ]
+
+
+@pytest.mark.parametrize(
+    'authored', ['', ' width=-100', ' width=0', ' width=37.5', ' width=100']
+)
+def test_static_width_effect_round_trips_its_channel_matrix(authored: str) -> None:
+    imported = compile_effects(
+        f'<effect> bus=fx1 type=width fx1tomix=50{authored}\n'
+        '<region> sample=source.wav output=0 effect1=75'
+    )
+    assert imported.complete and (score := imported.instrument) is not None
+    matrix = score.body.effect_buses[0].graph.processors[0]
+    assert isinstance(matrix, ChannelMatrix)
+    written = exporter.write(
+        score, output_response=PROFILE, effect_routing=imported.effect_routing
+    )
+    assert written.complete
+    assert 'type=width' in written.contents
+    assert ('\nwidth=' in written.contents) == bool(authored)
+    restored = compile_effects(written.contents)
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.effect_buses == score.body.effect_buses
+    assert restored.effect_routing == imported.effect_routing
+
+
+def test_static_width_effect_rejects_noncanonical_channel_matrix() -> None:
+    imported = compile_effects(
+        '<effect> bus=fx1 type=width fx1tomix=50 width=37.5\n'
+        '<region> sample=source.wav effect1=75'
+    )
+    assert imported.complete and (score := imported.instrument) is not None
+    bus = score.body.effect_buses[0]
+    matrix = bus.graph.processors[0]
+    changed = matrix.model_copy(update={'coefficients': [[0.5, 0.5], [0.5, 0.5]]})
+    graph = bus.graph.model_copy(update={'processors': [changed]})
+    body = score.body.model_copy(
+        update={'effect_buses': [bus.model_copy(update={'graph': graph})]}
+    )
+    written = exporter.write(
+        score.model_copy(update={'body': body}), output_response=PROFILE
+    )
+    assert not written.complete
+    assert InstrumentLocation(path='body.effect_buses[0]') in [
+        d.location for d in written.unimplemented
+    ]
+    assert '<effect>' not in written.contents
+
+
 @pytest.mark.parametrize(
     'effect',
     [
         '<effect> bus=fx1 type=fverb fx1tomain=50',
         '<effect> bus=fx1 type=gain gain_oncc1=6 fx1tomain=50',
+        '<effect> bus=fx1 type=width width_oncc1=30 fx1tomain=50',
+        '<effect> bus=fx1 type=width width=101 fx1tomain=50',
         '<effect> bus=fx1 fx1tomain=101',
         '<effect> bus=fx1 fx1tomain=50\n<effect> bus=main type=gain gain=-6',
+        '<effect> bus=fx1 type=gain gain=6 fx1tomain=50\n'
+        '<effect> bus=fx1 type=gain gain=-6',
+        '<effect> bus=fx257 fx257tomain=50',
     ],
 )
 def test_unqualified_effect_sections_retain_included_source_diagnostics(

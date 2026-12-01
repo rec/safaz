@@ -1,10 +1,18 @@
 import subprocess
 from pathlib import Path
+from typing import Literal
 
 import harness
 import numpy as np
 import pytest
 import soundfile
+from enge import sample_instrument
+from enge.live import NativeLiveEngine
+from ufor.events import ControlChange, PerformanceEvent, Release, Trigger
+from ufor.interface import ScoreReference
+
+from safaz.model import SfzMidiBindingRequest
+from safaz.reader import read
 
 
 @pytest.mark.parametrize('dynamic', [False, True], ids=['stage-entry', 'dynamic'])
@@ -104,6 +112,116 @@ def test_sfizz_flexible_stage_entry_reads_the_callback_start_control(
         np.testing.assert_allclose(
             audio[onset + 911 : onset + 913], [0.5, 0.75], rtol=0, atol=2e-5
         )
+
+
+def test_portable_flexible_envelope_captures_same_frame_stage_controls(
+    backend: Literal['numpy', 'native'], tmp_path: Path
+) -> None:
+    rate = harness.RATE
+    amplitude = 1 / 8
+    sample = tmp_path / 'constant.wav'
+    soundfile.write(sample, np.full(rate, amplitude), rate, subtype='PCM_16')
+    sfz = tmp_path / 'instrument.sfz'
+    sfz.write_text(
+        '<region> sample=constant.wav loop_mode=no_loop key=60 pitch_keytrack=0 '
+        'amp_veltrack=0 pan=-100 eg1_ampeg=1 eg1_sustain=1 '
+        'eg1_time0=0.0625 eg1_level0=0.25 '
+        'eg1_time1=0.03125 eg1_time1_oncc2=0.03125 '
+        'eg1_level1=0.5 eg1_level1_oncc1=0.25 '
+        'eg1_time2=0.0625 eg1_time2_oncc3=0.0625 eg1_level2=0\n'
+    )
+    compiled = read(
+        sfz,
+        flex_envelope_response='portable_stage_entry',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert compiled.complete and compiled.instrument is not None, compiled.unimplemented
+    document = compiled.instrument
+    decoded = soundfile.read(sample, always_2d=True)[0]
+    prepared = sample_instrument.prepare(document, {document.assets[0].name: decoded})
+
+    onset = 512
+    first_duration = rate // 16
+    entry = onset + first_duration
+    held = entry + rate // 16
+    release = held + 1537
+    release_duration = rate // 8
+    split = release + 901
+    events: list[PerformanceEvent] = [
+        Trigger(tick=onset, ordinal=0, part='main', trigger_id='note', key=60),
+        *(
+            ControlChange(
+                tick=t, ordinal=o, part='main', scope='part', control=f'cc-{c}', value=v
+            )
+            for t, o, c, v in (
+                (entry, 0, 1, 1),
+                (entry, 1, 2, 1),
+                (entry + 321, 0, 1, 0),
+                (entry + 321, 1, 2, 0),
+                (held + 701, 0, 1, 64 / 127),
+                (release, 0, 3, 1),
+                (release + 321, 0, 3, 0),
+            )
+        ),
+        Release(tick=release, ordinal=1, part='main', trigger_id='note'),
+    ]
+    events.sort(key=lambda e: (e.tick, e.ordinal))
+    actions = sample_instrument.prepare_trace(document.body, events, seed=0).actions
+    expected = np.zeros((rate, 2))
+    # Portable playback sees controls on the entry frame, including release.
+    # Subsequent controls affect future stages and leave the captured stage intact.
+    levels = expected[:, 0]
+    levels[onset:entry] = 0.25 * np.arange(first_duration) / first_duration
+    levels[entry:held] = 0.25 + 0.5 * np.arange(held - entry) / (held - entry)
+    levels[held:release] = 0.75
+    levels[release : release + release_duration] = 0.75 * (
+        1 - np.arange(release_duration) / release_duration
+    )
+    expected *= amplitude * 10 ** (3 / 20)
+    soundfile.write(tmp_path / 'expected.wav', expected, rate, subtype='FLOAT')
+
+    sampler = sample_instrument.OfflineSampler(prepared, backend)
+    first = sampler.advance(actions, 0, split)
+    saved = sample_instrument.SamplerSnapshot.model_validate_json(
+        sampler.snapshot().model_dump_json()
+    )
+    second = sampler.advance([], split, rate)
+    audio = np.concatenate((first, second))
+    soundfile.write(tmp_path / f'{backend}.wav', audio, rate, subtype='FLOAT')
+    np.testing.assert_allclose(audio, expected, rtol=0, atol=harness.FLOAT_ERROR)
+    restored = sample_instrument.OfflineSampler(prepared, backend)
+    restored.restore(saved)
+    np.testing.assert_allclose(
+        np.concatenate(
+            [
+                restored.advance([], split, split + 773),
+                restored.advance([], split + 773, rate),
+            ]
+        ),
+        second,
+        rtol=0,
+        atol=1e-14,
+    )
+
+    if backend == 'native':
+        live = NativeLiveEngine(
+            {'sampler': sample_instrument.PersistentSampler(prepared, voices=1)}, rate
+        )
+        rendered = np.empty_like(expected)
+        live.advance_into({'sampler': actions}, [], 0, split, rendered[:split])
+        live_state = live.snapshot()
+        live.advance_into({'sampler': []}, [], split, rate, rendered[split:])
+        soundfile.write(tmp_path / 'native-live.wav', rendered, rate, subtype='FLOAT')
+        np.testing.assert_allclose(rendered, expected, rtol=0, atol=harness.FLOAT_ERROR)
+        live.restore(live_state)
+        replay = np.empty_like(rendered[split:])
+        live.advance_into({'sampler': []}, [], split, split + 773, replay[:773])
+        live.advance_into({'sampler': []}, [], split + 773, rate, replay[773:])
+        np.testing.assert_array_equal(replay, rendered[split:])
 
 
 def _render(

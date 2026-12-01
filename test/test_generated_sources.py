@@ -1,5 +1,6 @@
 import wave
 from pathlib import Path
+from typing import Literal
 
 import pytest
 from ufor.events import Release, Trigger
@@ -9,17 +10,19 @@ from ufor.samples.instrument import (
     SampleInstrumentScore,
     SampleSlot,
 )
-from ufor.samples.source import SilenceSource, SineSource
+from ufor.samples.source import BandLimitedSource, SilenceSource, SineSource
 from ufor.samples.trace import VoiceStart, prepare
 
 from safaz.exporter import write
+from safaz.generated import GeneratedSourceResponse
 from safaz.model import InstrumentLocation, SfzLocation
 from safaz.reader import read
 
 
 @pytest.mark.parametrize('mixed', [False, True], ids=['generated-only', 'mixed'])
+@pytest.mark.parametrize('profile', ['sfizz_fixed_phase', 'portable_band_limited'])
 def test_generated_sources_round_trip_note_release_and_silent_choke(
-    tmp_path: Path, mixed: bool
+    tmp_path: Path, mixed: bool, profile: GeneratedSourceResponse
 ) -> None:
     sfz = tmp_path / 'generated.sfz'
     file_region = ''
@@ -36,7 +39,7 @@ def test_generated_sources_round_trip_note_release_and_silent_choke(
         '<region> sample=*sine lokey=50 hikey=50 pitch_keycenter=69 pitch_keytrack=0\n'
         + file_region
     )
-    imported = read(sfz, generated_source_response='sfizz_fixed_phase')
+    imported = read(sfz, generated_source_response=profile)
     assert imported.complete and imported.instrument is not None, imported.unimplemented
     document = imported.instrument
     assert len(document.assets) == len(document.body.slices) == int(mixed)
@@ -58,14 +61,14 @@ def test_generated_sources_round_trip_note_release_and_silent_choke(
     )
 
     assert not write(document).complete
-    exported = write(document, generated_source_response='sfizz_fixed_phase')
+    exported = write(document, generated_source_response=profile)
     assert exported.complete, exported.unimplemented
     assert exported.contents.count('sample=*sine') == 2
     assert exported.contents.count('oscillator_phase=0') == 2
     assert 'sample=*silence' in exported.contents
     assert 'pitch_keytrack=0' in exported.contents
     sfz.write_text(exported.contents)
-    restored = read(sfz, generated_source_response='sfizz_fixed_phase')
+    restored = read(sfz, generated_source_response=profile)
     assert restored.complete and restored.instrument is not None, restored.unimplemented
     assert _generated_lifecycle(restored.instrument) == expected_lifecycle
     restored_slots = restored.instrument.body.slots
@@ -92,7 +95,7 @@ def test_generated_sources_round_trip_note_release_and_silent_choke(
         ('loop_start=1', 'loop_start'),
         ('trigger=release', 'trigger'),
         ('oscillator_phase=-1', 'oscillator_phase'),
-        ('oscillator_phase=0.25', 'oscillator_phase'),
+        ('oscillator_phase=1.25', 'oscillator_phase'),
     ],
 )
 def test_generated_source_rejects_incompatible_region_opcodes(
@@ -112,25 +115,144 @@ def test_generated_source_rejects_incompatible_region_opcodes(
     assert issue.location.column == 30
 
 
-def test_generated_export_diagnoses_unqualified_native_phase(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ('authored', 'portable', 'canonical'),
+    [
+        (0, 0.5, '0'),
+        (0.125, 0.625, '0.125'),
+        (0.25, 0.75, '0.25'),
+        (0.5, 0.0, '0.5'),
+        (1, 0.5, '0'),
+    ],
+)
+def test_fixed_sine_phase_round_trips(
+    tmp_path: Path, authored: float, portable: float, canonical: str
+) -> None:
     sfz = tmp_path / 'phase.sfz'
-    sfz.write_text('<region> sample=*sine key=69\n')
+    sfz.write_text(f'<region> sample=*sine key=69 oscillator_phase={authored}\n')
     imported = read(sfz, generated_source_response='sfizz_fixed_phase')
+    assert imported.complete and imported.instrument is not None, imported.unimplemented
+    (slot,) = imported.instrument.body.slots
+    assert isinstance(slot, GeneratedSampleSlot)
+    assert slot.source == SineSource(phase_cycles=portable)
+    exported = write(imported.instrument, generated_source_response='sfizz_fixed_phase')
+    assert exported.complete, exported.unimplemented
+    assert f'oscillator_phase={canonical}\n' in exported.contents
+    sfz.write_text(exported.contents)
+    restored = read(sfz, generated_source_response='sfizz_fixed_phase')
+    assert restored.complete and restored.instrument is not None, restored.unimplemented
+    assert restored.instrument.body.slots == [slot]
+
+
+@pytest.mark.parametrize(
+    ('sample', 'profile', 'cycles'),
+    [('*sine', 'sfizz_fixed_phase', 0.1), ('*triangle', 'portable_band_limited', 0.25)],
+)
+def test_generated_export_diagnoses_unsupported_native_phase(
+    tmp_path: Path, sample: str, profile: GeneratedSourceResponse, cycles: float
+) -> None:
+    sfz = tmp_path / 'phase.sfz'
+    sfz.write_text(f'<region> sample={sample} key=69\n')
+    imported = read(sfz, generated_source_response=profile)
     assert imported.complete and imported.instrument is not None, imported.unimplemented
     document = imported.instrument
     (slot,) = document.body.slots
     assert isinstance(slot, GeneratedSampleSlot)
-    changed = slot.model_copy(update={'source': SineSource(phase_cycles=0.25)})
+    changed = slot.model_copy(
+        update={'source': slot.source.model_copy(update={'phase_cycles': cycles})}
+    )
     document = document.model_copy(
         update={'body': document.body.model_copy(update={'slots': [changed]})}
     )
-    result = write(document, generated_source_response='sfizz_fixed_phase')
+    result = write(document, generated_source_response=profile)
     assert any(
         isinstance(i.location, InstrumentLocation)
         and i.location.path == 'body.slots[0].source.phase_cycles'
         for i in result.unimplemented
     )
-    assert 'sample=*sine' not in result.contents
+    assert f'sample={sample}' not in result.contents
+
+
+@pytest.mark.parametrize(
+    ('authored', 'waveform'),
+    [
+        ('tri', 'triangle'),
+        ('triangle', 'triangle'),
+        ('square', 'square'),
+        ('saw', 'saw'),
+    ],
+)
+def test_band_limited_sources_round_trip_with_canonical_waveform_and_pitch(
+    tmp_path: Path, authored: str, waveform: Literal['triangle', 'square', 'saw']
+) -> None:
+    sfz = tmp_path / 'wave.sfz'
+    sfz.write_text(
+        f'<region> sample=*{authored} key=69 pitch_keytrack=0 '
+        'oscillator_phase=0 amp_veltrack=0\n'
+    )
+    profile = 'portable_band_limited'
+    result = read(sfz, generated_source_response=profile)
+    assert result.complete and result.instrument is not None, result.unimplemented
+    document = result.instrument
+    assert not document.assets and not document.body.slices
+    (slot,) = document.body.slots
+    assert isinstance(slot, GeneratedSampleSlot)
+    assert slot.source == BandLimitedSource(waveform=waveform, phase_cycles=0)
+    assert not slot.mapping.pitch_tracking
+    assert slot.mapping.reference_pitch_hz == 440
+    exported = write(document, generated_source_response=profile)
+    assert exported.complete, exported.unimplemented
+    assert f'sample=*{waveform}\n' in exported.contents
+    assert 'oscillator_phase=0\n' in exported.contents
+    assert 'pitch_keycenter=69\n' in exported.contents
+    assert 'pitch_keytrack=0\n' in exported.contents
+    sfz.write_text(exported.contents)
+    restored = read(sfz, generated_source_response=profile)
+    assert restored.complete and restored.instrument is not None, restored.unimplemented
+    assert restored.instrument.body.slots == [slot]
+
+
+@pytest.mark.parametrize('profile', ['diagnose', 'sfizz_fixed_phase'])
+def test_band_limited_source_requires_portable_profile_for_import_and_export(
+    tmp_path: Path, profile: GeneratedSourceResponse
+) -> None:
+    sfz = tmp_path / 'wave.sfz'
+    sfz.write_text('<region> sample=*saw key=69\n')
+    disabled = read(sfz, generated_source_response=profile)
+    assert disabled.instrument is None
+    (issue,) = disabled.unimplemented
+    assert isinstance(issue.location, SfzLocation)
+    assert (issue.location.header, issue.location.opcode) == ('region', 'sample')
+    assert (issue.location.line, issue.location.column) == (1, 10)
+    assert 'portable_band_limited' in issue.reason
+    enabled = read(sfz, generated_source_response='portable_band_limited')
+    assert enabled.instrument is not None
+    omitted = write(enabled.instrument, generated_source_response=profile)
+    assert 'sample=*saw' not in omitted.contents
+    assert any(
+        isinstance(i.location, InstrumentLocation)
+        and i.location.path == 'body.slots[0].source'
+        and 'portable_band_limited' in i.reason
+        for i in omitted.unimplemented
+    )
+
+
+@pytest.mark.parametrize(
+    'opcode', ['oscillator_phase', 'oscillator_quality', 'loop_end']
+)
+def test_band_limited_source_diagnoses_unsupported_controls_at_their_location(
+    tmp_path: Path, opcode: str
+) -> None:
+    sfz = tmp_path / 'wave.sfz'
+    sfz.write_text(f'<region> sample=*square {opcode}=1\n')
+    result = read(sfz, generated_source_response='portable_band_limited')
+    (issue,) = result.unimplemented
+    assert isinstance(issue.location, SfzLocation)
+    assert (issue.location.opcode, issue.location.line, issue.location.column) == (
+        opcode,
+        1,
+        25,
+    )
 
 
 def _generated_lifecycle(

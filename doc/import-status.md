@@ -175,14 +175,20 @@ drives unsupported-feature diagnostics, and generates the
 at use sites with recursive and undefined variables rejected. Unsupported
 forms of `<curve>`, `<effect>`, and `<sample>` have located diagnostics.
 
-The explicit `sfizz_static_buses` profile maps static FX1 identity and gain
-buses, with independent dry and return gains and shared per-bus effects.
+The explicit `sfizz_static_buses` profile maps parallel FX1 through FX256
+identity, gain and width buses per stereo pair, with independent dry and
+return gains and shared per-bus effects.
 `sfizz_fixed_phase` maps built-in sine and silence to generated sampler slots.
+`portable_band_limited` adds triangle, square, and saw with an explicit
+portable phase, signed gain, and harmonic cutoff driven by the resolved pitch.
 `portable_sampled` maps fixed flexible-envelope curves to sampled progress
-tables. Both enge offline backends verify these profiles. The identity and
-gain effect-bus fixtures and sampled amplitude, cutoff, and resonance stages
-also verify native live playback. Generated sine and silence retain note
-release, chokes, and snapshot replay in native live playback as well.
+tables. `portable_stage_entry` captures CC-modulated voice amplitude stage
+duration and level at the exact segment boundary. `portable_grid` schedules
+file-backed note-ons against a predeclared host tempo map, retaining notes
+until playback resumes and cancelling queued starts on seek or note-off.
+Both enge offline backends and native live verify the generated, stage-entry,
+grid, and effect-bus profiles with snapshot replay. The sampled envelope
+fixtures cover amplitude, cutoff, and resonance stages.
 
 Pitch LFO frequency, signed depth, delay and fade now import with explicit
 `pitch_lfo_response="sfizz_parabolic"`. Existing tuning and key/velocity pitch
@@ -194,6 +200,9 @@ signed dB depth converted to multiplicative gain after delay/fade shaping.
 Velocity gain and amplitude LFO gain multiply without clamping the LFO peaks.
 Export recognizes the verified amplitude LFO with or without a representable
 velocity gain route.
+The portable amplitude CC profile preserves signed gain, custom curves,
+held steps, and part-local ramps. A single untimed numbered wave-0
+triangle can also multiply signed gain independently of envelope release.
 Explicit pitch-bend declarations now import through a MIDI binding with
 `pitch_bend_response="sfizz_symmetric"`. The negative endpoint plateau is
 expressed in the route; the generic MIDI converter is unchanged. Unsmoothed
