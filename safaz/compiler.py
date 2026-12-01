@@ -98,6 +98,7 @@ from .modulators import (
     lfo_rate_modulation,
     numbered_lfo_route,
     numbered_lfos,
+    numbered_pan_route,
     numbered_signal_minimum,
     numbered_source_extent,
     selected_wave,
@@ -1775,20 +1776,16 @@ def _slot(
                 'with identity width and zero output position',
             )
             continue
-        amount = (depth / 100) * extent
         source = f'numbered-lfo-{number}'
+        if live := numbered_depths.get(f'{source}-pan'):
+            depth = live[0]
         pan_lfos[number] = (
             declaration,
-            modulation.Route(
-                name=f'{source}-pan',
-                source=source,
-                target=modulation.Target(name='processing', parameter=pan_target),
-                operation=modulation.Operation.add,
-                unit=modulation.Unit.normalized,
-                points=[
-                    modulation.Point(input=-extent, amount=-amount),
-                    modulation.Point(input=extent, amount=amount),
-                ],
+            numbered_pan_route(
+                source,
+                modulation.Target(name='processing', parameter=pan_target),
+                depth,
+                extent,
             ),
         )
     if pan_target is not None and (
@@ -2199,7 +2196,14 @@ def _slot(
             )
         )
         if number in pan_lfos:
-            routes.append(pan_lfos[number][1])
+            carrier = pan_lfos[number][1]
+            routes.append(carrier)
+            if live := numbered_depths.get(carrier.name):
+                _, definition, control_bindings = live
+                parameters.extend(definition.parameters)
+                sources.extend(definition.sources)
+                routes.extend(definition.routes)
+                bindings.extend(control_bindings)
         for field in ('pitch', 'volume', 'amplitude'):
             if (setting := depths.get(field)) is None:
                 continue

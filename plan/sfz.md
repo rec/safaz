@@ -223,8 +223,13 @@ need separate rules for the effective end when the voice exits the loop.
   cutoff targets now shares the oscillator without
   changing its pitch or volume contribution. The cutoff CC step fixture
   verifies held levels against pinned sfizz and snapshot restore offline
-  and in native live playback. Legacy sign crossings, depth on further
-  numbered destinations, CC curves and player-specific step timing remain open.
+  and in native live playback. Numbered pan depth uses the same independent
+  route controls for mono pan and identity-width stereo balance. Both offline
+  backends match the held pinned sfizz values, step on the event frame, and
+  preserve the volume contribution from the same oscillator. Native live
+  matches the offline render and replays its snapshot exactly. Legacy sign
+  crossings, controller depths for numbered amplitude, filter resonance and
+  EQ, CC curves, and player-specific step timing remain open.
   Up to eight deterministic subwaves combine with per-wave frequency ratios,
   output scales and offsets before the shared delay and fade. A pinned sfizz
   fixture checks a static sum above unity against both enge backends. A second

@@ -102,6 +102,7 @@ def test_fixed_numbered_beat_lfo_round_trips_shared_pitch_and_volume(
         ('lfo1_beats=2 lfo1_beats_oncc20=2', 'lfo1_beats_oncc20'),
         ('lfo1_beats=2 lfo1_freq_oncc20=2', 'lfo1_freq_oncc20'),
         ('lfo1_beats=2 lfo1_volume_oncc20=2', 'lfo1_volume_oncc20'),
+        ('lfo1_beats=2 lfo1_pan_oncc20=2', 'lfo1_pan_oncc20'),
         ('lfo1_beats=2 lfo1_delay=0.1', 'lfo1_delay'),
         ('lfo1_beats=2 lfo1_wave2=0', 'lfo1_wave2'),
         ('lfo1_beats=2 lfo1_wave=12', 'lfo1_wave'),
@@ -238,7 +239,13 @@ def test_numbered_lfo_round_trips_independent_pitch_and_volume_depths(
             {'lfo1_pitch_oncc21', 'lfo1_pitch_stepcc21'},
             'plain CC',
         ),
-        ('lfo1_pan_oncc21=150', 'portable_step', True, {'lfo1_pan_oncc21'}, 'modifier'),
+        (
+            'lfo1_pan_oncc21=150 lfo1_pan_curvecc21=2',
+            'portable_step',
+            True,
+            {'lfo1_pan_oncc21', 'lfo1_pan_curvecc21'},
+            'plain CC',
+        ),
     ],
 )
 def test_numbered_lfo_depth_diagnoses_unsupported_controls(

@@ -23,7 +23,7 @@ Numbered `lfoN_pitch` and `lfoN_volume` routes use the same explicit waveform ch
 `lfo_rate_response="portable_step"` maps plain frequency CCs for supported numbered and legacy single-wave LFOs without delay or fade. Legacy LFOs accept `freqccK` aliases and can start from a zero or omitted base frequency when a supported control can advance the oscillator. Legacy `freqchanaft` and `freqpolyaft` add part and key pressure in Hz alongside plain CCs, with nonnegative rate bounds and event-timed steps. Export with the same profile preserves the rate routes. Pinned sfizz interpolates controls within its render block.
 
 `lfo_depth_response="portable_step"` maps legacy depth CCs and pressure for `amplfo`, `pitchlfo`, and `fillfo` with a single zero-centered wave without delay or fade. It applies additive event-timed dB or cents changes on one side of zero, including a zero base depth. First-filter cutoff keeps the verified bounds.
-The same profile maps independent numbered `lfoN_pitch_onccX` and `lfoN_volume_onccX` depths on a shared zero-centered single wave, including an omitted base and changes crossing zero.
+The same profile maps independent numbered `lfoN_pitch_onccX`, `lfoN_volume_onccX`, and `lfoN_pan_onccX` depths on a shared zero-centered single wave, including an omitted base and changes crossing zero.
 
 `lfo_beat_response="portable_transport"` maps fixed positive `lfoN_beats` periods for numbered pitch, volume, pan, filter cutoff, resonance, and EQ frequency, gain and bandwidth on an untimed triangle or pulse wave with the corresponding waveform profiles. A host tempo map supplies playing phase. `lfoN_freq` supplies the per-voice Hz fallback while stopped and defaults to zero.
 

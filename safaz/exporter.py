@@ -71,8 +71,10 @@ from .modulators import (
     lfo_control_route,
     lfo_values,
     numbered_lfo_control_route,
+    numbered_lfo_depth_bounds,
     numbered_lfo_depth_scale,
     numbered_lfo_route,
+    numbered_pan_route,
     numbered_signal_minimum,
     numbered_source_extent,
     signed_numbered_amplitude,
@@ -3434,7 +3436,11 @@ def _numbered_audio_lfo_export(
     if filter_destination in ('resonance', 'resonance2'):
         return None
     field = filter_destination or (
-        'pitch' if carrier.target.parameter == 'tuning_cents' else 'volume'
+        'pitch'
+        if carrier.target.parameter == 'tuning_cents'
+        else 'pan'
+        if carrier.target.parameter in ('pan', 'stereo_balance')
+        else 'volume'
     )
     body = slot.envelfos.get(carrier.source)
     if not isinstance(body, envelfo.LFO) or body.center or body.delay or body.fade_in:
@@ -3447,6 +3453,8 @@ def _numbered_audio_lfo_export(
         if field == 'volume'
         else 1200 * math.log2(endpoint)
         if filter_destination
+        else endpoint * 100
+        if field == 'pan'
         else endpoint
     )
     limit = (
@@ -3457,9 +3465,14 @@ def _numbered_audio_lfo_export(
     if not 0.5 <= estimate <= limit * 2:
         return None
     scale = 2.0 ** round(math.log2(estimate))
-    if carrier != numbered_lfo_route(carrier.source, field, scale):
+    basis = (
+        numbered_pan_route(carrier.source, carrier.target, scale)
+        if field == 'pan'
+        else numbered_lfo_route(carrier.source, field, scale)
+    )
+    if carrier != basis:
         return None
-    low, high = (-144, 48) if field == 'volume' else (-12000, 12000)
+    low, high = numbered_lfo_depth_bounds(field)
     base = parameter.default * scale
     if not low <= base <= high or base / scale != parameter.default:
         return None
@@ -3486,7 +3499,9 @@ def _numbered_audio_lfo_export(
         return None
     standard = _numbered_lfo_export(
         slot,
-        numbered_lfo_route(carrier.source, field, 1),
+        numbered_pan_route(carrier.source, carrier.target, 1)
+        if field == 'pan'
+        else numbered_lfo_route(carrier.source, field, 1),
         output_rate,
         filter_destination=filter_destination,
     )
@@ -4113,6 +4128,8 @@ def _pan_modulation_export(
     *,
     pressure_control: str | None,
     key_pressure_control: str | None,
+    lfo_depth_enabled: bool,
+    lfo_inputs: Mapping[str, LfoControlInput],
 ) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
     routes = [
         r
@@ -4146,12 +4163,16 @@ def _pan_modulation_export(
     pending_curves = curves.copy()
     values: dict[str, str] = {}
     generators: set[str] = set()
+    depth_routes: list[modulation.Route] = []
     for route in routes:
         if route.source.startswith('numbered-lfo-'):
-            lfo = _numbered_lfo_export(slot, route, _output_rate(document))
+            lfo = _numbered_audio_lfo_export(
+                slot, route, _output_rate(document), lfo_depth_enabled, lfo_inputs
+            )
             if lfo is None:
                 return {}, [], set()
-            opcodes, reference = lfo
+            opcodes, reference, consumed = lfo
+            depth_routes.extend(consumed)
             generators.add(reference)
         elif route.source.startswith('flex-envelope-'):
             flex = flex_envelope_export(slot, route, 'pan')
@@ -4176,7 +4197,7 @@ def _pan_modulation_export(
             return {}, [], set()
         values.update(opcodes)
     curves.update(pending_curves)
-    return values, routes, generators
+    return values, routes + depth_routes, generators
 
 
 def _modulation_opcodes(
@@ -4229,6 +4250,8 @@ def _modulation_opcodes(
         curves,
         pressure_control=pressure_control,
         key_pressure_control=key_pressure_control,
+        lfo_depth_enabled=lfo_depth_enabled,
+        lfo_inputs=controllers if lfo_inputs is None else lfo_inputs,
     )
     generators.update(pitch_generators, volume_generators, pan_generators)
     result = [Opcode(name=n, value=v) for n, v in (pitch | volume | pan).items()]

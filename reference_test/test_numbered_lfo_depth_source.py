@@ -18,7 +18,8 @@ from ufor.instrument_trace import TraceAction
 from ufor.interface import ScoreReference
 from ufor.samples import trace
 
-from safaz.model import SfzMidiBindingRequest
+from safaz.exporter import write
+from safaz.model import SfzCompileResult, SfzMidiBindingRequest
 from safaz.reader import read
 
 
@@ -146,6 +147,142 @@ def test_numbered_lfo_has_independent_pitch_and_volume_depths(
         )
         compared.append(rendered)
     np.testing.assert_allclose(*compared, rtol=0, atol=harness.FLOAT_ERROR)
+
+
+@pytest.mark.parametrize('channels', [1, 2], ids=['mono-pan', 'stereo-balance'])
+def test_numbered_pan_depth_tracks_cc_and_preserves_shared_volume(
+    channels: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Numbered pan depth qualification requires the pinned sfizz probe')
+    folder = reference_paths[3] / f'numbered-pan-depth-{channels}'
+    folder.mkdir()
+    rate = harness.RATE
+    sample = folder / 'sample.wav'
+    audio = np.full((rate, channels), 1 / 8)
+    if channels == 2:
+        audio[:, 1] = 1 / 16
+    soundfile.write(sample, audio, rate, subtype='PCM_16')
+    region = (
+        '<control> set_cc7=127\n'
+        '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
+        'loop_mode=loop_continuous loop_start=16 loop_end=4095 end=4095 '
+    )
+    opcodes = (
+        'lfo1_wave=6 lfo1_freq_oncc20=12 lfo1_pan=-60 lfo1_pan_oncc21=120 lfo1_volume=6'
+    )
+    onset, change = 512, 4608
+    events = folder / 'events.txt'
+    events.write_text(f'0 c 20 0\n0 c 21 0\n{onset} n 60 127\n{change} c 21 127\n')
+
+    def reference_render(name: str, values: str) -> np.ndarray:
+        sfz = folder / f'{name}.sfz'
+        sfz.write_text(f'{region}{values}\n')
+        raw = folder / f'{name}.f32'
+        subprocess.run(
+            [probe, str(sfz), str(events), str(raw)], check=True, timeout=120
+        )
+        rendered = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+        soundfile.write(folder / f'{name}.wav', rendered, rate, subtype='FLOAT')
+        return rendered
+
+    pinned = reference_render('lfo', opcodes)
+    windows = (slice(onset + 768, onset + 1536), slice(change + 768, change + 1536))
+    for window, pan in zip(windows, (60, -60), strict=True):
+        fixed = reference_render(f'pan-{pan}', f'pan={pan} volume=-6')
+        assert np.max(np.abs(fixed[window])) > 100 * harness.PCM_ERROR
+        np.testing.assert_allclose(
+            pinned[window], fixed[window], rtol=0, atol=harness.PCM_ERROR
+        )
+
+    binding = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+
+    def import_instrument(path: Path) -> SfzCompileResult:
+        return read(
+            path,
+            pan_lfo_response='sfizz_waveforms',
+            amplitude_lfo_response='sfizz_waveforms',
+            lfo_rate_response='portable_step',
+            lfo_depth_response='portable_step',
+            midi_binding=binding,
+        )
+
+    result = import_instrument(folder / 'lfo.sfz')
+    assert result.complete and result.instrument and result.binding, (
+        result.unimplemented
+    )
+    document = result.instrument
+    exported = write(
+        document,
+        midi_binding=result.binding,
+        lfo_rate_response='portable_step',
+        lfo_depth_response='portable_step',
+    )
+    assert exported.complete, exported.unimplemented
+    assert 'lfo1_pan_oncc21=120' in exported.contents
+    canonical = folder / 'canonical.sfz'
+    canonical.write_text(exported.contents)
+    restored = import_instrument(canonical)
+    assert restored.complete and restored.instrument, restored.unimplemented
+    assert (
+        restored.instrument.body.slots[0].modulation
+        == document.body.slots[0].modulation
+    )
+
+    converter = MidiConverter(
+        source='keys', binding=result.binding, instrument=document
+    )
+    performance = [
+        e
+        for i, (tick, message) in enumerate(
+            (
+                (0, ControlChange(channel=1, controller=20, value=0)),
+                (0, ControlChange(channel=1, controller=21, value=0)),
+                (onset, NoteOn(channel=1, note=60, velocity=127)),
+                (change, ControlChange(channel=1, controller=21, value=127)),
+            )
+        )
+        for e in converter.feed(message, tick=tick, ordinal=i)
+    ]
+    prepared = prepare(document, {document.assets[0].name: audio})
+    actions = list(trace.prepare(document.body, performance, seed=0).actions)
+    for backend in ('numpy', 'native'):
+        rendered = OfflineSampler(prepared, backend).advance(actions, 0, rate)
+        soundfile.write(folder / f'{backend}.wav', rendered, rate, subtype='FLOAT')
+        for window in windows:
+            np.testing.assert_allclose(
+                rendered[window] * harness.MASTER_GAIN,
+                pinned[window],
+                rtol=0,
+                atol=harness.PCM_ERROR,
+            )
+        for frame, window in zip((change - 1, change), windows, strict=True):
+            np.testing.assert_allclose(
+                rendered[frame] * harness.MASTER_GAIN,
+                pinned[window.start],
+                rtol=0,
+                atol=harness.PCM_ERROR,
+            )
+    engine = NativeLiveEngine({'sampler': PersistentSampler(prepared, voices=1)}, rate)
+    live = np.empty_like(rendered)
+    head = [a for a in actions if a.tick < change]
+    tail = [a for a in actions if a.tick >= change]
+    engine.advance_into({'sampler': head}, [], 0, change, live[:change])
+    snapshot = engine.snapshot()
+    engine.advance_into({'sampler': tail}, [], change, rate, live[change:])
+    engine.restore(snapshot)
+    replay = np.empty_like(live[change:])
+    engine.advance_into({'sampler': tail}, [], change, rate, replay)
+    np.testing.assert_array_equal(replay, live[change:])
+    np.testing.assert_allclose(live, rendered, rtol=0, atol=harness.FLOAT_ERROR)
+    soundfile.write(folder / 'native-live.wav', live, rate, subtype='FLOAT')
 
 
 @pytest.mark.parametrize('cutoff_cc', [0, 64, 127])

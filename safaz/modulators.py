@@ -131,7 +131,7 @@ def numbered_lfos(
                 parameter_control := lfo_parameter_control(declaration.opcode)
             ):
                 _, field, kind, controller = parameter_control
-                if field in ('pitch', 'volume', 'cutoff', 'cutoff2'):
+                if field in ('pitch', 'volume', 'pan', 'cutoff', 'cutoff2'):
                     groups.setdefault(number, {})
                     controller_groups.setdefault((number, field), {})[
                         controller, kind
@@ -343,7 +343,7 @@ def numbered_lfos(
                 'Signed SFZ numbered amplitude requires one untimed wave 0 triangle',
             )
             del depths['amplitude']
-        for field in ('pitch', 'volume', 'cutoff', 'cutoff2'):
+        for field in ('pitch', 'volume', 'pan', 'cutoff', 'cutoff2'):
             if field not in depths or not (
                 controls := admitted.pop((number, field), [])
             ):
@@ -510,6 +510,23 @@ def numbered_lfo_control_route(
     route = lfo_control_route(name, 'depth', controller, amount)
     return route.model_copy(
         update={'target': modulation.Target(name=f'route-{name}', parameter='depth')}
+    )
+
+
+def numbered_pan_route(
+    source: str, target: modulation.Target, depth: float, extent: float = 1.0
+) -> modulation.Route:
+    amount = (depth / 100) * extent
+    return modulation.Route(
+        name=f'{source}-pan',
+        source=source,
+        target=target,
+        operation=modulation.Operation.add,
+        unit=modulation.Unit.normalized,
+        points=[
+            modulation.Point(input=-extent, amount=-amount),
+            modulation.Point(input=extent, amount=amount),
+        ],
     )
 
 
@@ -864,7 +881,7 @@ def _numbered_depth_controls(
             for declaration in group.values():
                 _add_unimplemented(unimplemented, declaration, reason)
         else:
-            low, high = (-144, 48) if field == 'volume' else (-12000, 12000)
+            low, high = numbered_lfo_depth_bounds(field)
             if plain := _plain_lfo_controls(
                 group, f'numbered LFO {field} depth', low, high, unimplemented
             ):
@@ -872,8 +889,16 @@ def _numbered_depth_controls(
     return admitted
 
 
+def numbered_lfo_depth_bounds(field: str) -> tuple[int, int]:
+    if field == 'volume':
+        return -144, 48
+    if field == 'pan':
+        return -200, 200
+    return -12000, 12000
+
+
 def numbered_lfo_depth_scale(
-    field: Literal['pitch', 'volume', 'cutoff', 'cutoff2'],
+    field: Literal['pitch', 'volume', 'pan', 'cutoff', 'cutoff2'],
     base: float,
     amounts: list[float],
 ) -> float | None:
@@ -894,7 +919,7 @@ def numbered_lfo_depth_scale(
 
 def _numbered_depth_modulation(
     name: str,
-    field: Literal['pitch', 'volume', 'cutoff', 'cutoff2'],
+    field: Literal['pitch', 'volume', 'pan', 'cutoff', 'cutoff2'],
     body: envelfo.LFO | envelfo.Patch,
     base: float,
     admitted: list[tuple[LfoControlInput, ParsedOpcode, float]],

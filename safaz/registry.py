@@ -123,7 +123,7 @@ def lfo_parameter_control(name: str) -> tuple[str, str, str, LfoControlInput] | 
     if field == 'cutoff1':
         field = 'cutoff'
     fields = (
-        ('freq', 'pitch', 'volume', 'cutoff', 'cutoff2')
+        ('freq', 'pitch', 'volume', 'pan', 'cutoff', 'cutoff2')
         if prefix.startswith('lfo')
         else ('freq', 'depth')
     )
@@ -342,8 +342,9 @@ def support_table() -> str:
         'zero-centered wave without delay or fade. It applies additive '
         'event-timed dB or cents changes on one side of zero, including '
         'a zero base depth. First-filter cutoff keeps the verified bounds.',
-        'The same profile maps independent numbered `lfoN_pitch_onccX` and '
-        '`lfoN_volume_onccX` depths on a shared zero-centered single wave, '
+        'The same profile maps independent numbered `lfoN_pitch_onccX`, '
+        '`lfoN_volume_onccX`, and `lfoN_pan_onccX` depths on a shared '
+        'zero-centered single wave, '
         'including an omitted base and changes crossing zero.',
         '',
         '`lfo_beat_response="portable_transport"` maps fixed positive '
@@ -1230,7 +1231,7 @@ TEMPLATES = {
     if any(c in k for c in 'NX*')
 }
 LFO_PARAMETER_CC = re.compile(
-    r'(lfo\d+|amplfo|pitchlfo|fillfo)_(freq|depth|pitch|volume|cutoff[12]?)_'
+    r'(lfo\d+|amplfo|pitchlfo|fillfo)_(freq|depth|pitch|volume|pan|cutoff[12]?)_'
     r'(oncc|curvecc|stepcc|smoothcc)(\d+)'
 )
 LEGACY_LFO_PARAMETER_ALIAS = re.compile(r'(amplfo|pitchlfo|fillfo)_(freq|depth)cc(\d+)')

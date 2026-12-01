@@ -506,10 +506,13 @@ profile preserves the amounts. Legacy depths that cross zero, CC curves,
 smoothing, and quantization retain diagnostics.
 
 The same `lfo_depth_response="portable_step"` profile imports plain
-`lfoN_pitch_onccK` and `lfoN_volume_onccK` with a shared MIDI binding and
-the corresponding numbered waveform profiles. One centered deterministic
-wave drives both routes, with no delay or fade. The controls set each
-destination's depth independently before mapping the waveform to cents or dB.
+`lfoN_pitch_onccK`, `lfoN_volume_onccK`, and `lfoN_pan_onccK` with a
+shared MIDI binding and the corresponding numbered waveform profiles.
+One centered deterministic wave can drive all three routes without delay or
+fade. The controls set each destination's depth independently before mapping
+the waveform to cents, dB, or pan percentage. Pan depth amounts range from
+−200 to +200 percent. Pan uses the existing mono or identity-width stereo
+output rules.
 Depth can start at zero and cross zero. Export preserves the oscillator and
 the independent amounts. Both offline backends match pinned sfizz's held
 values, and native live playback preserves the shared phase and control state
