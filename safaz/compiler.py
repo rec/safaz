@@ -2222,7 +2222,9 @@ def _slot(
             )
             if live := numbered_depths.get(carrier.name):
                 scale, definition, control_bindings = live
-                carrier = numbered_lfo_route(source, field, scale, extent)
+                carrier = numbered_lfo_route(
+                    source, field, scale, extent, signed_amplitude=field == 'amplitude'
+                )
                 parameters.extend(definition.parameters)
                 sources.extend(definition.sources)
                 routes.extend(definition.routes)

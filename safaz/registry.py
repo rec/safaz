@@ -123,7 +123,7 @@ def lfo_parameter_control(name: str) -> tuple[str, str, str, LfoControlInput] | 
     if field == 'cutoff1':
         field = 'cutoff'
     fields = (
-        ('freq', 'pitch', 'volume', 'pan', 'cutoff', 'cutoff2')
+        ('freq', 'pitch', 'volume', 'amplitude', 'pan', 'cutoff', 'cutoff2')
         if prefix.startswith('lfo')
         else ('freq', 'depth')
     )
@@ -346,6 +346,8 @@ def support_table() -> str:
         '`lfoN_volume_onccX`, and `lfoN_pan_onccX` depths on a shared '
         'zero-centered single wave, '
         'including an omitted base and changes crossing zero.',
+        'Plain `lfoN_amplitude_onccX` depths multiply the authored base on an '
+        'untimed wave 0 triangle. A zero factor or omitted base silences the route.',
         '',
         '`lfo_beat_response="portable_transport"` maps fixed positive '
         '`lfoN_beats` periods for numbered pitch, volume, pan, filter cutoff, '
@@ -1231,7 +1233,8 @@ TEMPLATES = {
     if any(c in k for c in 'NX*')
 }
 LFO_PARAMETER_CC = re.compile(
-    r'(lfo\d+|amplfo|pitchlfo|fillfo)_(freq|depth|pitch|volume|pan|cutoff[12]?)_'
+    r'(lfo\d+|amplfo|pitchlfo|fillfo)_'
+    r'(freq|depth|pitch|volume|amplitude|pan|cutoff[12]?)_'
     r'(oncc|curvecc|stepcc|smoothcc)(\d+)'
 )
 LEGACY_LFO_PARAMETER_ALIAS = re.compile(r'(amplfo|pitchlfo|fillfo)_(freq|depth)cc(\d+)')

@@ -521,9 +521,15 @@ across snapshot restore.
 `lfoN_amplitude` uses the same amplitude response profiles and takes a depth
 of 0–10,000 percent. Its linear gain is `depth / 100 * signal` and multiplies
 with velocity gain and the dB-based volume LFO. Zero depth silences the region.
-Positive depth requires a generator whose output is provably nonnegative.
-Bipolar linear gain receives a located diagnostic because the portable sampler
-amplitude domain is nonnegative.
+One untimed bipolar wave 0 triangle can produce signed gain. Other supported
+generators require a nonnegative signal.
+
+With that triangle and `lfo_depth_response="portable_step"`, plain
+`lfoN_amplitude_onccK` controls multiply the authored depth. Each factor is its
+amount (0–10,000 percent) times the normalized CC value. An omitted base or a
+zero factor silences the route. The portable profile applies each CC change on
+the event frame and keeps oscillator phase. Export preserves the base and the
+separate factors.
 
 With `filter_response="sfizz_rbj"` and `filter_lfo_response="sfizz_waveforms"`
 or `"portable_seeded"`, `lfoN_cutoff` (also spelled `lfoN_cutoff1`) and

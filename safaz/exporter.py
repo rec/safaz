@@ -56,6 +56,7 @@ from .modulators import (
     CONTROLLER_RATIOS,
     EQ_FIELDS,
     LEGACY_LFO_SOURCES,
+    NUMBERED_AMPLITUDE_DEPTH_SCALE_LIMIT,
     PITCH_FILTER_DEPTH_SCALE_LIMIT,
     CcCrossfadeResponse,
     LfoBeatResponse,
@@ -3425,11 +3426,12 @@ def _numbered_audio_lfo_export(
             slot, carrier, output_rate, filter_destination=filter_destination
         )
         return (*static, []) if static is not None else None
+    linear_amplitude = carrier.name == f'{carrier.source}-amplitude'
     if (
         not enabled
         or not output_rate.is_integer()
         or not 0 < output_rate < 2**32
-        or (parameter.minimum, parameter.maximum) != (-1, 1)
+        or (parameter.minimum, parameter.maximum) != (0 if linear_amplitude else -1, 1)
         or len(carrier.points) != 2
     ):
         return None
@@ -3440,6 +3442,8 @@ def _numbered_audio_lfo_export(
         if carrier.target.parameter == 'tuning_cents'
         else 'pan'
         if carrier.target.parameter in ('pan', 'stereo_balance')
+        else 'amplitude'
+        if linear_amplitude
         else 'volume'
     )
     body = slot.envelfos.get(carrier.source)
@@ -3454,12 +3458,14 @@ def _numbered_audio_lfo_export(
         else 1200 * math.log2(endpoint)
         if filter_destination
         else endpoint * 100
-        if field == 'pan'
+        if field in ('amplitude', 'pan')
         else endpoint
     )
     limit = (
         AMPLFO_DEPTH_SCALE_LIMIT
         if field == 'volume'
+        else NUMBERED_AMPLITUDE_DEPTH_SCALE_LIMIT
+        if field == 'amplitude'
         else PITCH_FILTER_DEPTH_SCALE_LIMIT
     )
     if not 0.5 <= estimate <= limit * 2:
@@ -3468,7 +3474,9 @@ def _numbered_audio_lfo_export(
     basis = (
         numbered_pan_route(carrier.source, carrier.target, scale)
         if field == 'pan'
-        else numbered_lfo_route(carrier.source, field, scale)
+        else numbered_lfo_route(
+            carrier.source, field, scale, signed_amplitude=linear_amplitude
+        )
     )
     if carrier != basis:
         return None
@@ -3478,17 +3486,23 @@ def _numbered_audio_lfo_export(
         return None
     routes = [r for r in slot.modulation.routes if r.target == parameter.target]
     amounts: dict[int, float] = {}
+    divisor = 100 if linear_amplitude else scale
+    operation = (
+        modulation.Operation.multiply if linear_amplitude else modulation.Operation.add
+    )
     for route in routes:
         control = _lfo_control_input(slot, route, inputs)
-        amount = route.points[-1].amount * scale
+        amount = route.points[-1].amount * divisor
         if (
             not isinstance(control, int)
             or control in amounts
-            or not amount
+            or (not linear_amplitude and not amount)
             or not low <= amount <= high
-            or amount / scale != route.points[-1].amount
+            or amount / divisor != route.points[-1].amount
             or route
-            != numbered_lfo_control_route(carrier.name, control, amount / scale)
+            != numbered_lfo_control_route(
+                carrier.name, control, amount / divisor, operation=operation
+            )
         ):
             return None
         amounts[control] = amount
@@ -3501,7 +3515,9 @@ def _numbered_audio_lfo_export(
         slot,
         numbered_pan_route(carrier.source, carrier.target, 1)
         if field == 'pan'
-        else numbered_lfo_route(carrier.source, field, 1),
+        else numbered_lfo_route(
+            carrier.source, field, 1, signed_amplitude=linear_amplitude
+        ),
         output_rate,
         filter_destination=filter_destination,
     )

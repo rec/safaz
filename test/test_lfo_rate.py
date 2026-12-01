@@ -209,6 +209,37 @@ def test_numbered_lfo_round_trips_independent_pitch_and_volume_depths(
 
 
 @pytest.mark.parametrize(
+    ('base', 'amount'),
+    [('', 50), ('lfo1_amplitude=50 ', 0), ('lfo1_amplitude=50 ', 400)],
+)
+def test_numbered_amplitude_depth_round_trips_multiplicative_factors(
+    base: str, amount: int
+) -> None:
+    result = _compile(
+        '<region> sample=a.wav key=60 lfo1_wave=0 lfo1_freq=12 '
+        f'{base}lfo1_amplitude_oncc21={amount} lfo1_amplitude_oncc22=100',
+        profile='diagnose',
+        depth_profile='portable_step',
+    )
+    assert result.complete and result.instrument and result.binding, (
+        result.unimplemented
+    )
+    written = exporter.write(
+        result.instrument,
+        midi_binding=result.binding,
+        lfo_depth_response='portable_step',
+    )
+    assert written.complete, written.unimplemented
+    assert f'lfo1_amplitude_oncc21={amount}' in written.contents.splitlines()
+    restored = _compile(
+        written.contents, profile='diagnose', depth_profile='portable_step'
+    )
+    assert restored.complete and restored.instrument and restored.binding
+    assert restored.instrument.body == result.instrument.body
+    assert restored.binding.body == result.binding.body
+
+
+@pytest.mark.parametrize(
     ('text', 'profile', 'midi', 'opcodes', 'reason'),
     [
         (

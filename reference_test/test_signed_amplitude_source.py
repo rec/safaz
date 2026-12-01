@@ -97,9 +97,9 @@ def test_sfizz_signed_amplitude_multiplies_an_independent_release_level(
                 assert audio[release + period // 2, 0] > threshold
 
 
-@pytest.mark.parametrize('source', ['cc', 'cc-ramp', 'lfo'])
+@pytest.mark.parametrize('source', ['cc', 'cc-ramp', 'lfo', 'lfo-depth'])
 def test_converted_signed_amplitude_survives_release_and_live_restore(
-    source: Literal['cc', 'cc-ramp', 'lfo'], tmp_path: Path
+    source: Literal['cc', 'cc-ramp', 'lfo', 'lfo-depth'], tmp_path: Path
 ) -> None:
     rate = harness.RATE
     period = 16_384
@@ -109,7 +109,8 @@ def test_converted_signed_amplitude_survives_release_and_live_restore(
     soundfile.write(tmp_path / 'sample.wav', sample, rate, subtype='PCM_16')
     sfz = tmp_path / 'amplitude.sfz'
     cc_change = 4096
-    initial_cc = 0 if source == 'cc-ramp' else 64
+    changes_cc = source in ('cc-ramp', 'lfo-depth')
+    initial_cc = 0 if changes_cc else 64
     factor: float | np.ndarray
     if source == 'cc':
         opcodes = 'amplitude_oncc1=-50'
@@ -122,6 +123,9 @@ def test_converted_signed_amplitude_survives_release_and_live_restore(
         opcodes = f'lfo1_freq={rate / period} lfo1_wave=0 lfo1_amplitude=50'
         phases = ((np.arange(rate) - onset) % period) / period
         factor = (0.5 * (1 - 4 * np.abs((phases + 0.25) % 1 - 0.5)))[:, None]
+        if source == 'lfo-depth':
+            opcodes += ' lfo1_amplitude_oncc1=50 lfo1_amplitude_oncc2=100'
+            factor *= (0.5 * 64 / 127) * (np.arange(rate) >= cc_change)[:, None]
     baseline: dict[str, np.ndarray] = {}
     for label, amplitude in (('neutral', ''), ('signed', opcodes)):
         _write_sfz(sfz, amplitude)
@@ -129,6 +133,7 @@ def test_converted_signed_amplitude_survives_release_and_live_restore(
             sfz,
             amplitude_cc_response='portable_ramp',
             amplitude_lfo_response='sfizz_waveforms',
+            lfo_depth_response='portable_step',
             midi_binding=SfzMidiBindingRequest(
                 instrument=ScoreReference(path='instrument.toml'),
                 part='main',
@@ -145,20 +150,23 @@ def test_converted_signed_amplitude_survives_release_and_live_restore(
         )
         events = [
             e
-            for tick, message in (
-                (0, ControlChange(channel=1, controller=1, value=initial_cc)),
-                (onset, NoteOn(channel=1, note=60, velocity=127)),
+            for ordinal, (tick, message) in enumerate(
                 (
-                    cc_change,
-                    ControlChange(
-                        channel=1,
-                        controller=1,
-                        value=127 if source == 'cc-ramp' else initial_cc,
+                    (0, ControlChange(channel=1, controller=1, value=initial_cc)),
+                    (0, ControlChange(channel=1, controller=2, value=64)),
+                    (onset, NoteOn(channel=1, note=60, velocity=127)),
+                    (
+                        cc_change,
+                        ControlChange(
+                            channel=1,
+                            controller=1,
+                            value=127 if changes_cc else initial_cc,
+                        ),
                     ),
-                ),
-                (release, NoteOff(channel=1, note=60, velocity=0)),
+                    (release, NoteOff(channel=1, note=60, velocity=0)),
+                )
             )
-            for e in converter.feed(message, tick=tick, ordinal=0)
+            for e in converter.feed(message, tick=tick, ordinal=ordinal)
         ]
         actions = sample_instrument.prepare_trace(prepared, events, seed=0).actions
         live = NativeLiveEngine(

@@ -79,6 +79,10 @@ defined portable response. Pinned `type=rectify` uses a 2× allpass resampler
 around its signed/absolute-value mix. The portable waveshaper uses 4× FIR
 oversampling, so matching the pinned phase and transient response also needs
 a defined processor profile.
+Pinned `type=lofi` derives the quantization steps from `bitred` and uses
+allpass downsampling for both bit reduction and `decim`. uFor's bitcrusher
+uses integer bit depth and a frame count for sample holds. Exact LoFi
+conversion needs a processor with the pinned quantization and resampling.
 
 The [SFZ v1 description](https://sfzformat.com/legacy/) assigns `sync_beats`
 and `sync_offset` to sample onset against the host song position. The pinned
@@ -227,14 +231,16 @@ need separate rules for the effective end when the voice exits the loop.
   route controls for mono pan and identity-width stereo balance. Both offline
   backends match the held pinned sfizz values, step on the event frame, and
   preserve the volume contribution from the same oscillator. Native live
-  matches the offline render and replays its snapshot exactly. Legacy sign
-  crossings, controller depths for numbered amplitude, filter resonance and
-  EQ, CC curves, and player-specific step timing remain open.
+  matches the offline render and replays its snapshot exactly.
   Pinned sfizz multiplies the numbered amplitude base by each held depth CC
   factor before applying the signed waveform. An omitted base stays silent
   at maximum CC. The signed triangle reference verifies one and two CC
-  factors through attack and release. Conversion needs bounded
-  multiplicative controls on a route's depth.
+  factors through attack and release. The portable step profile imports and
+  exports those independent factors on an untimed wave 0 triangle. Both
+  offline backends and native live verify an event-timed depth change,
+  release, and native snapshot replay. Legacy sign crossings, controller
+  depths for numbered filter resonance and EQ, CC curves, and player-specific
+  step timing remain open.
   Up to eight deterministic subwaves combine with per-wave frequency ratios,
   output scales and offsets before the shared delay and fade. A pinned sfizz
   fixture checks a static sum above unity against both enge backends. A second

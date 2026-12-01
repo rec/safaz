@@ -24,6 +24,7 @@ Numbered `lfoN_pitch` and `lfoN_volume` routes use the same explicit waveform ch
 
 `lfo_depth_response="portable_step"` maps legacy depth CCs and pressure for `amplfo`, `pitchlfo`, and `fillfo` with a single zero-centered wave without delay or fade. It applies additive event-timed dB or cents changes on one side of zero, including a zero base depth. First-filter cutoff keeps the verified bounds.
 The same profile maps independent numbered `lfoN_pitch_onccX`, `lfoN_volume_onccX`, and `lfoN_pan_onccX` depths on a shared zero-centered single wave, including an omitted base and changes crossing zero.
+Plain `lfoN_amplitude_onccX` depths multiply the authored base on an untimed wave 0 triangle. A zero factor or omitted base silences the route.
 
 `lfo_beat_response="portable_transport"` maps fixed positive `lfoN_beats` periods for numbered pitch, volume, pan, filter cutoff, resonance, and EQ frequency, gain and bandwidth on an untimed triangle or pulse wave with the corresponding waveform profiles. A host tempo map supplies playing phase. `lfoN_freq` supplies the per-voice Hz fallback while stopped and defaults to zero.
 
