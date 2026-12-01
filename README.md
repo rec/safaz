@@ -1,4 +1,4 @@
-# safaz
+# 🍃 `safaz`: SFZ import and export for uFor instruments 🍃
 
 safaz reads and writes SFZ instruments using [uFor](https://github.com/rec/ufor)
 as the native instrument format. It reports unsupported features at the
