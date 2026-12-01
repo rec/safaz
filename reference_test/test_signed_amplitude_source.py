@@ -16,9 +16,9 @@ from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
 
 
-@pytest.mark.parametrize('source', ['cc', 'lfo'])
+@pytest.mark.parametrize('source', ['cc', 'lfo', 'lfo-depth'])
 def test_sfizz_signed_amplitude_multiplies_an_independent_release_level(
-    source: Literal['cc', 'lfo'],
+    source: Literal['cc', 'lfo', 'lfo-depth'],
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -62,22 +62,39 @@ def test_sfizz_signed_amplitude_multiplies_an_independent_release_level(
                 if factor < -0.1:
                     assert audio[release + period // 2, 0] < -4 * harness.PCM_ERROR
     else:
-        audio = _render(
-            probe,
-            folder,
-            'triangle',
-            f'lfo1_freq={rate / period} lfo1_wave=0 lfo1_amplitude=50',
-            notes,
-        )
-        phase = ((np.arange(len(audio)) - onset) % period) / period
+        phase = ((np.arange(len(baseline)) - onset) % period) / period
         triangle = 1 - 4 * np.abs((phase + 0.25) % 1 - 0.5)
-        expected = baseline * (0.5 * triangle[:, None])
-        np.testing.assert_allclose(audio, expected, rtol=0, atol=harness.PCM_ERROR)
         positive = onset + period // 4
-        assert audio[positive, 0] > 4 * harness.PCM_ERROR
-        assert audio[release, 0] < -4 * harness.PCM_ERROR
-        # A later positive lobe retains its sign while the amplitude EG releases.
-        assert audio[release + period // 2, 0] > 4 * harness.PCM_ERROR
+        cases = [('', 'lfo1_amplitude=50', 1.0)]
+        if source == 'lfo-depth':
+            cases = [('0 c 1 127\n', 'lfo1_amplitude_oncc1=50', 0.0)]
+            cases.extend(
+                (f'0 c 1 {v}\n', 'lfo1_amplitude=50 lfo1_amplitude_oncc1=50', v / 254)
+                for v in (0, 64, 127)
+            )
+            cases.append(
+                (
+                    '0 c 1 64\n0 c 2 64\n',
+                    'lfo1_amplitude=50 lfo1_amplitude_oncc1=50 '
+                    'lfo1_amplitude_oncc2=100',
+                    (64 / 254) * (64 / 127),
+                )
+            )
+        for index, (control, amplitude, depth) in enumerate(cases):
+            audio = _render(
+                probe,
+                folder,
+                f'triangle-{index}',
+                f'lfo1_freq={rate / period} lfo1_wave=0 {amplitude}',
+                control + notes,
+            )
+            expected = baseline * (0.5 * depth * triangle[:, None])
+            np.testing.assert_allclose(audio, expected, rtol=0, atol=harness.PCM_ERROR)
+            if depth:
+                threshold = 4 * depth * harness.PCM_ERROR
+                assert audio[positive, 0] > threshold
+                assert audio[release, 0] < -threshold
+                assert audio[release + period // 2, 0] > threshold
 
 
 @pytest.mark.parametrize('source', ['cc', 'cc-ramp', 'lfo'])

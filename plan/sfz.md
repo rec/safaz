@@ -230,6 +230,11 @@ need separate rules for the effective end when the voice exits the loop.
   matches the offline render and replays its snapshot exactly. Legacy sign
   crossings, controller depths for numbered amplitude, filter resonance and
   EQ, CC curves, and player-specific step timing remain open.
+  Pinned sfizz multiplies the numbered amplitude base by each held depth CC
+  factor before applying the signed waveform. An omitted base stays silent
+  at maximum CC. The signed triangle reference verifies one and two CC
+  factors through attack and release. Conversion needs bounded
+  multiplicative controls on a route's depth.
   Up to eight deterministic subwaves combine with per-wave frequency ratios,
   output scales and offsets before the shared delay and fade. A pinned sfizz
   fixture checks a static sum above unity against both enge backends. A second
