@@ -268,7 +268,8 @@ def support_table() -> str:
         'can drive the same destinations with `eq_lfo_response="sfizz_waveforms"` '
         'or `"portable_seeded"`. With `flex_envelope_response="portable_linear"`, '
         'fixed envelope stages can drive EQ, both filters, pitch, volume, pan, '
-        'and nonnegative amplitude. With `flex_envelope_response="portable_sampled"`, '
+        'and signed amplitude modulation. With '
+        '`flex_envelope_response="portable_sampled"`, '
         '`egN_shapeX` additionally uses the 128 sampled-power knots for that stage. '
         'The sfizz extension `egN_ampeg` can replace '
         'the voice amplitude envelope for note, pedal, and choke release. '
@@ -441,10 +442,10 @@ def support_table() -> str:
         'With `pan_cc_response="portable_ramp"`, mono pan CCs and stereo '
         'balance CCs act within the selected pair. Stereo balance requires '
         'identity width and zero output position.',
-        '`output_response="sfizz_static_buses"` adds parallel identity, static '
-        '`type=gain` or `type=width` buses `fx1` through `fx256` per pair, with '
-        'inherited `effectN` sends and independent `directtomain`, `fxNtomain` '
-        'and `fxNtomix` gains.',
+        '`output_response="sfizz_static_buses"` adds parallel buses `fx1` '
+        'through `fx256` per pair with ordered static `type=gain` and '
+        '`type=width` stages, inherited `effectN` sends and independent '
+        '`directtomain`, `fxNtomain` and `fxNtomix` gains.',
         '',
         '`variation_response="portable_seeded"` accepts bounded random gain, '
         'pitch, offset and delay in ordinary note-on regions. It preserves '

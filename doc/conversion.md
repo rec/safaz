@@ -145,7 +145,10 @@ source location.
 
 `output_response="sfizz_static_buses"` also imports and exports parallel
 `<effect>` buses `fx1` through `fx256` within each selected stereo pair.
-Each bus supports identity or one explicit `type=gain` or `type=width` stage.
+Each bus supports identity or an ordered chain of explicit `type=gain` and
+`type=width` stages. Put each stage in its own `<effect>` section with the
+same output and bus. Export writes one section per stage of a linear stereo
+graph and folds omitted-type identity sections into the bus's routing.
 Explicit effect `width` values from -100 to 100 follow the pinned
 sfizz effect's double percentage normalization and use its constant-power
 lookup coefficients in a static stereo matrix. Omitted effect `width`
@@ -162,7 +165,7 @@ sum into the bus's portable stereo return. Pass
 `effect_routing=imported.effect_routing` to `write` to preserve the original
 Main/Mix split. Without that metadata export fills Main first, up to 100%,
 then uses Mix for any remaining return gain. A send without a declared bus,
-chained effects, other processors, and dynamic effect controls retain
+routes between buses, other processors, and dynamic effect controls retain
 source diagnostics. enge supports these profiles offline and in native live
 playback. The live callback capacity must fit the authored graph's block limit.
 
@@ -661,10 +664,11 @@ One envelope can drive `egN_pitch` and `egN_volume`, both filters'
 `egN_eqXfreq`, `egN_eqXgain`, and `egN_eqXbw`. Pitch and cutoff depths are
 in cents. Volume and resonance are in dB, and the EQ depths use Hz, dB,
 and octaves respectively. Filters and EQ use their existing response
-profiles and combined modulation bounds. `egN_amplitude` multiplies gain
-by the envelope level times its percentage depth. Nonzero amplitude
-depths require nonnegative envelope levels. A zero depth explicitly mutes
-the route's voice. Controller-driven destination depths remain diagnosed.
+profiles and combined modulation bounds. `egN_amplitude` multiplies gain by
+the envelope level times its signed percentage depth, independently of the
+voice amplitude envelope. Bipolar levels and negative depths preserve their
+sign through fixed held and release stages. A zero depth explicitly mutes the
+route's voice. Controller-driven destination depths remain diagnosed.
 
 The sfizz extension `egN_ampeg` replaces the voice amplitude envelope.
 The lowest enabled index wins. The flag accepts on/off and integer

@@ -176,8 +176,8 @@ at use sites with recursive and undefined variables rejected. Unsupported
 forms of `<curve>`, `<effect>`, and `<sample>` have located diagnostics.
 
 The explicit `sfizz_static_buses` profile maps parallel FX1 through FX256
-identity, gain and width buses per stereo pair, with independent dry and
-return gains and shared per-bus effects.
+buses per stereo pair, with independent dry and return gains and ordered
+static gain and width stages on each bus.
 `sfizz_fixed_phase` maps built-in sine and silence to generated sampler slots.
 `portable_band_limited` adds triangle, square, and saw with an explicit
 portable phase, signed gain, and harmonic cutoff driven by the resolved pitch.

@@ -1,7 +1,14 @@
 from textwrap import dedent
 
 import pytest
-from ufor.audio_effects import ChannelMatrix, Gain
+from ufor.audio_effects import (
+    ChannelMatrix,
+    Connection,
+    Crossfader,
+    Gain,
+    InputSource,
+    ProcessorSource,
+)
 from ufor.samples.instrument import GeneratedSampleSlot, SampleSlot
 from ufor.samples.metadata import AudioMetadata
 from ufor.time import Rate, Timebase
@@ -138,6 +145,84 @@ def test_static_width_effect_round_trips_its_channel_matrix(authored: str) -> No
     assert restored.effect_routing == imported.effect_routing
 
 
+def test_static_effect_chain_round_trips_in_authored_order() -> None:
+    imported = compile_effects(
+        dedent("""
+        <effect> bus=fx1 type=gain gain=-6 directtomain=20
+        <effect> bus=fx2 fx2tomix=30
+        <effect> bus=fx1 type=width width=0
+        <effect> bus=fx1 fx1tomain=25 fx1tomix=50
+        <effect> bus=fx1 type=gain gain=0
+        <region> sample=source.wav effect1=75 effect2=10
+        """)
+    )
+    assert imported.complete and (score := imported.instrument) is not None
+    chain, parallel = score.body.effect_buses
+    first, width, last = chain.graph.processors
+    assert isinstance(first, Gain) and first.gain_db == -6
+    assert isinstance(width, ChannelMatrix)
+    assert isinstance(last, Gain) and last.gain_db == 0
+    assert chain.graph.dependencies() == {
+        first.name: set(),
+        width.name: {first.name},
+        last.name: {width.name},
+    }
+    assert len(parallel.graph.processors) == 1
+    reported = exporter.write(
+        score, output_response=PROFILE, effect_routing=imported.effect_routing
+    )
+    assert reported.complete, reported.unimplemented
+    assert reported.contents.count('directtomain=20') == 1
+    assert reported.contents.count('fx1tomain=25') == 1
+    restored = compile_effects(reported.contents)
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.effect_buses == score.body.effect_buses
+    assert restored.effect_routing == imported.effect_routing
+
+
+def test_static_effect_chain_rejects_branches_on_export() -> None:
+    imported = compile_effects(
+        '<effect> bus=fx1 type=gain gain=-6 fx1tomain=75\n'
+        '<effect> bus=fx1 type=gain gain=3\n'
+        '<region> sample=source.wav effect1=75'
+    )
+    assert imported.complete and (score := imported.instrument) is not None
+    bus = score.body.effect_buses[0]
+    wiring = [
+        c.model_copy(update={'source': InputSource(input=bus.graph.inputs[0].name)})
+        for c in bus.graph.connections
+    ]
+    crossfade = Crossfader(name='merged', law='linear')
+    wiring.extend(
+        Connection(
+            processor=crossfade.name,
+            port=port,
+            source=ProcessorSource(processor=p.name),
+        )
+        for port, p in zip(('first', 'second'), bus.graph.processors, strict=True)
+    )
+    graph = type(bus.graph).model_validate(
+        bus.graph.model_copy(
+            update={
+                'processors': [*bus.graph.processors, crossfade],
+                'connections': wiring,
+                'output': ProcessorSource(processor=crossfade.name),
+            }
+        ).model_dump()
+    )
+    body = score.body.model_copy(
+        update={'effect_buses': [bus.model_copy(update={'graph': graph})]}
+    )
+    written = exporter.write(
+        score.model_copy(update={'body': body}), output_response=PROFILE
+    )
+    assert not written.complete
+    assert InstrumentLocation(path='body.effect_buses[0]') in [
+        d.location for d in written.unimplemented
+    ]
+    assert '<effect>' not in written.contents
+
+
 def test_static_width_effect_rejects_noncanonical_channel_matrix() -> None:
     imported = compile_effects(
         '<effect> bus=fx1 type=width fx1tomix=50 width=37.5\n'
@@ -170,8 +255,8 @@ def test_static_width_effect_rejects_noncanonical_channel_matrix() -> None:
         '<effect> bus=fx1 type=width width=101 fx1tomain=50',
         '<effect> bus=fx1 fx1tomain=101',
         '<effect> bus=fx1 fx1tomain=50\n<effect> bus=main type=gain gain=-6',
-        '<effect> bus=fx1 type=gain gain=6 fx1tomain=50\n'
-        '<effect> bus=fx1 type=gain gain=-6',
+        '<effect> bus=fx1 type=gain gain=6 fx1tomain=50\n<effect> bus=fx1 type=fverb',
+        '<effect> bus=fx1 fx1tomain=50 fx1tofx2=100',
         '<effect> bus=fx257 fx257tomain=50',
     ],
 )

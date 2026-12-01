@@ -166,13 +166,6 @@ def flex_envelopes(
                     unimplemented, declaration, 'SFZ envelope depth is out of range'
                 )
                 continue
-            if option == 'amplitude' and minimum < 0 and depth:
-                _add_unimplemented(
-                    unimplemented,
-                    declaration,
-                    'Bipolar SFZ envelope amplitude requires signed sample gain',
-                )
-                continue
             if not depth and option != 'amplitude':
                 continue
             if option == 'pan':
@@ -281,8 +274,6 @@ def flex_envelope_export(
             )
         candidates = (d for estimate in estimates for d in nearby_values(estimate))
     elif destination in ('amplitude', 'pan'):
-        if destination == 'amplitude' and minimum < 0 and end:
-            return None
         candidates = nearby_values(end * 100)
     else:
         candidates = iter((end,))
@@ -367,7 +358,7 @@ def _destination(option: str) -> tuple[modulation.Target, modulation.Unit, int, 
             -limit,
             limit,
         )
-    low, high = (0, 10000) if option == 'amplitude' else CONTROLLER_DEPTHS[option][:2]
+    low, high = CONTROLLER_DEPTHS[option][:2]
     if option == 'pitch':
         return (
             modulation.Target(name='processing', parameter='tuning_cents'),

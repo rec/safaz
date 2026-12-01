@@ -114,7 +114,7 @@ def import_effects[Slot: SampleSlot | GeneratedSampleSlot](
 def _import_pair(
     owner: str, pair: int, channels: list[str], declarations: list[ParsedEffect]
 ) -> tuple[float, dict[int, EffectBus], list[SfzEffectRouting]] | None:
-    processors: dict[int, audio_effects.Gain | audio_effects.ChannelMatrix] = {}
+    processors: dict[int, list[audio_effects.Gain | audio_effects.ChannelMatrix]] = {}
     return_text: dict[tuple[int, str], str] = {}
     numbers: set[int] = set()
     direct_text = '100'
@@ -140,9 +140,9 @@ def _import_pair(
         numbers.add(number)
         if explicit_processor:
             processor = _effect_processor(values)
-            if number in processors or processor is None:
+            if processor is None:
                 return None
-            processors[number] = processor
+            processors.setdefault(number, []).append(processor)
     direct = _bounded(direct_text, 0, 100)
     if direct is None or not numbers:
         return None
@@ -155,11 +155,11 @@ def _import_pair(
             return None
         bus_name = f'sfz-output-{pair}-fx{number}'
         split = SfzEffectRouting(bus=bus_name, main=main / 100, mix=mix / 100)
-        processor = processors.get(number) or audio_effects.Gain(name='gain', gain_db=0)
+        stages = processors.get(number) or [audio_effects.Gain(name='gain', gain_db=0)]
         indexed[number] = EffectBus(
             name=bus_name,
             input_channels=channels,
-            graph=_effect_graph(owner, processor),
+            graph=_effect_graph(owner, stages),
             returns=[
                 ChannelRoute(input=i, output=o, gain=split.main + split.mix)
                 for i, o in zip(('left', 'right'), channels, strict=True)
@@ -221,15 +221,15 @@ def export_effects(
                 'SFZ effects require output_response="sfizz_static_buses"',
             )
             continue
-        effect = _effect_opcodes(bus.graph)
-        wet = _return_gain(bus)
+        stages = _effect_opcodes(bus.graph)
+        wet = _return_gain(bus) if stages is not None else None
         matching = [r for r in routing if r.bus == bus.name]
         pair_gains = dry.get(pair, {1.0}) if pair is not None else set()
         direct = next(iter(pair_gains)) if len(pair_gains) == 1 else None
         if (
             not valid_stereo_pairs(outputs)
             or pair is None
-            or effect is None
+            or stages is None
             or wet is None
             or direct is None
             or not 0 <= direct <= 1
@@ -237,7 +237,7 @@ def export_effects(
             _issue(
                 issues,
                 f'body.effect_buses[{index}]',
-                'SFZ effect buses require one output pair and a common direct gain',
+                'SFZ requires a static stereo effect chain and a common direct gain',
             )
             continue
         if len(matching) > 1 or (
@@ -268,19 +268,21 @@ def export_effects(
                 )
                 continue
             occupied.add(number)
-        section = [
+        header = [
             '<effect>',
             f'output={pair}',
             f'bus=fx{number}',
         ]
+        section = list(header)
         if pair not in exported_pairs:
             section.append(f'directtomain={_percent(direct)}')
             exported_pairs.add(pair)
         section.extend(
             [f'fx{number}tomain={_percent(main)}', f'fx{number}tomix={_percent(mix)}']
         )
-        section.extend(effect)
+        section.extend(stages[0])
         sections.append(section)
+        sections.extend([*header, *stage] for stage in stages[1:])
         addresses[bus.name] = (pair, number)
 
     sends: dict[str, list[Opcode]] = {}
@@ -337,8 +339,22 @@ def _effect_processor(
 
 
 def _effect_graph(
-    owner: str, processor: audio_effects.Gain | audio_effects.ChannelMatrix
+    owner: str, stages: list[audio_effects.Gain | audio_effects.ChannelMatrix]
 ) -> audio_effects.EffectGraph:
+    if len(stages) > 1:
+        stages = [
+            p.model_copy(update={'name': f'{p.name}-{index}'})
+            for index, p in enumerate(stages, 1)
+        ]
+    source: audio_effects.AudioSource = audio_effects.InputSource(input='send')
+    connections: list[audio_effects.Connection] = []
+    for processor in stages:
+        connections.append(
+            audio_effects.Connection(
+                processor=processor.name, port='input', source=source
+            )
+        )
+        source = audio_effects.ProcessorSource(processor=processor.name)
     return audio_effects.EffectGraph(
         scope=audio_effects.AttachmentScope.instrument,
         owner=owner,
@@ -349,15 +365,9 @@ def _effect_graph(
                 source=audio_effects.MainStream(),
             )
         ],
-        processors=[processor],
-        connections=[
-            audio_effects.Connection(
-                processor=processor.name,
-                port='input',
-                source=audio_effects.InputSource(input='send'),
-            )
-        ],
-        output=audio_effects.ProcessorSource(processor=processor.name),
+        processors=stages,
+        connections=connections,
+        output=source,
         maximum_block_frames=512,
     )
 
@@ -392,15 +402,42 @@ def _return_gain(bus: EffectBus) -> float | None:
     return None
 
 
-def _effect_opcodes(graph: audio_effects.EffectGraph) -> list[str] | None:
+def _effect_opcodes(graph: audio_effects.EffectGraph) -> list[list[str]] | None:
     if (
-        len(graph.processors) != 1
+        len(graph.inputs) != 1
+        or graph.inputs[0].channels != ['left', 'right']
+        or not isinstance(graph.inputs[0].source, audio_effects.MainStream)
         or graph.modulation.parameters
         or graph.modulation.routes
         or graph.bindings
+        or graph.envelfos
+        or graph.timebases
+        or graph.assets
+        or len(graph.connections) != len(graph.processors)
     ):
         return None
-    processor = graph.processors[0]
+    source: audio_effects.AudioSource = audio_effects.InputSource(
+        input=graph.inputs[0].name
+    )
+    processors = {p.name: p for p in graph.processors}
+    connections = {(c.processor, c.port): c.source for c in graph.connections}
+    stages: list[list[str]] = []
+    for name in graph.order():
+        if connections.get((name, 'input')) != source:
+            return None
+        opcodes = _stage_opcodes(processors[name])
+        if opcodes is None:
+            return None
+        if not opcodes and len(processors) > 1:
+            opcodes = ['type=gain', 'gain=0']
+        stages.append(opcodes)
+        source = audio_effects.ProcessorSource(processor=name)
+    if graph.output != source:
+        return None
+    return stages
+
+
+def _stage_opcodes(processor: audio_effects.Processor) -> list[str] | None:
     if (
         isinstance(processor, audio_effects.Gain)
         and processor.mix == 1
@@ -410,22 +447,8 @@ def _effect_opcodes(graph: audio_effects.EffectGraph) -> list[str] | None:
             return ['type=gain', f'gain={processor.gain_db:.15g}']
         return []
     if isinstance(processor, audio_effects.ChannelMatrix):
-        if (
-            len(graph.inputs) != 1
-            or graph.inputs[0].channels != ['left', 'right']
-            or not isinstance(graph.inputs[0].source, audio_effects.MainStream)
-            or graph.output != audio_effects.ProcessorSource(processor=processor.name)
-            or graph.connections
-            != [
-                audio_effects.Connection(
-                    processor=processor.name,
-                    port='input',
-                    source=audio_effects.InputSource(input=graph.inputs[0].name),
-                )
-            ]
-            or processor.input_channels != ['left', 'right']
-            or processor.output_channels != ['left', 'right']
-        ):
+        stereo = ['left', 'right']
+        if processor.input_channels != stereo or processor.output_channels != stereo:
             return None
         (same, cross), (other_cross, other_same) = processor.coefficients
         if (same, cross) != (other_same, other_cross):

@@ -2066,7 +2066,7 @@ def test_fixed_beat_lfo_round_trips_shared_eq_frequency_gain_and_bandwidth(
     assert restored.instrument.body.slots[0] == slot
 
 
-@pytest.mark.parametrize('amplitude', [0, 62.5])
+@pytest.mark.parametrize('amplitude', [0, 62.5, -62.5])
 def test_linear_envelope_round_trips_shared_held_and_release_stages(
     amplitude: float,
 ) -> None:
@@ -2103,11 +2103,14 @@ def test_linear_envelope_round_trips_shared_held_and_release_stages(
     assert restored.complete and restored.instrument is not None
     assert restored.instrument.body.slots[0] == slot
     bipolar = _compile(text.replace('eg1_level0=0.1', 'eg1_level0=-0.1'), **options)
-    assert bipolar.instrument is not None
-    assert bipolar.complete == (amplitude == 0)
-    assert len(bipolar.instrument.body.slots[0].modulation.routes) == (
-        len(slot.modulation.routes) - bool(amplitude)
+    assert bipolar.complete and bipolar.instrument is not None, bipolar.unimplemented
+    written = exporter.write(bipolar.instrument)
+    assert written.complete, written.unimplemented
+    recovered = _compile(written.contents, **options)
+    assert recovered.complete and recovered.instrument is not None, (
+        recovered.unimplemented
     )
+    assert recovered.instrument.body.slots == bipolar.instrument.body.slots
     unsupported = _compile(text + ' eg1_shape1=1', **options)
     assert unsupported.instrument is not None and not unsupported.complete
     assert not unsupported.instrument.body.slots[0].envelfos
@@ -2238,6 +2241,22 @@ def test_flex_ampeg_fast_choke_preserves_conventional_victims() -> None:
     modes = {c.group: c.mode for c in trigger.chokes}
     assert modes[flexible.choke_group] == 'release'
     assert modes[legacy.choke_group] == 'immediate'
+
+
+def test_flex_ampeg_diagnoses_bipolar_replacement_separately() -> None:
+    result = _compile(
+        '<region> sample=audio/glass.wav eg1_ampeg=1 eg1_level0=-0.5 '
+        'eg1_time1=0.1 eg1_amplitude=50',
+        flex_envelope_response='portable_linear',
+    )
+    assert result.instrument is not None
+    (issue,) = result.unimplemented
+    assert isinstance(issue.location, SfzLocation)
+    assert issue.location.opcode == 'eg1_ampeg'
+    assert 'requires nonnegative levels' in issue.reason
+    (slot,) = result.instrument.body.slots
+    assert slot.envelope != slot.envelfos['flex-envelope-1']
+    assert any(r.name == 'flex-envelope-1-amplitude' for r in slot.modulation.routes)
 
 
 def test_timed_choke_inheritance_and_fade_round_trip() -> None:

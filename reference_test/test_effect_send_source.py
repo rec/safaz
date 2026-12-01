@@ -261,14 +261,17 @@ def test_static_effect_width_uses_pinned_crossmix(
     _compare_renderers(imported, folder, onsets, reference)
 
 
-def test_parallel_static_buses_match_pinned_and_round_trip(
-    reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
+@pytest.mark.parametrize('chained', [False, True], ids=['parallel', 'same-bus-chain'])
+def test_static_buses_match_pinned_and_round_trip(
+    chained: bool,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
         pytest.skip('Parallel effect buses require the pinned sfizz MIDI probe')
     _, _, _, output = reference_paths
-    folder = output / 'effect-parallel-buses'
+    folder = output / ('effect-stage-chain' if chained else 'effect-parallel-buses')
     folder.mkdir()
     soundfile.write(
         folder / 'source.wav',
@@ -277,11 +280,21 @@ def test_parallel_static_buses_match_pinned_and_round_trip(
         subtype='PCM_16',
     )
     sfz = folder / 'instrument.sfz'
+    first_stage = ' type=width width=0' if chained else ''
+    continuation = (
+        '<effect> output=1 bus=fx1 type=gain gain=-6\n'
+        '<effect> output=1 bus=fx1 type=width width=0\n'
+        '<effect> output=1 bus=fx1 type=gain gain=0\n'
+        if chained
+        else ''
+    )
     sfz.write_text(
         '<control> set_cc7=127\n'
-        '<effect> output=1 bus=fx1 directtomain=65 fx1tomain=50 fx2tomain=20\n'
+        '<effect> output=1 bus=fx1 directtomain=65 fx1tomain=50 '
+        f'fx2tomain=20{first_stage}\n'
         '<effect> output=1 bus=fx2 directtomain=30 type=gain gain=-6 '
         'fx1tomix=25 fx2tomix=40\n'
+        f'{continuation}'
         '<global> sample=source.wav end=4095 loop_mode=one_shot amp_veltrack=0 '
         'pitch_keytrack=0\n'
         '<region> key=60 output=0 pan=-100\n'
@@ -329,6 +342,20 @@ def test_parallel_static_buses_match_pinned_and_round_trip(
         soundfile.write(raw.with_suffix('.wav'), audio, harness.RATE, subtype='FLOAT')
         pinned.append(audio)
     np.testing.assert_array_equal(pinned[1], pinned[0])
+    if chained:
+        # Two half-power width matrices multiply to an all-ones matrix.
+        # FX2 stays independent and carries only the left-hand voices.
+        step_gain = 10 ** (-6 / 20)
+        normalization = 10 ** (3 / 20) * harness.MASTER_GAIN / 32
+        fx1 = (0.4 + 0.1 + 0.65) * 0.75 * step_gain
+        fx2 = (0.35 + 0.75) * 0.60 * step_gain
+        expected = np.asarray([1, 0, 0.60 + fx1 + fx2, 0.30 + fx1]) * normalization
+        np.testing.assert_allclose(
+            pinned[0][1088:1152],
+            np.broadcast_to(expected, (64, 4)),
+            rtol=0,
+            atol=harness.FLOAT_ERROR,
+        )
     _compare_renderers(imported, folder, onsets, pinned[0])
 
 
