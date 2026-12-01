@@ -7,8 +7,10 @@ import harness
 import numpy as np
 import pytest
 import soundfile
+from enge.live import NativeLiveEngine
 from enge.sample_instrument import (
     OfflineSampler,
+    PersistentSampler,
     SamplerSnapshot,
     prepare,
     prepare_trace,
@@ -110,7 +112,7 @@ def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
 
 
 @pytest.mark.parametrize('wave', [0, 3], ids=['triangle', 'square'])
-def test_offline_fixed_beat_lfo_shares_seeks_across_pitch_volume_and_pan(
+def test_fixed_beat_lfo_shares_seeks_across_pitch_volume_and_pan(
     reference_output: Path,
     wave: int,
 ) -> None:
@@ -201,6 +203,24 @@ def test_offline_fixed_beat_lfo_shares_seeks_across_pitch_volume_and_pan(
             audio[ONSET:], expected, rtol=0, atol=harness.FLOAT_ERROR
         )
 
+    live = NativeLiveEngine(
+        {'sampler': PersistentSampler(prepared, voices=1, tempo_map=tempo)}, end
+    )
+    rendered = np.empty((end, 2))
+    live.advance_into({'sampler': actions}, [], 0, split, rendered[:split])
+    saved = live.snapshot()
+    live.advance_into({'sampler': []}, [], split, end, rendered[split:])
+    np.testing.assert_allclose(
+        rendered[ONSET:], expected, rtol=0, atol=harness.FLOAT_ERROR
+    )
+    live.restore(saved)
+    replay = np.empty_like(rendered[split:])
+    offset = boundary - split
+    live.advance_into({'sampler': []}, [], split, boundary, replay[:offset])
+    live.advance_into({'sampler': []}, [], boundary, end, replay[offset:])
+    np.testing.assert_array_equal(replay, rendered[split:])
+    soundfile.write(folder / 'native-live.wav', rendered, rate, subtype='FLOAT')
+
 
 @pytest.mark.parametrize('wave', [0, 3], ids=['triangle', 'pulse'])
 def test_fixed_beat_lfo_routes_to_both_filters(
@@ -273,6 +293,17 @@ def test_fixed_beat_lfo_routes_to_both_filters(
             audio[ONSET:, 0], expected, rtol=0, atol=harness.FLOAT_ERROR
         )
         np.testing.assert_allclose(audio[:, 1], 0, rtol=0, atol=harness.FLOAT_ERROR)
+
+    native_live = NativeLiveEngine(
+        {'sampler': PersistentSampler(prepared, voices=1, tempo_map=_seek_tempo())}, end
+    )
+    audio = np.empty((end, 2))
+    native_live.advance_into({'sampler': actions}, [], 0, end, audio)
+    soundfile.write(folder / 'native-live.wav', audio, rate, subtype='FLOAT')
+    np.testing.assert_allclose(
+        audio[ONSET:, 0], expected, rtol=0, atol=harness.FLOAT_ERROR
+    )
+    np.testing.assert_allclose(audio[:, 1], 0, rtol=0, atol=harness.FLOAT_ERROR)
 
 
 def _check_held_filters(

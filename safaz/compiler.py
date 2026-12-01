@@ -2500,10 +2500,19 @@ def _source_window(
         reason = 'CC sample bounds require standard 7-bit MIDI controllers'
     elif not ordinary_attack:
         reason = 'CC sample bounds require an ordinary note-on region'
+    elif (loop := sample.loop) is not None and (
+        reverse
+        or loop.direction != enums.Direction.forward
+        or loop.mode != enums.LoopMode.through_release
+        or loop.repeat_count is not None
+        or any(bound == 'offset' for bound, _ in declarations)
+    ):
+        reason = (
+            'Looped CC sample bounds require end-only depths and an indefinite '
+            'forward continuous loop'
+        )
     elif reverse and not sfizz_reverse_coordinates:
         reason = 'Reverse CC sample bounds require reverse_coordinates="sfizz_stream"'
-    elif sample.loop is not None:
-        reason = 'CC sample bounds with a loop require a separate loop policy'
     elif (
         settings.play_count not in (None, 1)
         or settings.repeat_span_frames is not None
@@ -2520,6 +2529,10 @@ def _source_window(
             control = 'sustain' if number == 64 else f'cc-{number}'
             depths[bound][control] = _integer(
                 declaration.value, declaration.opcode, minimum=-(2**53), maximum=2**53
+            )
+        if sample.loop is not None:
+            return sample, SourceWindowControls(
+                end_depths=depths['end'], loop_policy='preserve_continuous'
             )
         window = SourceWindowControls(
             offset_frames=_integer(values.get('offset', '0'), 'offset', minimum=0),

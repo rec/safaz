@@ -9,7 +9,7 @@ import soundfile
 from enge import sample_instrument
 from enge.live import NativeLiveEngine
 from enge.performance import MidiConverter
-from middy.messages import ControlChange, NoteOn
+from middy.messages import ControlChange, NoteOff, NoteOn
 from ufor.interface import ScoreReference
 
 from safaz.model import SfzMidiBindingRequest
@@ -188,6 +188,88 @@ def test_controller_sample_end_keeps_the_authored_continuous_loop(
             )
     if release:
         assert np.max(np.abs(shortened[8000:8256])) < harness.PCM_ERROR
+        _verify_portable_continuous_loop(sfz, source, initial_offset)
+
+
+def _verify_portable_continuous_loop(
+    sfz: Path, source: np.ndarray, initial_offset: int
+) -> None:
+    imported = read(
+        sfz,
+        sample_window_response='portable_onset',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert imported.complete and imported.instrument and imported.binding, (
+        imported.unimplemented
+    )
+    score = imported.instrument
+    prepared = sample_instrument.prepare(score, {score.assets[0].name: source})
+    rate = harness.RATE
+    release = 2304
+    full: dict[str, np.ndarray] = {}
+    for value in (0, 127):
+        converter = MidiConverter(
+            source='keys', binding=imported.binding, instrument=score
+        )
+        events = [
+            e
+            for t, m in (
+                (0, ControlChange(channel=1, controller=21, value=value)),
+                (256, NoteOn(channel=1, note=60, velocity=127)),
+                (release, NoteOff(channel=1, note=60, velocity=0)),
+            )
+            for e in converter.feed(m, tick=t, ordinal=0)
+        ]
+        actions = sample_instrument.prepare_trace(prepared, events, seed=0).actions
+        live = NativeLiveEngine(
+            {'sampler': sample_instrument.PersistentSampler(prepared, voices=1)}, rate
+        )
+        live_audio = np.empty((rate, 2))
+        split = release + 61
+        live.advance_into({'sampler': actions}, [], 0, split, live_audio[:split])
+        saved = live.snapshot()
+        live.advance_into({'sampler': []}, [], split, rate, live_audio[split:])
+        live.restore(saved)
+        replay = np.empty_like(live_audio[split:])
+        live.advance_into({'sampler': []}, [], split, rate, replay)
+        np.testing.assert_array_equal(replay, live_audio[split:])
+        for backend, audio in (
+            (
+                'numpy',
+                sample_instrument.OfflineSampler(prepared, 'numpy').advance(
+                    actions, 0, rate
+                ),
+            ),
+            (
+                'native',
+                sample_instrument.OfflineSampler(prepared, 'native').advance(
+                    actions, 0, rate
+                ),
+            ),
+            ('native-live', live_audio),
+        ):
+            if value == 0:
+                full[backend] = audio
+            else:
+                np.testing.assert_array_equal(audio, full[backend])
+                for frame, ratio in (
+                    (2640 - initial_offset, 0),
+                    (2896 - initial_offset, 2),
+                ):
+                    left, right = audio[frame : frame + 64].T
+                    assert np.min(right) > 0
+                    np.testing.assert_allclose(left / right, ratio, rtol=0, atol=1e-12)
+                assert np.max(np.abs(audio[8000:8256])) < harness.PCM_ERROR
+            soundfile.write(
+                sfz.with_name(f'{backend}-end-{value}.wav'),
+                audio,
+                rate,
+                subtype='FLOAT',
+            )
 
 
 def _render(probe: str, sfz: Path, event_text: str, name: str) -> np.ndarray:

@@ -77,7 +77,7 @@ the last pass. The profile requires a fixed source offset and at least three
 source frames. Backward repeats require `reverse_coordinates="sfizz_stream"`.
 The cursor supports advances of at most one repeat span per output tick.
 
-`sample_window_response="portable_onset"` captures `offset_onccN` and
+`sample_window_response="portable_onset"` captures unlooped `offset_onccN` and
 `end_onccN` at note-on. It also reads the `offset_ccN` and `end_ccN`
 spellings. The profile uses a shared MIDI binding for standard 7-bit
 controllers. It truncates each normalized depth contribution toward zero
@@ -85,8 +85,8 @@ in playback-order source frames. Offset clamps at the start of the
 playback stream, and end clamps at the static slice cap. Held CC changes
 apply to later starts. The portable calculation uses double precision.
 
-The profile requires an unlooped note-on region with no repeats, end
-processing or random offset. Reverse playback requires
+The profile requires a note-on region with no repeats, end processing, or
+random offset. Unlooped reverse playback requires
 `reverse_coordinates="sfizz_stream"`. Export uses the same profile and
 writes `offset_onccN` and `end_onccN`.
 
@@ -95,8 +95,15 @@ When the bounds can produce an empty interval, safaz selects uFor's
 on the MIDI tick, including with an authored delay. It starts no renderer
 and uses no voice capacity. Pinned sfizz still allocates the incoming voice
 before detecting the empty interval during rendering, so its temporary
-polyphony and release-layer behavior can differ. Bounds combined with
-looping still produce a diagnostic.
+polyphony and release-layer behavior can differ.
+
+For forward, indefinite `loop_continuous` regions with a fixed offset, the
+profile retains end CC depths for export and uses the authored loop through
+release. Pinned sfizz keeps that loop even when the effective end precedes
+the initial offset. Both enge offline backends and native live preserve
+traversal through release. A native live fixture verifies snapshot replay.
+Offset CCs, finite loops, sustain loops, and reverse loops still produce a
+diagnostic when combined with controller bounds.
 
 Imported channel maps are identity or the standard mono-to-stereo law.
 Each imported instrument selects `body.pan_law="sfizz"`. Mono `pan` and stereo
@@ -392,7 +399,9 @@ gain and bandwidth on an untimed triangle or pulse with the matching waveform
 profile. A host tempo map supplies
 the playing phase. The voice advances its separate `lfoN_freq` phase while
 transport is stopped and resumes it after subsequent stops. The stopped rate
-defaults to zero.
+defaults to zero. Pass the same predeclared `TempoMap` to enge's offline
+or persistent sampler. Native live playback applies the scheduled play,
+stop, and seek points at their exact frames.
 
 With a shared MIDI binding, `lfo_rate_response="portable_step"` imports plain
 `lfoN_freq_onccK`, `amplfo_freq_onccK`, `pitchlfo_freq_onccK`, and

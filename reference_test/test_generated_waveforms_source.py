@@ -21,26 +21,8 @@ def test_pinned_generated_waves_have_pitch_dependent_bandwidth(
         pytest.skip('Generated oscillator spectra require the pinned sfizz probe')
     folder = reference_paths[3] / f'generated-{shape}-{key}'
     folder.mkdir()
-    events = folder / 'events.txt'
-    events.write_text(f'256 n {key} 127\n')
     names = ('triangle', 'tri') if shape == 'triangle' else (shape,)
-    audio: list[np.ndarray] = []
-    for name in names:
-        sfz = folder / f'{name}.sfz'
-        sfz.write_text(
-            '<control> set_cc7=127\n'
-            f'<region> sample=*{name} key={key} amp_veltrack=0 '
-            'oscillator_phase=0 pan=-100\n'
-        )
-        raw = sfz.with_suffix('.f32')
-        subprocess.run(
-            [probe, str(sfz), str(events), str(raw)], check=True, timeout=120
-        )
-        rendered = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
-        soundfile.write(
-            raw.with_suffix('.wav'), rendered, harness.RATE, subtype='FLOAT'
-        )
-        audio.append(rendered)
+    audio = [_render(probe, folder, n, key) for n in names]
     if len(audio) == 2:
         np.testing.assert_array_equal(audio[0], audio[1])
 
@@ -66,3 +48,88 @@ def test_pinned_generated_waves_have_pitch_dependent_bandwidth(
         # The fifth harmonic at 35.2 kHz would fold to 12.8 kHz.
         folded = (harness.RATE - 5 * frequency) * frames // harness.RATE
         assert normalized[folded] < 0.005
+
+
+def test_pinned_generated_waves_have_signed_levels_relative_to_sine(
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Generated oscillator spectra require the pinned sfizz probe')
+    folder = reference_paths[3] / 'generated-signed-harmonics-440hz'
+    folder.mkdir()
+    harmonics = (1, 2, 3, 5)
+    sine = _coefficients(_render(probe, folder, 'sine', 69), 440, (1,))[0]
+    assert sine.imag > 0.02
+    assert abs(sine.real) < 0.005 * sine.imag
+
+    # Pinned HarmonicProfile::generate rotates every frequency bin by pi/2.
+    # The unnormalized IFFT's common scale and pan cancel against *sine.
+    # The source supplies a distinct amplitude multiplier for saw and square.
+    rms_scale = np.sqrt(2 / 3)
+    for name, fundamental, partials in (
+        ('triangle', -8 / np.pi**2, (0, -1 / 9, 1 / 25)),
+        ('square', -4 * rms_scale / np.pi, (0, 1 / 3, 1 / 5)),
+        ('saw', 2 * rms_scale / np.pi, (-1 / 2, 1 / 3, 1 / 5)),
+    ):
+        measured = _coefficients(_render(probe, folder, name, 69), 440, harmonics)
+        expected = fundamental * np.array([1, *partials])
+        np.testing.assert_allclose(measured / sine, expected, rtol=0, atol=0.005)
+
+
+def test_pinned_generated_saw_drops_its_fourth_harmonic_at_one_table_boundary(
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Generated oscillator spectra require the pinned sfizz probe')
+    folder = reference_paths[3] / 'generated-table-boundary-20'
+    folder.mkdir()
+    # Quality 1 interpolates within one table. Its mipmap index is rounded
+    # down. The index-20 boundary is about 5209.7 Hz and the cutoff uses the
+    # next table's start frequency, so the neighboring tables retain four
+    # and three harmonics at the 48,510 Hz reference rate.
+    boundary = 20 * (12_000 / 20) ** (20 / 23)
+    next_boundary = 20 * (12_000 / 20) ** (21 / 23)
+    assert (int(24_255 / boundary), int(24_255 / next_boundary)) == (4, 3)
+    key = 112
+    key_frequency = 440 * 2 ** ((key - 69) / 12)
+    for frequency, fourth in ((5190, -0.25), (5230, 0)):
+        tuning = 1200 * np.log2(frequency / key_frequency)
+        case = folder / str(frequency)
+        case.mkdir()
+        audio = _render(probe, case, 'saw', key, f'oscillator_quality=1 tune={tuning}')
+        coefficients = _coefficients(audio, frequency, (1, 3, 4))
+        assert abs(coefficients[0]) > 0.02
+        np.testing.assert_allclose(
+            coefficients[1:] / coefficients[0], [1 / 3, fourth], rtol=0, atol=0.005
+        )
+
+
+def _render(
+    probe: str, folder: Path, name: str, key: int, modifiers: str = ''
+) -> np.ndarray:
+    events = folder / 'events.txt'
+    events.write_text(f'256 n {key} 127\n')
+    sfz = folder / f'{name}.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        f'<region> sample=*{name} key={key} amp_veltrack=0 '
+        f'oscillator_phase=0 pan=-100 {modifiers}\n'
+    )
+    raw = sfz.with_suffix('.f32')
+    subprocess.run([probe, str(sfz), str(events), str(raw)], check=True, timeout=120)
+    rendered = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+    soundfile.write(raw.with_suffix('.wav'), rendered, harness.RATE, subtype='FLOAT')
+    return rendered
+
+
+def _coefficients(
+    audio: np.ndarray, frequency: int, harmonics: tuple[int, ...]
+) -> np.ndarray:
+    start, count = 4096, 4800
+    elapsed = np.arange(start - 256, start - 256 + count) / harness.RATE
+    phase = 2 * np.pi * frequency * elapsed[:, None] * np.array(harmonics)
+    return (2 / count) * (audio[start : start + count, 0] @ np.exp(-1j * phase))

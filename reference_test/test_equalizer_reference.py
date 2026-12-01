@@ -7,8 +7,10 @@ import mido
 import numpy as np
 import pytest
 import soundfile
+from enge.live import NativeLiveEngine
 from enge.sample_instrument import (
     OfflineSampler,
+    PersistentSampler,
     SamplerSnapshot,
     prepare,
     prepare_trace,
@@ -346,6 +348,30 @@ def test_moving_numbered_eq_lfo_tracks_reference_and_restores(
         np.testing.assert_allclose(
             np.concatenate([first, second]), rendered, rtol=0, atol=1e-12
         )
+        if backend == 'native' and tempo_map is not None:
+            live = NativeLiveEngine(
+                {'sampler': PersistentSampler(prepared, voices=1, tempo_map=tempo_map)},
+                rate,
+            )
+            audio = np.empty_like(rendered)
+            live.advance_into({'sampler': actions}, [], 0, split, audio[:split])
+            saved = live.snapshot()
+            live.advance_into({'sampler': []}, [], split, rate, audio[split:])
+            soundfile.write(folder / 'native-live.wav', audio, rate, subtype='FLOAT')
+            np.testing.assert_allclose(
+                audio, rendered, rtol=0, atol=harness.FLOAT_ERROR
+            )
+            np.testing.assert_allclose(
+                rms(audio * harness.MASTER_GAIN)[settled],
+                reference[settled],
+                rtol=0.03,
+                atol=0.0003,
+            )
+            live.restore(saved)
+            replay = np.empty_like(audio[split:])
+            live.advance_into({'sampler': []}, [], split, split + 773, replay[:773])
+            live.advance_into({'sampler': []}, [], split + 773, rate, replay[773:])
+            np.testing.assert_array_equal(replay, audio[split:])
 
 
 @pytest.mark.parametrize('gate', [240, 960], ids=['before-sustain', 'held'])

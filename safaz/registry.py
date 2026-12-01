@@ -457,10 +457,10 @@ def support_table() -> str:
         'and fast release for eligible conventional one-shots and finite repeats.',
         '',
         '`sample_window_response="portable_onset"` imports and exports '
-        'controller-dependent offset and end on unlooped note-on regions '
-        'with a shared MIDI binding. Bounds must stay nonempty across the '
-        'declared control ranges. Backward traversal uses `sfizz_stream`. '
-        'Empty windows with choke behavior and crossed loop bounds remain diagnosed.',
+        'controller-dependent offset and end on note-on regions with a shared '
+        'MIDI binding. Unlooped backward traversal uses `sfizz_stream`. Empty '
+        'unlooped windows apply their choke rules without starting a voice. '
+        'End-only depths preserve eligible forward continuous loops.',
         '',
         '| Kind | Name | Version | Classification |',
         '| --- | --- | --- | --- |',

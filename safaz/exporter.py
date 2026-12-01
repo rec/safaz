@@ -1698,7 +1698,9 @@ def _playback_opcodes(
             issues,
             sample_window_response,
         )
-        if direction == enums.Direction.forward or reversed_stream:
+        if window.captures_onset and (
+            direction == enums.Direction.forward or reversed_stream
+        ):
             start += window.offset_frames
     if start:
         result.append(Opcode(name='offset', value=str(start)))
@@ -1902,7 +1904,7 @@ def _source_window_opcodes(
         reason = 'CC sample bounds require sample_window_response="portable_onset"'
     elif direction == enums.Direction.backward and not sfizz_reverse_coordinates:
         reason = 'Reverse CC sample bounds require reverse_coordinates="sfizz_stream"'
-    elif stream_start:
+    elif stream_start and window.captures_onset:
         reason = (
             'SFZ source window clamps the offset at the start of the playback stream'
         )

@@ -181,7 +181,8 @@ buses, with independent dry and return gains and shared per-bus effects.
 `portable_sampled` maps fixed flexible-envelope curves to sampled progress
 tables. Both enge offline backends verify these profiles. The identity and
 gain effect-bus fixtures and sampled amplitude, cutoff, and resonance stages
-also verify native live playback. Generated slots remain an offline profile.
+also verify native live playback. Generated sine and silence retain note
+release, chokes, and snapshot replay in native live playback as well.
 
 Pitch LFO frequency, signed depth, delay and fade now import with explicit
 `pitch_lfo_response="sfizz_parabolic"`. Existing tuning and key/velocity pitch

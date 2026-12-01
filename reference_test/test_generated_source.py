@@ -5,8 +5,10 @@ import harness
 import numpy as np
 import pytest
 import soundfile
+from enge.live import NativeLiveEngine
 from enge.sample_instrument import (
     OfflineSampler,
+    PersistentSampler,
     SamplerSnapshot,
     prepare,
     prepare_trace,
@@ -214,6 +216,20 @@ def test_converted_generated_sources_keep_phase_and_note_release(
         np.testing.assert_allclose(
             continuous[20000:CHOKED_ONSET], expected_file, rtol=0, atol=2e-12
         )
+
+    live = NativeLiveEngine({'sampler': PersistentSampler(prepared, voices=3)}, rate)
+    rendered = np.empty_like(continuous)
+    head = [a for a in actions if a.tick < split]
+    tail = [a for a in actions if a.tick >= split]
+    live.advance_into({'sampler': head}, [], 0, split, rendered[:split])
+    saved = live.snapshot()
+    live.advance_into({'sampler': tail}, [], split, rate, rendered[split:])
+    np.testing.assert_allclose(rendered, continuous, rtol=0, atol=5e-12)
+    live.restore(saved)
+    replay = np.empty_like(rendered[split:])
+    live.advance_into({'sampler': tail}, [], split, rate, replay)
+    np.testing.assert_array_equal(replay, rendered[split:])
+    soundfile.write(tmp_path / 'native-live.wav', rendered, rate, subtype='DOUBLE')
 
 
 GENERATED_SFZ = (

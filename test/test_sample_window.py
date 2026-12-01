@@ -131,6 +131,56 @@ def test_source_window_round_trips_when_one_onset_can_be_empty(
     assert roundtrip.instrument.body == document.body
 
 
+def test_end_controller_round_trips_without_narrowing_a_continuous_loop() -> None:
+    compiled = _compile(
+        '<region> sample=a.wav key=60 pitch_keytrack=0 loop_mode=loop_continuous '
+        'offset=128 loop_start=768 loop_end=1279 end=2047 '
+        'end_cc21=-1024 end_oncc21=-1984'
+    )
+    assert compiled.complete and compiled.instrument and compiled.binding, (
+        compiled.unimplemented
+    )
+    document = compiled.instrument
+    (slot,) = document.body.slots
+    assert slot.source_window == SourceWindowControls(
+        end_depths={'cc-21': -1984}, loop_policy='preserve_continuous'
+    )
+    (sample,) = document.body.slices
+    assert (sample.start_frame, sample.end_frame) == (128, 2048)
+    assert sample.loop is not None
+    assert (sample.loop.start_frame, sample.loop.end_frame) == (768, 1280)
+    actions = prepare(
+        document.body,
+        [
+            Trigger(
+                tick=0,
+                ordinal=0,
+                part='main',
+                trigger_id='note',
+                key=60,
+                controls={'cc-21': 1},
+            )
+        ],
+        seed=0,
+    ).actions
+    (action,) = (a for a in actions if isinstance(a, VoiceStart))
+    assert action.start_frame == 128
+    assert 'window' not in action.model_dump()
+
+    exported = write(
+        document,
+        midi_binding=compiled.binding,
+        sample_window_response='portable_onset',
+    )
+    assert exported.complete, exported.unimplemented
+    assert 'offset=128\n' in exported.contents
+    assert 'end_oncc21=-1984\n' in exported.contents
+    assert 'offset_oncc' not in exported.contents
+    restored = _compile(exported.contents)
+    assert restored.complete and restored.instrument, restored.unimplemented
+    assert restored.instrument.body == document.body
+
+
 def test_source_window_export_diagnoses_nominal_offset_beyond_asset() -> None:
     compiled = _compile(
         '<region> sample=a.wav loop_mode=no_loop offset=100 end=511 offset_cc21=500'
@@ -163,9 +213,32 @@ def test_source_window_export_diagnoses_nominal_offset_beyond_asset() -> None:
     [
         ('offset=1 end=0 end_cc1=-1', 'end_cc1', 'reserves end=0'),
         (
-            'loop_mode=loop_continuous loop_start=50 loop_end=150 end_oncc1=-300',
+            'loop_mode=loop_sustain loop_start=50 loop_end=150 end_oncc1=-300',
             'end_oncc1',
-            'separate loop policy',
+            'indefinite forward continuous loop',
+        ),
+        (
+            'loop_mode=loop_continuous loop_start=50 loop_end=150 '
+            'loop_count=2 end_oncc1=-300',
+            'end_oncc1',
+            'indefinite forward continuous loop',
+        ),
+        (
+            'loop_mode=loop_continuous loop_start=50 loop_end=150 offset_oncc1=2',
+            'offset_oncc1',
+            'end-only depths',
+        ),
+        (
+            'loop_mode=loop_continuous loop_start=50 loop_end=150 '
+            'loop_type=backward end_oncc1=-300',
+            'end_oncc1',
+            'indefinite forward continuous loop',
+        ),
+        (
+            'direction=reverse loop_mode=loop_continuous loop_start=50 '
+            'loop_end=150 end_oncc1=-300',
+            'end_oncc1',
+            'indefinite forward continuous loop',
         ),
         ('direction=reverse offset_cc1=5', 'offset_cc1', 'sfizz_stream'),
         ('count=2 offset_cc1=5', 'offset_cc1', 'no repeats'),

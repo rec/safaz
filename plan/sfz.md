@@ -41,18 +41,26 @@ additional converter or playback support.
 
 | Area | Ownership and acceptance boundary |
 | --- | --- |
-| Beat-synchronized controls | Pinned sfizz gives staggered notes a common host phase with positive `lfoN_beats` through a tempo change. With transport stopped, each voice advances its own `lfoN_freq` phase. Playback suspends that phase and the next stop resumes it. At a block-aligned seek, playing voices use the new host phase immediately. Stopped voices keep their fallback phase until playback resumes at the new position. `lfo_beat_response="portable_transport"` imports and exports fixed numbered pitch, volume, pan, cutoff, resonance and EQ periods on untimed triangle and pulse waves. Both enge offline backends use an explicit sampler `TempoMap` and verify play, stop, seeks, irregular partitions, and snapshot replay. The pinned two-filter fixture matches static cutoff and resonance for held triangle and pulse. Both enge offline backends match the moving filter equations for those waves. The held EQ fixture verifies frequency, gain and bandwidth for both waves. Moving EQ checks fixed-tempo portable playback against the equivalent pinned Hz oscillator, with pulse comparisons restricted to settled EQ windows. Live transport, modulated periods, additional waveforms and destinations, and sample synchronization remain open. |
+| Beat-synchronized controls | Pinned sfizz gives staggered notes a common host phase with positive `lfoN_beats` through a tempo change. With transport stopped, each voice advances its own `lfoN_freq` phase. Playback suspends that phase and the next stop resumes it. At a block-aligned seek, playing voices use the new host phase immediately. Stopped voices keep their fallback phase until playback resumes at the new position. `lfo_beat_response="portable_transport"` imports and exports fixed numbered pitch, volume, pan, cutoff, resonance and EQ periods on untimed triangle and pulse waves. Both enge offline backends and the live sampler accept a predeclared `TempoMap`. The pitch, volume and pan fixture verifies play, stop, seeks, irregular partitions, and snapshot replay on all three. The pinned two-filter fixture matches static cutoff and resonance for held triangle and pulse. Both offline backends and native live match the moving filter equations for those waves. The held EQ fixture verifies frequency, gain and bandwidth for both waves. Moving EQ checks fixed-tempo portable playback against the equivalent pinned Hz oscillator, with pulse comparisons restricted to settled EQ windows. Native live matches the portable EQ render and replays its snapshot exactly. Unscheduled host changes, modulated periods, additional waveforms and destinations, and sample synchronization remain open. |
 | Buses, sends and effects | `output_response="stereo_pairs"` maps dry output numbers to configured stereo pairs and supports static pan, width and position within a pair. Pinned sfizz folds the tested pairs in a stereo client. The portable profile reports a missing pair at the authored opcode. Mono and stereo regions support CC pan, numbered pan LFOs and fixed linear pan envelopes within a selected pair. Dynamic stereo balance requires identity width and zero position. Pinned fixtures verify the selected pair, and enge verifies the portable ramp and snapshot replay offline and in native live playback. Pinned identity and gain fixtures verify isolated pairs and independent direct and return gains offline and in native live playback. Two overlapping voices contribute their post-pan sends to one bus, where a dB gain stage scales the sum before both returns. `output_response="sfizz_static_buses"` imports and exports these FX1 buses. enge verifies shared state and tap-delay tails through offline and native live snapshots. Other SFZ processors, chained buses, dynamic controls, and native live post-effect taps remain open. |
-| Generated sources and waveguides | `generated_source_response="sfizz_fixed_phase"` imports and exports fixed-phase sine and silence as mono slots, including mixed file and generated scores. Both enge offline backends verify pitch, phase across snapshot restore, ordinary release, and a silence-triggered choke. Pinned sfizz renders the qualified re-export identically. Generated voices in persistent and live playback, other waveform families, unison and waveguides remain open. |
+| Generated sources and waveguides | `generated_source_response="sfizz_fixed_phase"` imports and exports fixed-phase sine and silence as mono slots, including mixed file and generated scores. Both enge offline backends and native live verify pitch, phase across snapshot restore, ordinary release, and a silence-triggered choke. enge also verifies generated post-pan effect sends. Pinned sfizz renders the qualified re-export identically. Other waveform families, unison and waveguides remain open. |
 | Vendor directives and opcodes | Quoted local includes resolve against the main SFZ directory. The `sfizz_inline` profile qualifies one-word definitions, directives after a space or tab following an opcode, and chained directives on one line. Definitions apply in token order through nested includes. A hash attached to an opcode value stays in the value. Include paths, sample values and compound opcode names use the shortest defined macro prefix. Additional vendor directives and opcodes still need compatibility coverage. |
-| Player-dependent sample units | The `sfizz_stream` reverse profile reflects offsets and explicit loop coordinates, ignores embedded reverse loops, and matches pinned sfizz onsets and settled values across frame-zero loops at 24 and 48 kHz source rates. The `portable_onset` sample-window profile imports and exports `offset_ccN` and `end_ccN` for directional, unlooped note-on regions. Held CC changes apply only to later starts. An empty adjusted window applies its chokes without starting a voice. Pinned sfizz's transient empty-voice allocation and traversal past the effective end in an active loop remain open. |
+| Player-dependent sample units | The `sfizz_stream` reverse profile reflects offsets and explicit loop coordinates, ignores embedded reverse loops, and matches pinned sfizz onsets and settled values across frame-zero loops at 24 and 48 kHz source rates. The `portable_onset` sample-window profile imports and exports `offset_ccN` and `end_ccN` for directional, unlooped note-on regions. Held CC changes apply only to later starts. An empty adjusted window applies its chokes without starting a voice. Forward indefinite continuous loops retain end-only CC depths and use the authored loop through release. Both enge offline backends and native live verify the retained loop through release. Transient sfizz empty-voice allocation and controller bounds for other loops remain open. |
 
 Pinned sfizz renders `*tri` and `*triangle` identically. At 440 Hz, the
-triangle, square, and saw fixtures verify their characteristic harmonics.
-At 7040 Hz the engine suppresses the foldback of the fifth harmonic.
+triangle, square, and saw fixtures verify signed harmonics and fundamental
+gain relative to sine. At 7040 Hz the engine suppresses the foldback of the
+fifth harmonic. Freewheeling uses Hermite interpolation and mixes adjacent
+tables. The live quality-1 fixture uses a single linearly interpolated table
+and verifies the loss of the saw's fourth harmonic between 5190 and 5230 Hz.
 Extending the generated-source profile requires a pitch-dependent bandwidth
-contract for those waveforms, including during pitch modulation.
+contract, including during pitch modulation.
 [Generated waveform reference](../reference_test/test_generated_waveforms_source.py)
+
+enge's reverb uses uFor's eight-line feedback delay network. Pinned sfizz
+uses Fverb presets with their own decay, density, modulation and dry/wet
+scaling. The SFZ reverb opcodes need a compatible processor or a separately
+defined portable response.
 
 The [SFZ v1 description](https://sfzformat.com/legacy/) assigns `sync_beats`
 and `sync_offset` to sample onset against the host song position. The pinned
@@ -65,11 +73,15 @@ Pinned sfizz still dispatches a choke when controller-adjusted offset and end
 produce an empty onset window. In both tested cases the incoming region was
 silent and the victim began its fast release on the MIDI frame. A continuous
 loop retained its authored bounds when the controller moved the effective end
-before or into the loop. Both enge offline backends and native live reproduce
-the empty-window choke at the event tick. The portable policy leaves the
+before or into the loop. Moving the end before the initial offset also
+produced identical sfizz audio through ordinary note release. Both enge
+offline backends and native live verify uninterrupted loop traversal with
+the smaller bound. Native live also verifies replay after release. All
+three playback paths reproduce the
+empty-window choke at the event tick. The portable policy leaves the
 incoming region out of voice pools. Exact sfizz parity still needs tests for
-temporary polyphony and release-layer eligibility. Traversal past the effective
-end of a loop needs a separate policy.
+temporary polyphony and release-layer eligibility. Sustain and finite loops
+need separate rules for the effective end when the voice exits the loop.
 
 ### Remaining playback and conversion contracts
 
@@ -206,7 +218,7 @@ end of a loop needs a separate policy.
   controllers at both endpoints for mono and stereo sources. The portable
   sfizz pan law also saturates the combined position. Dynamic width and
   output position, other spatial modulators, and filter gain remain open.
-  Live beat clocks and modulation of beat periods remain open.
+  Unscheduled host transport changes and modulation of beat periods remain open.
   Smoothed and stepped bend have a portable wheel-position profile with
   per-part state and snapshot coverage. Stepped held levels match pinned
   sfizz. Matching its block-interpolated step timing and cents smoothing
@@ -258,8 +270,13 @@ end of a loop needs a separate policy.
   The latest-key velocity profile
   reproduces pinned sfizz's physical-release layer selection for overlapping
   notes within one part.
-  Logical release when only another compatible attack voice survives also
-  needs qualification.
+  At pedal-up after the released note's attack naturally ends, pinned sfizz
+  emits the tail only if a surviving attack matches the release region's
+  key and velocity ranges. Both offline enge backends currently emit the
+  tail even when the surviving attack falls outside either range. uFor's
+  prepared trace keeps the original attack entry after the sampler exhausts
+  its audio. Matching this rule requires voice liveness at release emission.
+  [Surviving attack reference](../reference_test/test_logical_release_survivor_source.py)
   The logical release profile stores selection per trigger at physical
   note-off. Shared uFor tests cover
   overlapping same-key release history, and the pinned reference covers
