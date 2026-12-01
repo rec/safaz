@@ -47,6 +47,16 @@ CcCrossfadeResponse = Literal['diagnose', 'portable_ramp', 'sfizz_endpoints']
 EqLfoResponse = Literal['diagnose', 'sfizz_waveforms', 'portable_seeded']
 LfoRateResponse = Literal['diagnose', 'portable_step']
 LfoDepthResponse = Literal['diagnose', 'portable_step']
+NumberedDepthField = Literal[
+    'pitch',
+    'volume',
+    'amplitude',
+    'pan',
+    'cutoff',
+    'cutoff2',
+    'resonance',
+    'resonance2',
+]
 LfoBeatResponse = Literal['diagnose', 'portable_transport']
 LfoRateControls = dict[str, list[tuple[LfoControlInput, ParsedOpcode, float]]]
 LfoDepthModulation = tuple[float, modulation.Modulation, list[ControlBinding]]
@@ -141,6 +151,8 @@ def numbered_lfos(
                     'pan',
                     'cutoff',
                     'cutoff2',
+                    'resonance',
+                    'resonance2',
                 ):
                     groups.setdefault(number, {})
                     controller_groups.setdefault((number, field), {})[
@@ -353,7 +365,16 @@ def numbered_lfos(
                 'Signed SFZ numbered amplitude requires one untimed wave 0 triangle',
             )
             del depths['amplitude']
-        for field in ('pitch', 'volume', 'amplitude', 'pan', 'cutoff', 'cutoff2'):
+        for field in (
+            'pitch',
+            'volume',
+            'amplitude',
+            'pan',
+            'cutoff',
+            'cutoff2',
+            'resonance',
+            'resonance2',
+        ):
             if field not in depths or not (
                 controls := admitted.pop((number, field), [])
             ):
@@ -922,11 +943,21 @@ def numbered_lfo_depth_bounds(field: str) -> tuple[int, int]:
         return -200, 200
     if field == 'amplitude':
         return 0, 10000
+    if field in ('resonance', 'resonance2'):
+        return 0, 96
     return -12000, 12000
 
 
+def numbered_lfo_depth_limit(field: NumberedDepthField) -> float:
+    if field == 'amplitude':
+        return NUMBERED_AMPLITUDE_DEPTH_SCALE_LIMIT
+    if field in ('volume', 'resonance', 'resonance2'):
+        return AMPLFO_DEPTH_SCALE_LIMIT
+    return PITCH_FILTER_DEPTH_SCALE_LIMIT
+
+
 def numbered_lfo_depth_scale(
-    field: Literal['pitch', 'volume', 'amplitude', 'pan', 'cutoff', 'cutoff2'],
+    field: NumberedDepthField,
     base: float,
     amounts: list[float],
 ) -> float | None:
@@ -935,17 +966,11 @@ def numbered_lfo_depth_scale(
         if not isfinite(factor):
             return None
         extent = max(1.0, base, base * factor)
-        limit = NUMBERED_AMPLITUDE_DEPTH_SCALE_LIMIT
     else:
         low = base + fsum(min(0, a) for a in amounts)
         high = base + fsum(max(0, a) for a in amounts)
         extent = max(abs(low), abs(high))
-        limit = (
-            AMPLFO_DEPTH_SCALE_LIMIT
-            if field == 'volume'
-            else PITCH_FILTER_DEPTH_SCALE_LIMIT
-        )
-    if not 0 < extent <= limit:
+    if not 0 < extent <= numbered_lfo_depth_limit(field):
         return None
     fraction, exponent = frexp(extent)
     # A positive binary power preserves signed amounts through normalization.
@@ -954,7 +979,7 @@ def numbered_lfo_depth_scale(
 
 def _numbered_depth_modulation(
     name: str,
-    field: Literal['pitch', 'volume', 'amplitude', 'pan', 'cutoff', 'cutoff2'],
+    field: NumberedDepthField,
     body: envelfo.LFO | envelfo.Patch,
     base: float,
     admitted: list[tuple[LfoControlInput, ParsedOpcode, float]],

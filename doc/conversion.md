@@ -549,6 +549,13 @@ pinned filter's unclamped range of 0.001–1000. An out-of-range Q group
 retains static resonance and reports the removed routes. Cutoff and Q can
 share an oscillator and are checked independently.
 
+With `lfo_depth_response="portable_step"`, plain `lfoN_resonance_onccK`
+(also spelled `lfoN_resonance1_onccK`) and `lfoN_resonance2_onccK`
+add the normalized MIDI value times the authored 0–96 dB amount to the
+corresponding depth. An omitted depth starts at zero. Each control updates
+on its event frame and leaves the shared oscillator phase unchanged. The
+profile requires a centered single wave with no delay or fade.
+
 `fillfo_freq` imports fixed frequency from 0 to 20 Hz; `fillfo_depth` imports
 signed depth from -1200 to 1200 cents. Both default to zero, which makes the
 LFO inactive unless the live rate and depth profiles can advance and scale

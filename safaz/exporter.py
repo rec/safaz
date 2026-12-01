@@ -56,7 +56,6 @@ from .modulators import (
     CONTROLLER_RATIOS,
     EQ_FIELDS,
     LEGACY_LFO_SOURCES,
-    NUMBERED_AMPLITUDE_DEPTH_SCALE_LIMIT,
     PITCH_FILTER_DEPTH_SCALE_LIMIT,
     CcCrossfadeResponse,
     LfoBeatResponse,
@@ -73,6 +72,7 @@ from .modulators import (
     lfo_values,
     numbered_lfo_control_route,
     numbered_lfo_depth_bounds,
+    numbered_lfo_depth_limit,
     numbered_lfo_depth_scale,
     numbered_lfo_route,
     numbered_pan_route,
@@ -3435,8 +3435,6 @@ def _numbered_audio_lfo_export(
         or len(carrier.points) != 2
     ):
         return None
-    if filter_destination in ('resonance', 'resonance2'):
-        return None
     field = filter_destination or (
         'pitch'
         if carrier.target.parameter == 'tuning_cents'
@@ -3454,21 +3452,14 @@ def _numbered_audio_lfo_export(
         return None
     estimate = (
         20 * math.log10(endpoint)
-        if field == 'volume'
+        if field in ('volume', 'resonance', 'resonance2')
         else 1200 * math.log2(endpoint)
         if filter_destination
         else endpoint * 100
         if field in ('amplitude', 'pan')
         else endpoint
     )
-    limit = (
-        AMPLFO_DEPTH_SCALE_LIMIT
-        if field == 'volume'
-        else NUMBERED_AMPLITUDE_DEPTH_SCALE_LIMIT
-        if field == 'amplitude'
-        else PITCH_FILTER_DEPTH_SCALE_LIMIT
-    )
-    if not 0.5 <= estimate <= limit * 2:
+    if not 0.5 <= estimate <= numbered_lfo_depth_limit(field) * 2:
         return None
     scale = 2.0 ** round(math.log2(estimate))
     basis = (

@@ -238,9 +238,13 @@ need separate rules for the effective end when the voice exits the loop.
   factors through attack and release. The portable step profile imports and
   exports those independent factors on an untimed wave 0 triangle. Both
   offline backends and native live verify an event-timed depth change,
-  release, and native snapshot replay. Legacy sign crossings, controller
-  depths for numbered filter resonance and EQ, CC curves, and player-specific
-  step timing remain open.
+  release, and native snapshot replay. Plain numbered resonance depth CCs
+  now import and export for both filters within the verified Q bounds.
+  The cascaded fixture matches pinned sfizz's held output within twice
+  the standard PCM error allowance. It verifies independent depth on
+  the shared oscillator and snapshot replay. Legacy sign crossings,
+  controller depths for numbered EQ, CC curves, and player-specific step
+  timing remain open.
   Up to eight deterministic subwaves combine with per-wave frequency ratios,
   output scales and offsets before the shared delay and fade. A pinned sfizz
   fixture checks a static sum above unity against both enge backends. A second

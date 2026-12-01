@@ -329,7 +329,9 @@ def test_sfizz_numbered_cutoff_depth_matches_held_static_cutoff(
     np.testing.assert_allclose(actual, expected, rtol=0, atol=harness.PCM_ERROR)
 
 
-def test_cutoff_depth_cc_steps_preserve_shared_pitch_volume_and_filter_state(
+@pytest.mark.parametrize('resonance', [False, True], ids=['cutoff', 'both-resonances'])
+def test_filter_depth_cc_steps_preserve_shared_pitch_volume_and_filter_state(
+    resonance: bool,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -337,7 +339,9 @@ def test_cutoff_depth_cc_steps_preserve_shared_pitch_volume_and_filter_state(
     if not probe:
         pytest.skip('Numbered cutoff LFO depth requires the pinned sfizz probe')
     _, _, _, output = reference_paths
-    folder = output / 'numbered-cutoff-depth-step'
+    folder = output / (
+        'numbered-resonance-depth-step' if resonance else 'numbered-cutoff-depth-step'
+    )
     folder.mkdir()
     rate = harness.RATE
     source = np.zeros((rate, 2))
@@ -356,10 +360,15 @@ def test_cutoff_depth_cc_steps_preserve_shared_pitch_volume_and_filter_state(
         '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
         'fil_type=lpf_2p '
     )
-    depths = (
-        'cutoff=2000 lfo1_wave=6 lfo1_pitch_oncc21=-1200 lfo1_volume_oncc22=6 '
-        'lfo1_cutoff=-1200 lfo1_cutoff_oncc23=2400'
-    )
+    if resonance:
+        region += 'cutoff=2000 fil2_type=lpf_2p cutoff2=4500 '
+        filter_depths = (
+            'resonance=18 resonance2=12 '
+            'lfo1_resonance1_oncc23=12 lfo1_resonance2_oncc23=6'
+        )
+    else:
+        filter_depths = 'cutoff=2000 lfo1_cutoff=-1200 lfo1_cutoff_oncc23=2400'
+    depths = f'lfo1_wave=6 lfo1_pitch_oncc21=-1200 lfo1_volume_oncc22=6 {filter_depths}'
 
     def reference_render(name: str, opcodes: str) -> np.ndarray:
         # The probe has no wall-clock pacing for sfizz's sample streaming thread.
@@ -374,13 +383,15 @@ def test_cutoff_depth_cc_steps_preserve_shared_pitch_volume_and_filter_state(
         return audio
 
     reference = reference_render('depths', depths)
-    # Wave 6 holds at -1. Pitch and volume are held throughout the cutoff steps.
+    # Wave 6 holds at -1. Pitch and volume stay fixed throughout the filter steps.
     windows = [slice(t + 768, t + 1518) for t in (onset, middle, end)]
     for (_, cc), window in zip(steps, windows, strict=True):
-        cutoff = 2000 * 2 ** (1 - 2 * cc / 127)
-        static = reference_render(
-            f'static-{cc}', f'cutoff={cutoff:.15g} transpose=12 volume=-6'
+        held = (
+            f'resonance={18 - 12 * cc / 127:.15g} resonance2={12 - 6 * cc / 127:.15g}'
+            if resonance
+            else f'cutoff={2000 * 2 ** (1 - 2 * cc / 127):.15g}'
         )
+        static = reference_render(f'static-{cc}', f'{held} transpose=12 volume=-6')
         assert np.max(np.abs(static[window])) > 100 * harness.PCM_ERROR
         np.testing.assert_allclose(
             reference[window], static[window], rtol=0, atol=harness.PCM_ERROR
@@ -411,7 +422,14 @@ def test_cutoff_depth_cc_steps_preserve_shared_pitch_volume_and_filter_state(
         r.target.parameter
         for r in slot.modulation.routes
         if r.source == 'numbered-lfo-1'
-    } == {'tuning_cents', 'amplitude', 'cutoff_hz'}
+    } == {'tuning_cents', 'amplitude', 'q' if resonance else 'cutoff_hz'}
+    if resonance:
+        exported = write(
+            document, midi_binding=result.binding, lfo_depth_response='portable_step'
+        )
+        assert exported.complete, exported.unimplemented
+        assert 'lfo1_resonance_oncc23=12' in exported.contents
+        assert 'lfo1_resonance2_oncc23=6' in exported.contents
     converter = MidiConverter(
         source='keys', binding=result.binding, instrument=document
     )
@@ -461,7 +479,8 @@ def test_cutoff_depth_cc_steps_preserve_shared_pitch_volume_and_filter_state(
                 audio[aligned] * harness.MASTER_GAIN,
                 reference[window],
                 rtol=0,
-                atol=harness.PCM_ERROR,
+                # The cascade needs twice the usual allowance across renderers.
+                atol=(2 if resonance else 1) * harness.PCM_ERROR,
             )
         soundfile.write(folder / f'{backend}.wav', audio, rate, subtype='FLOAT')
         compared.append(audio)
