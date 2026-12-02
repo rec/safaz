@@ -14,11 +14,11 @@ Repository = "https://github.com/rec/safaz"
 
 [dependency-groups]
 dev = [
-    "pytest",
+    "pytest>=9.2.0",
     "pytest-regressions",
     "pytest-xdist>=3.8.0",
-    "ruff",
-    "ty",
+    "ruff>=0.17.6",
+    "ty>=1.0.0",
     "pyupgrade",
     "envelfo",
 ]
