@@ -71,6 +71,7 @@ from .modulators import (
     callback_pressure_points,
     cc_fade_points,
     controller_points,
+    export_callback_cc_curve,
     export_channel_pressure_curve,
     export_controller_curve,
     legacy_lfo_depth_route,
@@ -876,7 +877,7 @@ def _region(
             _output_rate(document),
             curves,
             callback_key_pressure=direct_key_pressure_response == 'sfizz_callback',
-            callback_channel_pressure=lfo_rate_response == 'sfizz_callback',
+            callback_cc=lfo_rate_response == 'sfizz_callback',
         )
     lfo_beats: dict[str, Opcode] = {}
     if lfo_beat_response == 'portable_transport':
@@ -3245,7 +3246,7 @@ def _lfo_rate_export(
     curves: ExportControllerCurves,
     *,
     callback_key_pressure: bool,
-    callback_channel_pressure: bool,
+    callback_cc: bool,
 ) -> tuple[Slot, dict[str, list[Opcode]]]:
     if not output_rate.is_integer() or not 0 < output_rate < 2**32:
         return slot, {}
@@ -3296,12 +3297,13 @@ def _lfo_rate_export(
                 opcode = f'{prefix}_freq'
                 if (
                     not reference.startswith('numbered-lfo-')
-                    or control not in ('polyaft', 'chanaft')
-                    or (control == 'polyaft' and not callback_key_pressure)
-                    or (control == 'chanaft' and not callback_channel_pressure)
+                    or control is None
+                    or not (
+                        callback_key_pressure if control == 'polyaft' else callback_cc
+                    )
                     or control in seen
                     or (
-                        values := _lfo_callback_pressure_export(
+                        values := _lfo_callback_control_export(
                             slot,
                             route,
                             binding,
@@ -3326,7 +3328,14 @@ def _lfo_rate_export(
                 seen.add(control)
                 continue
             control = _lfo_control_input(slot, route, inputs)
-            if control is None or control in seen:
+            if (
+                control is None
+                or control in seen
+                or (
+                    reference.startswith('numbered-lfo-')
+                    and (callback_key_pressure if control == 'polyaft' else callback_cc)
+                )
+            ):
                 break
             amount = route.points[-1].amount
             if not 0 < abs(amount) <= 100 or route != lfo_control_route(
@@ -3392,14 +3401,14 @@ def _lfo_control_input(
     return None
 
 
-def _lfo_callback_pressure_export(
+def _lfo_callback_control_export(
     slot: Slot,
     route: modulation.Route,
     binding: processing.ControlBinding,
     curves: ExportControllerCurves,
     opcode: str,
     bounds: tuple[int, int],
-    pressure: Literal['polyaft', 'chanaft'],
+    control: LfoControlInput,
     *,
     scale: float = 1,
     percent: bool = False,
@@ -3408,11 +3417,12 @@ def _lfo_callback_pressure_export(
     milliseconds = binding.smoothing * 1000
     if (
         response is None
+        or (isinstance(control, int) and not 0 <= control <= 127)
         or milliseconds.denominator != 1
         or not 0 <= milliseconds <= 65535
         or modulation.Source(
             name=route.source,
-            scope='trigger' if pressure == 'polyaft' else 'part',
+            scope='trigger' if control == 'polyaft' else 'part',
             minimum=route.points[0].input,
             maximum=route.points[-1].input,
         )
@@ -3428,7 +3438,7 @@ def _lfo_callback_pressure_export(
                 ]
             }
         )
-    return _callback_pressure_export(
+    return _callback_cc_export(
         route,
         response,
         curves,
@@ -3437,7 +3447,7 @@ def _lfo_callback_pressure_export(
         percent,
         bounds,
         milliseconds.numerator,
-        cc=130 if pressure == 'polyaft' else 129,
+        cc=control if isinstance(control, int) else PRESSURE_CCS[control],
     )
 
 
@@ -3678,11 +3688,11 @@ def _numbered_audio_lfo_export(
         if isinstance(binding, processing.ControlBinding) and binding.callback:
             control = inputs.get(binding.control)
             if (
-                control not in ('polyaft', 'chanaft')
-                or (control == 'chanaft' and response != 'sfizz_callback')
+                control is None
+                or (control != 'polyaft' and response != 'sfizz_callback')
                 or control in seen
                 or (
-                    callback_opcodes := _lfo_callback_pressure_export(
+                    callback_opcodes := _lfo_callback_control_export(
                         slot,
                         route,
                         binding,
@@ -3719,6 +3729,7 @@ def _numbered_audio_lfo_export(
         if (
             control is None
             or control in seen
+            or (control != 'polyaft' and response == 'sfizz_callback')
             or (not linear_amplitude and not amount)
             or not low <= amount <= high
             or amount / divisor != route.points[-1].amount
@@ -4048,7 +4059,7 @@ def _continuous_cc_export(
     if milliseconds.denominator != 1 or not 0 <= milliseconds <= 65535:
         return None
     if callback is not None:
-        return _callback_pressure_export(
+        return _callback_cc_export(
             route,
             callback,
             curves,
@@ -4130,7 +4141,7 @@ def _continuous_cc_export(
     return values
 
 
-def _callback_pressure_export(
+def _callback_cc_export(
     route: modulation.Route,
     response: processing.CallbackControlResponse,
     curves: ExportControllerCurves,
@@ -4140,7 +4151,7 @@ def _callback_pressure_export(
     bounds: tuple[int, int],
     milliseconds: int,
     *,
-    cc: Literal[129, 130] = 130,
+    cc: int = 130,
 ) -> dict[str, str] | None:
     if len(route.points) != 2 or (response.initial is not None and not milliseconds):
         return None
@@ -4169,9 +4180,7 @@ def _callback_pressure_export(
         return None
     if cc == 129:
         curve = export_channel_pressure_curve(response, curves)
-        if curve is None:
-            return None
-    else:
+    elif cc == 130:
         curve = callback_pressure_curve_index(response)
         if response.initial is not None or curve is None:
             return None
@@ -4179,6 +4188,10 @@ def _callback_pressure_export(
         levels = curves.get(curve) or tuple(p.amount for p in builtin)
         if tuple(response.points) != levels:
             return None
+    else:
+        curve = export_callback_cc_curve(response, curves)
+    if curve is None:
+        return None
     values = {f'{target}_oncc{cc}': _number_text(depth)}
     if curve:
         values[f'{target}_curvecc{cc}'] = str(curve)

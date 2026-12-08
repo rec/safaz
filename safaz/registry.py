@@ -381,7 +381,7 @@ def support_table() -> str:
         'routes. Numbered rate and depth accept plain CC129 and CC130 for '
         'channel pressure and the triggering key. '
         'The `sfizz_callback` rate and depth profiles apply callback '
-        'interpolation, stepping, and smoothing to numbered CC129. '
+        'interpolation, stepping, and smoothing to numbered MIDI CCs and CC129. '
         'Select `direct_key_pressure_response="sfizz_callback"` for shared '
         'callback key selection and curve processing on numbered CC130.',
         '',

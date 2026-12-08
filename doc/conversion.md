@@ -500,11 +500,13 @@ profile keep their event timing.
 
 Select `lfo_rate_response="sfizz_callback"` or
 `lfo_depth_response="sfizz_callback"` to apply callback timing to numbered
-LFO channel pressure `oncc129`. Incoming pressure uses the raw MIDI value,
-and the curve at zero pressure initializes the smoother when smoothing is
-enabled. Rate and depth can share this trajectory and retain independent
-amounts. Export with the same profiles preserves the effective startup
-value, step, and smoothing.
+LFO controller inputs 0 through 127 and channel pressure `oncc129`.
+Ordinary MIDI controllers use the authored curve and the carried value,
+including `set_ccK`. Incoming channel pressure uses the raw MIDI value,
+and the curve at zero pressure initializes its smoother when smoothing is
+enabled. Rate and depth can share a controller trajectory and retain
+independent amounts. Export with the same profiles preserves the effective
+curve, step, and smoothing.
 
 `lfo_depth_response="portable_step"` imports legacy `depth_onccK`, its
 `depthccK` alias, and `depthchanaft` and `depthpolyaft` on the `amplfo`,

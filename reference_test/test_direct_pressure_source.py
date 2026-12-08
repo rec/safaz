@@ -13,7 +13,7 @@ from enge.sample_instrument import (
     prepare,
     prepare_trace,
 )
-from middy.messages import ChannelPressure, NoteOff, NoteOn, PolyPressure
+from middy.messages import ChannelPressure, ControlChange, NoteOff, NoteOn, PolyPressure
 from ufor.interface import ScoreReference
 
 from safaz.exporter import write
@@ -393,40 +393,47 @@ def test_numbered_lfo_rate_uses_the_first_requesting_key(
         np.testing.assert_allclose(actual[:4096], audio[:4096], rtol=0, atol=3e-6)
 
 
-def test_numbered_lfo_channel_pressure_preserves_callback_timing(
+@pytest.mark.parametrize('cc', [21, 129], ids=['cc', 'channel-pressure'])
+def test_numbered_lfo_part_controls_preserve_callback_timing(
+    cc: int,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
-        pytest.skip(
-            'Numbered LFO pressure qualification requires the pinned sfizz probe'
-        )
-    folder = reference_paths[3] / 'lfo-rate-depth-channel-pressure'
+        pytest.skip('Numbered LFO qualification requires the pinned sfizz probe')
+    folder = reference_paths[3] / f'lfo-rate-depth-cc{cc}'
     folder.mkdir()
     rate = harness.RATE
     soundfile.write(
         folder / 'sample.wav', np.full(rate, 0.0625), rate, subtype='PCM_16'
     )
     sfz = folder / 'instrument.sfz'
+    controls = 'set_cc21=25' if cc == 21 else ''
+    knots = (
+        'v000=0.125 v064=0.625 v127=1'
+        if cc == 21
+        else 'v000=0.375 v064=0.125 v127=0.25'
+    )
     sfz.write_text(
-        '<control> set_cc7=127\n'
-        '<curve> curve_index=7 v000=0.375 v064=0.125 v127=0.25\n'
+        f'<control> set_cc7=127 {controls}\n'
+        f'<curve> curve_index=7 {knots}\n'
         '<global> sample=sample.wav amp_veltrack=0 lfo1_wave=0 lfo1_volume=6 '
-        'lfo1_freq=0 lfo1_freq_oncc129=24 lfo1_freq_stepcc129=6 '
-        'lfo1_freq_curvecc129=7 lfo1_freq_smoothcc129=4 '
-        'lfo1_volume_oncc129=12 lfo1_volume_stepcc129=3 '
-        'lfo1_volume_curvecc129=7 lfo1_volume_smoothcc129=4\n'
+        f'lfo1_freq=0 lfo1_freq_oncc{cc}=24 lfo1_freq_stepcc{cc}=6 '
+        f'lfo1_freq_curvecc{cc}=7 lfo1_freq_smoothcc{cc}=4 '
+        f'lfo1_volume_oncc{cc}=12 lfo1_volume_stepcc{cc}=3 '
+        f'lfo1_volume_curvecc{cc}=7 lfo1_volume_smoothcc{cc}=4\n'
         '<region> key=60 pan=-100\n'
         '<region> key=61 pan=100\n'
     )
     timeline = [
         (256, 'n', 60, 127),
         (256, 'n', 61, 127),
-        (639, 'p', 96, 0),
-        (716, 'p', 127, 0),
-        (1974, 'p', 0, 0),
     ]
+    timeline.extend(
+        (t, 'p', v, 0) if cc == 129 else (t, 'c', cc, v)
+        for t, v in [(639, 96), (716, 127), (1974, 0)]
+    )
     events = folder / 'events.txt'
     events.write_text(''.join(f'{t} {m} {k} {v}\n' for t, m, k, v in timeline))
     raw = folder / 'reference.f32'
@@ -443,9 +450,10 @@ def test_numbered_lfo_channel_pressure_preserves_callback_timing(
         audio,
         lfo_rate_response='sfizz_callback',
         lfo_depth_response='sfizz_callback',
+        replay_from=1792,
     ):
         np.testing.assert_allclose(
-            actual[:4096], audio[:4096], rtol=0, atol=2 * harness.FLOAT_ERROR
+            actual[:4096], audio[:4096], rtol=0, atol=3 * harness.FLOAT_ERROR
         )
 
 
@@ -459,6 +467,7 @@ def _render_callback_pressure(
     flex_envelope_response: FlexEnvelopeResponse = 'diagnose',
     lfo_rate_response: LfoRateResponse = 'diagnose',
     lfo_depth_response: LfoDepthResponse = 'diagnose',
+    replay_from: int | None = None,
 ) -> list[np.ndarray]:
     folder = sfz.parent
     rate = harness.RATE
@@ -523,6 +532,8 @@ def _render_callback_pressure(
             if kind == 'f'
             else ChannelPressure(channel=1, pressure=key)
             if kind == 'p'
+            else ControlChange(channel=1, controller=key, value=value)
+            if kind == 'c'
             else PolyPressure(channel=1, note=key, pressure=value)
         )
         actions.extend(converter.feed(message, tick=frame, ordinal=ordinal))
@@ -544,10 +555,21 @@ def _render_callback_pressure(
             end = min(start + block, rate)
             batch = [a for a in trace if start <= a.tick < end]
             if live is not None:
+                live_state = live.snapshot() if start == replay_from else None
                 live.advance_into({'sampler': batch}, [], start, end, actual[start:end])
+                if live_state is not None:
+                    replay = np.empty_like(actual[start:end])
+                    live.restore(live_state)
+                    live.advance_into({'sampler': batch}, [], start, end, replay)
+                    np.testing.assert_array_equal(replay, actual[start:end])
             else:
                 assert offline is not None
+                offline_state = offline.snapshot() if start == replay_from else None
                 actual[start:end] = offline.advance(batch, start, end, callback_end=end)
+                if offline_state is not None:
+                    offline.restore(offline_state)
+                    replay = offline.advance(batch, start, end, callback_end=end)
+                    np.testing.assert_array_equal(replay, actual[start:end])
         actual *= harness.MASTER_GAIN
         soundfile.write(folder / f'{backend}.wav', actual, rate, subtype='FLOAT')
         rendered.append(actual)

@@ -296,8 +296,11 @@ need separate rules for the effective end when the voice exits the loop.
   updates within one callback. The re-export renders identically in pinned
   sfizz, and enge's two offline backends and native live agree within the
   fixture's floating-point error bound.
-  Callback timing for legacy LFO pressure and ordinary numbered LFO CCs
-  remains open.
+  The ordinary numbered LFO CC fixture verifies the authored curve, a
+  nonzero `set_ccK` value, two updates within one callback, and exact
+  sfizz audio after re-export. Both enge offline paths and native live
+  also replay from a callback boundary with the same phase and smoother
+  state. Callback timing for legacy LFO pressure remains open.
   Legacy sign crossings, CC curves, and player-specific step timing remain
   open.
   Up to eight deterministic subwaves combine with per-wave frequency ratios,

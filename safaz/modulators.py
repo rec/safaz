@@ -704,7 +704,7 @@ def lfo_rate_controls(
             unimplemented,
             callback_key_pressure=callback_key_pressure
             and reference.startswith('numbered-lfo-'),
-            callback_channel_pressure=response == 'sfizz_callback'
+            callback_cc=response == 'sfizz_callback'
             and reference.startswith('numbered-lfo-'),
             custom_curves=custom_curves,
         ):
@@ -934,7 +934,7 @@ def _numbered_controls(
     unimplemented: list[UnimplementedFeature],
     *,
     callback_key_pressure: bool,
-    callback_channel_pressure: bool,
+    callback_cc: bool,
     custom_curves: Mapping[int, list[float] | None],
     keep_zero: bool = False,
 ) -> list[AdmittedLfoControl]:
@@ -942,7 +942,8 @@ def _numbered_controls(
     plain = {}
     for (control, kind), declaration in group.items():
         if (control == 'polyaft' and callback_key_pressure) or (
-            control == 'chanaft' and callback_channel_pressure
+            callback_cc
+            and (control == 'chanaft' or isinstance(control, int) and control <= 127)
         ):
             callback_groups.setdefault(control, {})[kind] = declaration
         else:
@@ -954,13 +955,13 @@ def _numbered_controls(
         )
     ]
     for control, authored in callback_groups.items():
-        result = _numbered_callback_pressure(
+        result = _numbered_callback_control(
             authored,
             minimum,
             maximum,
             custom_curves,
             unimplemented,
-            key_pressure=control == 'polyaft',
+            control=control,
         )
         if result is not None:
             declaration, amount, smoothing, callback = result
@@ -969,14 +970,14 @@ def _numbered_controls(
     return controls
 
 
-def _numbered_callback_pressure(
+def _numbered_callback_control(
     group: dict[str, ParsedOpcode],
     minimum: int,
     maximum: int,
     custom_curves: Mapping[int, list[float] | None],
     unimplemented: list[UnimplementedFeature],
     *,
-    key_pressure: bool,
+    control: LfoControlInput,
 ) -> tuple[ParsedOpcode, float, Fraction, CallbackControlResponse] | None:
     declaration = group.get('amount')
     values = {k: d.value for k, d in group.items()}
@@ -1000,24 +1001,24 @@ def _numbered_callback_pressure(
             _add_unimplemented(
                 unimplemented,
                 item,
-                'Invalid SFZ numbered LFO callback pressure control',
+                'Invalid SFZ numbered LFO callback control',
             )
         return None
     try:
         normalized = callback_pressure_step(amount, step)
     except OverflowError:
         _add_unimplemented(
-            unimplemented, declaration, 'Callback pressure step exceeds binary32'
+            unimplemented, declaration, 'Callback control step exceeds binary32'
         )
         return None
     points = [
         p.amount for p in controller_points(1, curve if curve <= 6 else 0, levels)
     ]
     callback = CallbackControlResponse(
-        points=points if key_pressure else [0.0, 1.0],
+        points=[0.0, 1.0] if control == 'chanaft' else points,
         step=normalized,
-        initial=(points[0] or None) if smoothing and not key_pressure else None,
-        key_pressure_group=f'sfz-curve-{curve}' if key_pressure else None,
+        initial=(points[0] or None) if smoothing and control == 'chanaft' else None,
+        key_pressure_group=f'sfz-curve-{curve}' if control == 'polyaft' else None,
     )
     return declaration, amount, Fraction(smoothing, 1000), callback
 
@@ -1086,7 +1087,7 @@ def _numbered_depth_controls(
                 high,
                 unimplemented,
                 callback_key_pressure=callback_key_pressure,
-                callback_channel_pressure=response == 'sfizz_callback',
+                callback_cc=response == 'sfizz_callback',
                 custom_curves=custom_curves,
                 keep_zero=field == 'amplitude',
             ):
@@ -1493,6 +1494,20 @@ def export_channel_pressure_curve(
         return None
     # Channel pressure ignores these knots once its smoother is running.
     return export_controller_curve(curves, (initial, *([1.0] * 127)))
+
+
+def export_callback_cc_curve(
+    response: CallbackControlResponse, curves: ExportControllerCurves
+) -> int | None:
+    if response.key_pressure_group is not None or response.initial is not None:
+        return None
+    for curve in range(7):
+        if response.points == [p.amount for p in controller_points(1, curve)]:
+            return curve
+    levels = tuple(response.points)
+    if len(levels) != 128 or any(abs(v) > 1e16 for v in levels):
+        return None
+    return export_controller_curve(curves, levels)
 
 
 def stepped_bend_points(up: float, down: float, step: float) -> list[modulation.Point]:

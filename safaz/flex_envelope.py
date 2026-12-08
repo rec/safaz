@@ -25,6 +25,7 @@ from .modulators import (
     callback_pressure_curve_index,
     callback_pressure_step,
     controller_points,
+    export_callback_cc_curve,
     export_channel_pressure_curve,
     export_controller_curve,
     numbered_lfo_depth_limit,
@@ -846,15 +847,7 @@ def _export_callback_depth(
     if pressure:
         curve = export_channel_pressure_curve(callback, curves)
         return (amount, curve, step) if curve is not None else None
-    if callback.initial is not None:
-        return None
-    for curve in range(7):
-        if callback.points == [p.amount for p in controller_points(1, curve)]:
-            return amount, curve, step
-    levels = tuple(callback.points)
-    if len(levels) != 128 or any(abs(v) > 1e16 for v in levels):
-        return None
-    curve = export_controller_curve(curves, levels)
+    curve = export_callback_cc_curve(callback, curves)
     if curve is None:
         return None
     return amount, curve, step
