@@ -25,6 +25,7 @@ from .modulators import (
     callback_pressure_curve_index,
     callback_pressure_step,
     controller_points,
+    export_channel_pressure_curve,
     export_controller_curve,
     numbered_lfo_depth_limit,
     route_depth_control,
@@ -843,24 +844,14 @@ def _export_callback_depth(
             return None
         step = restored
     if pressure:
-        if callback.points != [0.0, 1.0]:
-            return None
-        initial = callback.initial
-        if initial is None:
-            return amount, 0, step
-        if initial in (-1.0, 1.0):
-            return amount, 1 if initial < 0 else 2, step
-        if initial == 0:
-            return None
-        # Channel pressure ignores these knots once its smoother is running.
-        levels = (initial, *([1.0] * 127))
-    else:
-        if callback.initial is not None:
-            return None
-        for curve in range(7):
-            if callback.points == [p.amount for p in controller_points(1, curve)]:
-                return amount, curve, step
-        levels = tuple(callback.points)
+        curve = export_channel_pressure_curve(callback, curves)
+        return (amount, curve, step) if curve is not None else None
+    if callback.initial is not None:
+        return None
+    for curve in range(7):
+        if callback.points == [p.amount for p in controller_points(1, curve)]:
+            return amount, curve, step
+    levels = tuple(callback.points)
     if len(levels) != 128 or any(abs(v) > 1e16 for v in levels):
         return None
     curve = export_controller_curve(curves, levels)

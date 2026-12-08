@@ -498,6 +498,14 @@ while preserving the oscillator phase. Export with the same profiles retains
 the effective curve, step, and smoothing. Plain controls outside this callback
 profile keep their event timing.
 
+Select `lfo_rate_response="sfizz_callback"` or
+`lfo_depth_response="sfizz_callback"` to apply callback timing to numbered
+LFO channel pressure `oncc129`. Incoming pressure uses the raw MIDI value,
+and the curve at zero pressure initializes the smoother when smoothing is
+enabled. Rate and depth can share this trajectory and retain independent
+amounts. Export with the same profiles preserves the effective startup
+value, step, and smoothing.
+
 `lfo_depth_response="portable_step"` imports legacy `depth_onccK`, its
 `depthccK` alias, and `depthchanaft` and `depthpolyaft` on the `amplfo`,
 `pitchlfo`, and `fillfo` prefixes with a shared MIDI binding. Each

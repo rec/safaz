@@ -290,8 +290,14 @@ need separate rules for the effective end when the voice exits the loop.
   match. Other numbered LFO depth destinations and flexible-envelope
   destinations still need individual audio qualification. Voice selection
   for authored zero-amount callback rate and additive depth controls still
-  needs qualification. Callback pressure for numbered LFO CC129 and legacy
-  LFO controls remains open.
+  needs qualification. Numbered LFO CC129 uses raw pressure with optional
+  stepping and smoothing under the callback rate and depth profiles. The
+  custom startup-curve fixture verifies the smoother's initial value and two
+  updates within one callback. The re-export renders identically in pinned
+  sfizz, and enge's two offline backends and native live agree within the
+  fixture's floating-point error bound.
+  Callback timing for legacy LFO pressure and ordinary numbered LFO CCs
+  remains open.
   Legacy sign crossings, CC curves, and player-specific step timing remain
   open.
   Up to eight deterministic subwaves combine with per-wave frequency ratios,

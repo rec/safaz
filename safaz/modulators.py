@@ -48,8 +48,8 @@ CcCrossfadeResponse = Literal['diagnose', 'portable_ramp', 'sfizz_endpoints']
 DirectKeyPressureResponse = Literal['diagnose', 'portable_step', 'sfizz_callback']
 ExportControllerCurves = dict[int, tuple[float, ...] | None]
 EqLfoResponse = Literal['diagnose', 'sfizz_waveforms', 'portable_seeded']
-LfoRateResponse = Literal['diagnose', 'portable_step']
-LfoDepthResponse = Literal['diagnose', 'portable_step']
+LfoRateResponse = Literal['diagnose', 'portable_step', 'sfizz_callback']
+LfoDepthResponse = Literal['diagnose', 'portable_step', 'sfizz_callback']
 NUMBERED_DEPTH_FIELDS = (
     'pitch',
     'volume',
@@ -684,7 +684,10 @@ def lfo_rate_controls(
     for reference, group in groups.items():
         reason = None
         if response == 'diagnose':
-            reason = 'SFZ LFO rate requires lfo_rate_response="portable_step"'
+            reason = (
+                'SFZ LFO rate requires lfo_rate_response="portable_step" '
+                'or "sfizz_callback"'
+            )
         elif not midi_available:
             reason = 'SFZ LFO rate requires a shared MIDI channel binding request'
         elif not output_rate.is_integer() or not 0 < output_rate < 2**32:
@@ -700,6 +703,8 @@ def lfo_rate_controls(
             100,
             unimplemented,
             callback_key_pressure=callback_key_pressure
+            and reference.startswith('numbered-lfo-'),
+            callback_channel_pressure=response == 'sfizz_callback'
             and reference.startswith('numbered-lfo-'),
             custom_curves=custom_curves,
         ):
@@ -929,31 +934,38 @@ def _numbered_controls(
     unimplemented: list[UnimplementedFeature],
     *,
     callback_key_pressure: bool,
+    callback_channel_pressure: bool,
     custom_curves: Mapping[int, list[float] | None],
     keep_zero: bool = False,
 ) -> list[AdmittedLfoControl]:
-    keyed = {}
-    if callback_key_pressure:
-        keyed = {k: d for (c, k), d in group.items() if c == 'polyaft'}
-        group = {(c, k): d for (c, k), d in group.items() if c != 'polyaft'}
+    callback_groups: dict[LfoControlInput, dict[str, ParsedOpcode]] = {}
+    plain = {}
+    for (control, kind), declaration in group.items():
+        if (control == 'polyaft' and callback_key_pressure) or (
+            control == 'chanaft' and callback_channel_pressure
+        ):
+            callback_groups.setdefault(control, {})[kind] = declaration
+        else:
+            plain[control, kind] = declaration
     controls: list[AdmittedLfoControl] = [
         (c, d, a, Fraction(0), None)
         for c, d, a in _plain_lfo_controls(
-            group, feature, minimum, maximum, unimplemented, keep_zero=keep_zero
+            plain, feature, minimum, maximum, unimplemented, keep_zero=keep_zero
         )
     ]
-    if (
-        keyed
-        and (
-            pressure := _numbered_callback_pressure(
-                keyed, minimum, maximum, custom_curves, unimplemented
-            )
+    for control, authored in callback_groups.items():
+        result = _numbered_callback_pressure(
+            authored,
+            minimum,
+            maximum,
+            custom_curves,
+            unimplemented,
+            key_pressure=control == 'polyaft',
         )
-        is not None
-    ):
-        declaration, amount, smoothing, callback = pressure
-        if amount or keep_zero:
-            controls.append(('polyaft', declaration, amount, smoothing, callback))
+        if result is not None:
+            declaration, amount, smoothing, callback = result
+            if amount or keep_zero:
+                controls.append((control, declaration, amount, smoothing, callback))
     return controls
 
 
@@ -963,6 +975,8 @@ def _numbered_callback_pressure(
     maximum: int,
     custom_curves: Mapping[int, list[float] | None],
     unimplemented: list[UnimplementedFeature],
+    *,
+    key_pressure: bool,
 ) -> tuple[ParsedOpcode, float, Fraction, CallbackControlResponse] | None:
     declaration = group.get('amount')
     values = {k: d.value for k, d in group.items()}
@@ -984,22 +998,26 @@ def _numbered_callback_pressure(
     ):
         for item in group.values():
             _add_unimplemented(
-                unimplemented, item, 'Invalid SFZ numbered LFO callback CC130 control'
+                unimplemented,
+                item,
+                'Invalid SFZ numbered LFO callback pressure control',
             )
         return None
     try:
         normalized = callback_pressure_step(amount, step)
     except OverflowError:
         _add_unimplemented(
-            unimplemented, declaration, 'Callback CC130 step exceeds binary32'
+            unimplemented, declaration, 'Callback pressure step exceeds binary32'
         )
         return None
+    points = [
+        p.amount for p in controller_points(1, curve if curve <= 6 else 0, levels)
+    ]
     callback = CallbackControlResponse(
-        points=[
-            p.amount for p in controller_points(1, curve if curve <= 6 else 0, levels)
-        ],
+        points=points if key_pressure else [0.0, 1.0],
         step=normalized,
-        key_pressure_group=f'sfz-curve-{curve}',
+        initial=(points[0] or None) if smoothing and not key_pressure else None,
+        key_pressure_group=f'sfz-curve-{curve}' if key_pressure else None,
     )
     return declaration, amount, Fraction(smoothing, 1000), callback
 
@@ -1046,7 +1064,10 @@ def _numbered_depth_controls(
 ) -> dict[tuple[int, str], list[AdmittedLfoControl]]:
     reason = None
     if response == 'diagnose':
-        reason = 'SFZ numbered LFO depth requires lfo_depth_response="portable_step"'
+        reason = (
+            'SFZ numbered LFO depth requires lfo_depth_response="portable_step" '
+            'or "sfizz_callback"'
+        )
     elif not midi_available:
         reason = 'SFZ numbered LFO depth requires a shared MIDI channel binding request'
     elif not output_rate.is_integer() or not 0 < output_rate < 2**32:
@@ -1065,6 +1086,7 @@ def _numbered_depth_controls(
                 high,
                 unimplemented,
                 callback_key_pressure=callback_key_pressure,
+                callback_channel_pressure=response == 'sfizz_callback',
                 custom_curves=custom_curves,
                 keep_zero=field == 'amplitude',
             ):
@@ -1422,7 +1444,8 @@ def callback_pressure_points(
     ratio: tuple[int, int] | None,
     percent: bool,
 ) -> list[modulation.Point]:
-    bounds = (min(0, *response.points), max(1, *response.points))
+    initial = response.initial or 0
+    bounds = (min(0, initial, *response.points), max(1, initial, *response.points))
     amounts = [v * (depth / 100 if percent else depth) for v in bounds]
     if ratio is not None:
         base, scale = ratio
@@ -1454,6 +1477,22 @@ def export_controller_curve(
     if index is not None:
         curves[index] = levels
     return index
+
+
+def export_channel_pressure_curve(
+    response: CallbackControlResponse, curves: ExportControllerCurves
+) -> int | None:
+    if response.key_pressure_group is not None or response.points != [0.0, 1.0]:
+        return None
+    initial = response.initial
+    if initial is None:
+        return 0
+    if initial in (-1.0, 1.0):
+        return 1 if initial < 0 else 2
+    if initial == 0 or abs(initial) > 1e16:
+        return None
+    # Channel pressure ignores these knots once its smoother is running.
+    return export_controller_curve(curves, (initial, *([1.0] * 127)))
 
 
 def stepped_bend_points(up: float, down: float, step: float) -> list[modulation.Point]:

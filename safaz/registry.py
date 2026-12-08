@@ -380,7 +380,10 @@ def support_table() -> str:
         'and event-timed steps. Export with the same profile preserves the rate '
         'routes. Numbered rate and depth accept plain CC129 and CC130 for '
         'channel pressure and the triggering key. '
-        'Pinned sfizz interpolates controls within its render block.',
+        'The `sfizz_callback` rate and depth profiles apply callback '
+        'interpolation, stepping, and smoothing to numbered CC129. '
+        'Select `direct_key_pressure_response="sfizz_callback"` for shared '
+        'callback key selection and curve processing on numbered CC130.',
         '',
         '`lfo_depth_response="portable_step"` maps legacy depth CCs and '
         'pressure for `amplfo`, `pitchlfo`, and `fillfo` with a single '

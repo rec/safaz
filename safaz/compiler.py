@@ -244,9 +244,9 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ EQ response: {eq_response}')
     if eq_lfo_response not in ('diagnose', 'sfizz_waveforms', 'portable_seeded'):
         raise ValueError(f'Unknown SFZ EQ LFO response: {eq_lfo_response}')
-    if lfo_rate_response not in ('diagnose', 'portable_step'):
+    if lfo_rate_response not in ('diagnose', 'portable_step', 'sfizz_callback'):
         raise ValueError(f'Unknown SFZ LFO rate response: {lfo_rate_response}')
-    if lfo_depth_response not in ('diagnose', 'portable_step'):
+    if lfo_depth_response not in ('diagnose', 'portable_step', 'sfizz_callback'):
         raise ValueError(f'Unknown SFZ LFO depth response: {lfo_depth_response}')
     if lfo_beat_response not in ('diagnose', 'portable_transport'):
         raise ValueError(f'Unknown SFZ LFO beat response: {lfo_beat_response}')
@@ -424,8 +424,7 @@ def compile_instrument(
         and m[2] == 'amount'
         and isinstance(m[3], int)
         and m[3] <= 127
-        and (lfo_rate_response if m[1] == 'freq' else lfo_depth_response)
-        == 'portable_step'
+        and (lfo_rate_response if m[1] == 'freq' else lfo_depth_response) != 'diagnose'
     )
     if sample_window_response == 'portable_onset':
         sfizz_cc_numbers.update(
@@ -2008,8 +2007,7 @@ def _slot(
             allow_zero_rate=legacy_lfo_can_start_from_zero(
                 'fillfo', filter_wave, rate_controls, values
             ),
-            allow_zero_depth=bool(fillfo_controls)
-            and lfo_depth_response == 'portable_step',
+            allow_zero_depth=bool(fillfo_controls) and lfo_depth_response != 'diagnose',
         )
         if filter_wave is not None
         else None
@@ -2203,7 +2201,7 @@ def _slot(
             control_trigger is not None,
             unimplemented,
             allow_zero_depth=bool(live_depth_controls)
-            and lfo_depth_response == 'portable_step',
+            and lfo_depth_response != 'diagnose',
             allow_zero_rate=legacy_lfo_can_start_from_zero(
                 prefix, wave, rate_controls, values
             ),
