@@ -302,6 +302,15 @@ need separate rules for the effective end when the voice exits the loop.
   enge's offline and native live renders preserve that factor through
   release of the independent amplitude envelope. Signed `egN_ampeg`
   replacement and controller-driven envelope modulation depths remain open.
+  The pinned flexible-envelope depth fixture verifies that
+  `egN_volume_onccK` adds to the authored dB depth and
+  `egN_amplitude_onccK` multiplies the authored linear depth. Zero is
+  the default for both bases. An amplitude envelope with an omitted
+  base stays silent at maximum CC. CC changes affect sounding sustain
+  and release stages. The portable contract needs to evaluate depth
+  through release and scale the envelope signal before mapping it to its
+  destination. enge's native live route-depth evaluation currently
+  applies that scale to LFO routes.
   Pinned sfizz captures controller-derived stage duration and level from
   the callback start, including for stages entered later in that callback.
   `egN_dynamic` refreshes values every 16 frames while retaining elapsed

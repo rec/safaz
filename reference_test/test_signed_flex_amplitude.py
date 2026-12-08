@@ -89,6 +89,73 @@ def test_pinned_signed_flex_amplitude_multiplies_independent_release(
     )
 
 
+@pytest.mark.parametrize(
+    ('destination', 'base', 'amount'),
+    [
+        ('volume', -6, 12),
+        ('volume', None, 12),
+        ('amplitude', 50, 50),
+        ('amplitude', None, 50),
+    ],
+)
+def test_pinned_flex_depth_updates_during_sustain_and_release(
+    destination: str,
+    base: int | None,
+    amount: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Flexible envelope depth needs the pinned sfizz MIDI probe')
+    folder = reference_paths[3] / f'flex-depth-{destination}-{base}'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    onset, sustain_change, release, release_change = 512, 3072, 4096, 4608
+    voice = f'{onset} n 60 127\n{release} f 60 0\n'
+    envelope = (
+        ' eg1_sustain=1 eg1_time0=0 eg1_level0=0.25 '
+        'eg1_time1=0.03125 eg1_level1=0.75 eg1_time2=0.0625 eg1_level2=0'
+    )
+
+    def render(label: str, opcodes: str, timeline: str) -> np.ndarray:
+        path = folder / f'{label}.sfz'
+        path.write_text(f'<control> set_cc7=127\n{_REGION}{envelope} {opcodes}\n')
+        events = path.with_suffix('.txt')
+        events.write_text(timeline)
+        raw = path.with_suffix('.f32')
+        subprocess.run(
+            [probe, str(path), str(events), str(raw)], check=True, timeout=120
+        )
+        audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+        soundfile.write(path.with_suffix('.wav'), audio, rate, subtype='FLOAT')
+        return audio
+
+    opcode = f'eg1_{destination}'
+    authored = f'{opcode}={base} ' if base is not None else ''
+    controlled = render(
+        'controlled',
+        f'{authored}{opcode}_oncc1={amount}',
+        f'0 c 1 0\n{onset} n 60 127\n{sustain_change} c 1 64\n'
+        f'{release} f 60 0\n{release_change} c 1 127\n',
+    )
+    windows = (slice(2304, 2816), slice(3584, 3840), slice(5120, 5632))
+    for cc, window in zip((0, 64, 127), windows, strict=True):
+        modifier = amount * cc / 127
+        depth = (
+            (base or 0) * modifier / 100
+            if destination == 'amplitude'
+            else (base or 0) + modifier
+        )
+        static = render(f'static-{cc}', f'{opcode}={depth:.17g}', voice)
+        if destination != 'amplitude' or depth:
+            assert np.max(np.abs(static[window])) > 4 * harness.PCM_ERROR
+        np.testing.assert_allclose(
+            controlled[window], static[window], rtol=0, atol=harness.PCM_ERROR
+        )
+
+
 def _assert_portable(
     folder: Path,
     entry: float,
