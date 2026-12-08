@@ -64,7 +64,10 @@ NUMBERED_DEPTH_FIELDS = (
     *NUMBERED_EQ_FIELDS,
 )
 LfoBeatResponse = Literal['diagnose', 'portable_transport']
-LfoRateControls = dict[str, list[tuple[LfoControlInput, ParsedOpcode, float]]]
+AdmittedLfoControl = tuple[
+    LfoControlInput, ParsedOpcode, float, Fraction, CallbackControlResponse | None
+]
+LfoRateControls = dict[str, list[AdmittedLfoControl]]
 RouteDepthModulation = tuple[float, modulation.Modulation, list[ControlBinding]]
 LEGACY_LFO_SOURCES = {
     'amplfo': 'amplitude-lfo',
@@ -126,6 +129,8 @@ def numbered_lfos(
     depth_response: LfoDepthResponse,
     beat_response: LfoBeatResponse,
     midi_available: bool,
+    callback_key_pressure: bool,
+    custom_curves: Mapping[int, list[float] | None],
 ) -> tuple[
     list[
         tuple[
@@ -168,7 +173,13 @@ def numbered_lfos(
             if field.startswith('step') and field in NUMBERED_LFO_FIELDS:
                 step_groups.setdefault(number, []).append((field, declaration))
     admitted = _numbered_depth_controls(
-        controller_groups, depth_response, midi_available, output_rate, unimplemented
+        controller_groups,
+        depth_response,
+        midi_available,
+        output_rate,
+        unimplemented,
+        callback_key_pressure=callback_key_pressure,
+        custom_curves=custom_curves,
     )
     live_depths: dict[str, RouteDepthModulation] = {}
     result: list[
@@ -382,7 +393,7 @@ def numbered_lfos(
         if depths:
             result.append((number, extent, depths, body))
     for group in admitted.values():
-        for _, declaration, _ in group:
+        for _, declaration, _, _, _ in group:
             _add_unimplemented(
                 unimplemented,
                 declaration,
@@ -511,6 +522,8 @@ def lfo_control_route(
     field: Literal['rate', 'depth'],
     controller: LfoControlInput,
     amount: float,
+    *,
+    callback: CallbackControlResponse | None = None,
 ) -> modulation.Route:
     suffix = f'cc-{controller}' if isinstance(controller, int) else controller
     name = f'{reference}-{field}-{suffix}'
@@ -520,7 +533,9 @@ def lfo_control_route(
         target=modulation.Target(name=f'envelfo-{reference}', parameter=field),
         operation=modulation.Operation.add,
         unit=modulation.Unit.hz if field == 'rate' else modulation.Unit.ratio,
-        points=[
+        points=callback_pressure_points(callback, amount, None, False)
+        if callback is not None
+        else [
             modulation.Point(input=0, amount=0),
             modulation.Point(input=1, amount=amount),
         ],
@@ -533,8 +548,9 @@ def route_depth_control(
     amount: float,
     *,
     operation: modulation.Operation = modulation.Operation.add,
+    callback: CallbackControlResponse | None = None,
 ) -> modulation.Route:
-    route = lfo_control_route(name, 'depth', controller, amount)
+    route = lfo_control_route(name, 'depth', controller, amount, callback=callback)
     return route.model_copy(
         update={
             'target': modulation.Target(name=f'route-{name}', parameter='depth'),
@@ -650,6 +666,9 @@ def lfo_rate_controls(
     midi_available: bool,
     output_rate: float,
     unimplemented: list[UnimplementedFeature],
+    *,
+    callback_key_pressure: bool,
+    custom_curves: Mapping[int, list[float] | None],
 ) -> LfoRateControls:
     groups: dict[str, dict[tuple[LfoControlInput, str], ParsedOpcode]] = {}
     beat_numbers = _numbered_beat_numbers(declarations)
@@ -674,8 +693,17 @@ def lfo_rate_controls(
             for declaration in group.values():
                 _add_unimplemented(unimplemented, declaration, reason)
             continue
-        if plain := _plain_lfo_controls(group, 'LFO rate', -100, 100, unimplemented):
-            admitted[reference] = plain
+        if controls := _numbered_controls(
+            group,
+            'LFO rate',
+            -100,
+            100,
+            unimplemented,
+            callback_key_pressure=callback_key_pressure
+            and reference.startswith('numbered-lfo-'),
+            custom_curves=custom_curves,
+        ):
+            admitted[reference] = controls
     return admitted
 
 
@@ -688,7 +716,7 @@ def legacy_lfo_can_start_from_zero(
     rates = controls.get(f'sfz-{LEGACY_LFO_SOURCES[prefix]}')
     return bool(
         rates
-        and all(a > 0 for _, _, a in rates)
+        and all(a > 0 for _, _, a, _, _ in rates)
         and not any(float(values.get(f'{prefix}_{n}', '0')) for n in ('delay', 'fade'))
     )
 
@@ -718,20 +746,21 @@ def lfo_rate_modulation(
                 'Combined SFZ LFO rate can become negative'
                 if prefix is not None
                 and not float(values.get(f'{prefix}_freq', '0'))
-                and any(a < 0 for _, _, a in admitted)
+                and any(a < 0 for _, _, a, _, _ in admitted)
                 else 'SFZ LFO rate requires a supported single wave '
                 'without delay or fade'
             )
-            for _, declaration, _ in admitted:
+            for _, declaration, _, _, _ in admitted:
                 _add_unimplemented(unimplemented, declaration, reason)
             continue
         assert isinstance(body.rate, Fraction)
         group_routes = [
-            lfo_control_route(reference, 'rate', n, a) for n, _, a in admitted
+            lfo_control_route(reference, 'rate', n, a, callback=c)
+            for n, _, a, _, c in admitted
         ]
         minimum, maximum = additive_bounds(group_routes, float(body.rate))
         if minimum < 0:
-            for _, declaration, _ in admitted:
+            for _, declaration, _, _, _ in admitted:
                 _add_unimplemented(
                     unimplemented,
                     declaration,
@@ -749,8 +778,12 @@ def lfo_rate_modulation(
             )
         )
         routes.extend(group_routes)
-        for (controller, _, _), route in zip(admitted, group_routes, strict=True):
-            source, binding = _lfo_control_source(route, controller)
+        for (controller, _, _, smoothing, callback), route in zip(
+            admitted, group_routes, strict=True
+        ):
+            source, binding = _lfo_control_source(
+                route, controller, smoothing=smoothing, callback=callback
+            )
             sources.append(source)
             bindings.append(binding)
     return modulation.Modulation(
@@ -888,6 +921,89 @@ def legacy_lfo_depth_modulation(
     )
 
 
+def _numbered_controls(
+    group: dict[tuple[LfoControlInput, str], ParsedOpcode],
+    feature: str,
+    minimum: int,
+    maximum: int,
+    unimplemented: list[UnimplementedFeature],
+    *,
+    callback_key_pressure: bool,
+    custom_curves: Mapping[int, list[float] | None],
+    keep_zero: bool = False,
+) -> list[AdmittedLfoControl]:
+    keyed = {}
+    if callback_key_pressure:
+        keyed = {k: d for (c, k), d in group.items() if c == 'polyaft'}
+        group = {(c, k): d for (c, k), d in group.items() if c != 'polyaft'}
+    controls: list[AdmittedLfoControl] = [
+        (c, d, a, Fraction(0), None)
+        for c, d, a in _plain_lfo_controls(
+            group, feature, minimum, maximum, unimplemented, keep_zero=keep_zero
+        )
+    ]
+    if (
+        keyed
+        and (
+            pressure := _numbered_callback_pressure(
+                keyed, minimum, maximum, custom_curves, unimplemented
+            )
+        )
+        is not None
+    ):
+        declaration, amount, smoothing, callback = pressure
+        if amount or keep_zero:
+            controls.append(('polyaft', declaration, amount, smoothing, callback))
+    return controls
+
+
+def _numbered_callback_pressure(
+    group: dict[str, ParsedOpcode],
+    minimum: int,
+    maximum: int,
+    custom_curves: Mapping[int, list[float] | None],
+    unimplemented: list[UnimplementedFeature],
+) -> tuple[ParsedOpcode, float, Fraction, CallbackControlResponse] | None:
+    declaration = group.get('amount')
+    values = {k: d.value for k, d in group.items()}
+    try:
+        amount = float(values.get('amount', '0'))
+        curve = int(values.get('curvecc', '0'))
+        smoothing = int(values.get('smoothcc', '0'))
+        step = float(values.get('stepcc', '0'))
+    except ValueError:
+        amount, curve, smoothing, step = float('nan'), -1, -1, -1
+    levels = custom_curves.get(curve)
+    if (
+        declaration is None
+        or not minimum <= amount <= maximum
+        or not 0 <= curve <= 255
+        or (curve in custom_curves and levels is None)
+        or not 0 <= smoothing <= 65535
+        or not (isfinite(step) and step >= 0)
+    ):
+        for item in group.values():
+            _add_unimplemented(
+                unimplemented, item, 'Invalid SFZ numbered LFO callback CC130 control'
+            )
+        return None
+    try:
+        normalized = callback_pressure_step(amount, step)
+    except OverflowError:
+        _add_unimplemented(
+            unimplemented, declaration, 'Callback CC130 step exceeds binary32'
+        )
+        return None
+    callback = CallbackControlResponse(
+        points=[
+            p.amount for p in controller_points(1, curve if curve <= 6 else 0, levels)
+        ],
+        step=normalized,
+        key_pressure_group=f'sfz-curve-{curve}',
+    )
+    return declaration, amount, Fraction(smoothing, 1000), callback
+
+
 def _plain_lfo_controls(
     group: dict[tuple[LfoControlInput, str], ParsedOpcode],
     feature: str,
@@ -924,7 +1040,10 @@ def _numbered_depth_controls(
     midi_available: bool,
     output_rate: float,
     unimplemented: list[UnimplementedFeature],
-) -> dict[tuple[int, str], list[tuple[LfoControlInput, ParsedOpcode, float]]]:
+    *,
+    callback_key_pressure: bool,
+    custom_curves: Mapping[int, list[float] | None],
+) -> dict[tuple[int, str], list[AdmittedLfoControl]]:
     reason = None
     if response == 'diagnose':
         reason = 'SFZ numbered LFO depth requires lfo_depth_response="portable_step"'
@@ -939,15 +1058,17 @@ def _numbered_depth_controls(
                 _add_unimplemented(unimplemented, declaration, reason)
         else:
             low, high = numbered_lfo_depth_bounds(field)
-            if plain := _plain_lfo_controls(
+            if controls := _numbered_controls(
                 group,
                 f'numbered LFO {field} depth',
                 low,
                 high,
                 unimplemented,
+                callback_key_pressure=callback_key_pressure,
+                custom_curves=custom_curves,
                 keep_zero=field == 'amplitude',
             ):
-                admitted[number, field] = plain
+                admitted[number, field] = controls
     return admitted
 
 
@@ -975,18 +1096,6 @@ def numbered_lfo_depth_limit(field: str) -> float:
     return PITCH_FILTER_DEPTH_SCALE_LIMIT
 
 
-def route_depth_scale(
-    field: str,
-    base: float,
-    amounts: list[float],
-) -> float | None:
-    if field == 'amplitude':
-        return route_depth_range_scale(field, base, [(0, a / 100) for a in amounts])
-    return route_depth_range_scale(
-        field, base, [(min(0, a), max(0, a)) for a in amounts]
-    )
-
-
 def route_depth_range_scale(
     field: str, base: float, ranges: list[tuple[float, float]]
 ) -> float | None:
@@ -1012,19 +1121,32 @@ def _numbered_depth_modulation(
     field: str,
     body: envelfo.LFO | envelfo.Patch,
     base: float,
-    admitted: list[tuple[LfoControlInput, ParsedOpcode, float]],
+    admitted: list[AdmittedLfoControl],
     unimplemented: list[UnimplementedFeature],
 ) -> RouteDepthModulation | None:
-    amounts = [a for _, _, a in admitted]
-    scale = route_depth_scale(field, base, amounts)
+    amounts = [a for _, _, a, _, _ in admitted]
+    amplitude = field == 'amplitude'
+    ranges: list[tuple[float, float]] = []
+    for _, _, amount, _, callback in admitted:
+        if callback is None:
+            limits = (0, amount / 100 if amplitude else amount)
+        else:
+            limits = tuple(
+                p.amount
+                for p in callback_pressure_points(callback, amount, None, amplitude)
+            )
+        ranges.append((min(limits), max(limits)))
+    scale = route_depth_range_scale(field, base, ranges)
     reason = None
     if not isinstance(body, envelfo.LFO) or body.center or body.delay or body.fade_in:
         reason = (
             'SFZ numbered LFO depth requires a zero-centered single wave '
             'without delay or fade'
         )
-    elif field == 'amplitude' and not signed_numbered_amplitude(body):
+    elif amplitude and not signed_numbered_amplitude(body):
         reason = 'SFZ numbered amplitude depth requires one untimed wave 0 triangle'
+    elif amplitude and any(lo < 0 for lo, _ in ranges):
+        reason = 'SFZ numbered amplitude depth requires nonnegative factors'
     elif scale is None:
         reason = 'Combined SFZ numbered LFO depth exceeds the finite modulation basis'
     elif (base / scale) * scale != base or any(
@@ -1032,41 +1154,22 @@ def _numbered_depth_modulation(
     ):
         reason = 'SFZ numbered LFO depth loses precision'
     if reason is not None:
-        for _, declaration, _ in admitted:
+        for _, declaration, _, _, _ in admitted:
             _add_unimplemented(unimplemented, declaration, reason)
         return None
     assert scale is not None
-    return route_depth_modulation(
-        name, field, base, scale, [(c, a) for c, _, a in admitted]
-    )
-
-
-def route_depth_modulation(
-    name: str,
-    field: str,
-    base: float,
-    scale: float,
-    controls: list[tuple[LfoControlInput, float]],
-) -> RouteDepthModulation:
-    divisor = 100 if field == 'amplitude' else scale
-    operation = (
-        modulation.Operation.multiply
-        if field == 'amplitude'
-        else modulation.Operation.add
-    )
-    return route_depth_definition(
-        field,
-        base,
-        scale,
-        [
-            (
-                c,
-                route_depth_control(name, c, a / divisor, operation=operation),
-                Fraction(0),
-            )
-            for c, a in controls
-        ],
-    )
+    operation = modulation.Operation.multiply if amplitude else modulation.Operation.add
+    divisor = 100 if amplitude else scale
+    controls = []
+    callbacks = {}
+    for controller, _, amount, smoothing, callback in admitted:
+        route = route_depth_control(
+            name, controller, amount / divisor, operation=operation, callback=callback
+        )
+        controls.append((controller, route, smoothing))
+        if callback is not None:
+            callbacks[route.source] = callback
+    return route_depth_definition(field, base, scale, controls, callbacks)
 
 
 def route_depth_definition(

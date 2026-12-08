@@ -214,9 +214,10 @@ need separate rules for the effective end when the voice exits the loop.
   Voice stealing and curve overrides that alter implicit MIDI pan or gain
   remain open.
   Held sfizz probes verify additive rate and volume depth from MIDI CCs for
-  legacy amplitude LFOs and numbered volume LFOs. Matching sfizz's
-  within-block pressure interpolation remains open. Numbered depth
-  controls apply per destination and need to preserve other oscillator routes.
+  legacy amplitude LFOs and numbered volume LFOs. Numbered rate and depth
+  CC130 now use the shared callback source when the SFZ callback key
+  pressure profile is selected. Numbered depth controls apply per
+  destination and preserve other oscillator routes.
   Additional controller destinations need verified endpoints, defaults
   and inheritance.
   The deterministic legacy LFO waveforms
@@ -282,10 +283,15 @@ need separate rules for the effective end when the voice exits the loop.
   selection between direct volume and envelope depth, with built-in and
   custom curves, step, smoothing, and exact sfizz audio after re-export.
   Both enge offline paths and native live match these fixtures.
-  Pinned callback timing and multi-voice
-  sharing still need qualification for numbered LFO rates and depths and
-  other pressure destinations. Other flexible-envelope destinations still
-  need individual audio qualification.
+  Numbered LFO fixtures verify two overlapping keys, a held and resumed
+  zero-base oscillator, and simultaneous volume depth modulation with the
+  same curve, normalized step, and smoothing. The re-export renders
+  identically in pinned sfizz, and both enge offline paths and native live
+  match. Other numbered LFO depth destinations and flexible-envelope
+  destinations still need individual audio qualification. Voice selection
+  for authored zero-amount callback rate and additive depth controls still
+  needs qualification. Callback pressure for numbered LFO CC129 and legacy
+  LFO controls remains open.
   Legacy sign crossings, CC curves, and player-specific step timing remain
   open.
   Up to eight deterministic subwaves combine with per-wave frequency ratios,

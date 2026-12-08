@@ -84,7 +84,7 @@ from .modulators import (
     numbered_source_extent,
     numbered_spatial_route,
     route_depth_control,
-    route_depth_scale,
+    route_depth_range_scale,
     signed_numbered_amplitude,
     stepped_bend_values,
     stopped_frequency_lfo,
@@ -869,7 +869,12 @@ def _region(
     if key_pressure_control is not None:
         lfo_inputs[key_pressure_control] = 'polyaft'
     if lfo_rate_response == 'portable_step' and slot.trigger == enums.TriggerKind.start:
-        slot, lfo_rates = _lfo_rate_export(slot, lfo_inputs, _output_rate(document))
+        slot, lfo_rates = _lfo_rate_export(
+            slot,
+            lfo_inputs,
+            _output_rate(document),
+            curves if direct_key_pressure_response == 'sfizz_callback' else None,
+        )
     lfo_beats: dict[str, Opcode] = {}
     if lfo_beat_response == 'portable_transport':
         slot, lfo_beats = _lfo_beat_export(slot)
@@ -2514,6 +2519,7 @@ def _eq_opcodes(
                         rate,
                         lfo_depth_enabled,
                         controllers if lfo_inputs is None else lfo_inputs,
+                        field_curves,
                         eq_destination=f'eq{index}{name}',
                     )
                     if lfo is None:
@@ -2717,6 +2723,7 @@ def _filter_modulation_opcodes(
                     output_rate,
                     lfo_depth_enabled,
                     lfo_inputs,
+                    pending_curves,
                     filter_destination=destination,
                 )
             ) is None:
@@ -3231,7 +3238,10 @@ def _lfo_beat_export(slot: Slot) -> tuple[Slot, dict[str, Opcode]]:
 
 
 def _lfo_rate_export(
-    slot: Slot, inputs: Mapping[str, LfoControlInput], output_rate: float
+    slot: Slot,
+    inputs: Mapping[str, LfoControlInput],
+    output_rate: float,
+    curves: ExportControllerCurves | None,
 ) -> tuple[Slot, dict[str, list[Opcode]]]:
     if not output_rate.is_integer() or not 0 < output_rate < 2**32:
         return slot, {}
@@ -3272,23 +3282,58 @@ def _lfo_rate_export(
             routes, float(body.rate)
         ):
             continue
-        opcodes: dict[LfoControlInput, Opcode] = {}
+        opcodes: list[Opcode] = []
+        seen: set[LfoControlInput] = set()
         for route in routes:
+            binding = next(b for b in slot.bindings if b.name == route.source)
+            if isinstance(binding, processing.ControlBinding) and binding.callback:
+                if (
+                    curves is None
+                    or not reference.startswith('numbered-lfo-')
+                    or inputs.get(binding.control) != 'polyaft'
+                    or 'polyaft' in seen
+                    or (
+                        values := _lfo_callback_pressure_export(
+                            slot,
+                            route,
+                            binding,
+                            curves,
+                            f'{prefix}_freq',
+                            (-100, 100),
+                        )
+                    )
+                    is None
+                    or route
+                    != lfo_control_route(
+                        reference,
+                        'rate',
+                        'polyaft',
+                        float(values[f'{prefix}_freq_oncc130']),
+                        callback=binding.callback,
+                    )
+                ):
+                    break
+                opcodes.extend(Opcode(name=n, value=v) for n, v in values.items())
+                seen.add('polyaft')
+                continue
             control = _lfo_control_input(slot, route, inputs)
-            if control is None or control in opcodes:
+            if control is None or control in seen:
                 break
             amount = route.points[-1].amount
             if not 0 < abs(amount) <= 100 or route != lfo_control_route(
                 reference, 'rate', control, amount
             ):
                 break
-            opcodes[control] = Opcode(
-                name=_lfo_control_opcode(f'{prefix}_freq', control),
-                value=_number_text(amount),
+            opcodes.append(
+                Opcode(
+                    name=_lfo_control_opcode(f'{prefix}_freq', control),
+                    value=_number_text(amount),
+                )
             )
-        if len(opcodes) == len(routes):
+            seen.add(control)
+        if len(seen) == len(routes):
             handled.add(target)
-            exported[reference] = list(opcodes.values())
+            exported[reference] = opcodes
     if not handled:
         return slot, {}
     # Let the established LFO exporter check the waveform and all destinations.
@@ -3317,7 +3362,11 @@ def _lfo_control_input(
     slot: Slot, route: modulation.Route, inputs: Mapping[str, LfoControlInput]
 ) -> LfoControlInput | None:
     binding = next(b for b in slot.bindings if b.name == route.source)
-    if not isinstance(binding, processing.ControlBinding) or binding.smoothing:
+    if (
+        not isinstance(binding, processing.ControlBinding)
+        or binding.smoothing
+        or binding.callback is not None
+    ):
         return None
     control = inputs.get(binding.control)
     if (
@@ -3331,6 +3380,46 @@ def _lfo_control_input(
     ):
         return control
     return None
+
+
+def _lfo_callback_pressure_export(
+    slot: Slot,
+    route: modulation.Route,
+    binding: processing.ControlBinding,
+    curves: ExportControllerCurves,
+    opcode: str,
+    bounds: tuple[int, int],
+    *,
+    scale: float = 1,
+    percent: bool = False,
+) -> dict[str, str] | None:
+    response = binding.callback
+    milliseconds = binding.smoothing * 1000
+    if (
+        response is None
+        or milliseconds.denominator != 1
+        or not 0 <= milliseconds <= 65535
+        or modulation.Source(
+            name=route.source,
+            scope='trigger',
+            minimum=route.points[0].input,
+            maximum=route.points[-1].input,
+        )
+        not in slot.modulation.sources
+    ):
+        return None
+    if scale != 1:
+        route = route.model_copy(
+            update={
+                'points': [
+                    modulation.Point(input=p.input, amount=p.amount * scale)
+                    for p in route.points
+                ]
+            }
+        )
+    return _callback_pressure_export(
+        route, response, curves, opcode, None, percent, bounds, milliseconds.numerator
+    )
 
 
 def _legacy_lfo_depth_export(
@@ -3480,6 +3569,7 @@ def _numbered_audio_lfo_export(
     output_rate: float,
     enabled: bool,
     inputs: Mapping[str, LfoControlInput],
+    curves: ExportControllerCurves,
     *,
     filter_destination: Literal['cutoff', 'cutoff2', 'resonance', 'resonance2']
     | None = None,
@@ -3555,17 +3645,57 @@ def _numbered_audio_lfo_export(
     if not low <= base <= high or base / scale != parameter.default:
         return None
     routes = [r for r in slot.modulation.routes if r.target == parameter.target]
-    amounts: dict[LfoControlInput, float] = {}
+    seen: set[LfoControlInput] = set()
+    ranges: list[tuple[float, float]] = []
+    control_opcodes: dict[str, str] = {}
+    opcode = f'lfo{carrier.source.removeprefix("numbered-lfo-")}_{depth_field}'
     divisor = 100 if linear_amplitude else scale
     operation = (
         modulation.Operation.multiply if linear_amplitude else modulation.Operation.add
     )
     for route in routes:
+        binding = next(b for b in slot.bindings if b.name == route.source)
+        if isinstance(binding, processing.ControlBinding) and binding.callback:
+            if (
+                inputs.get(binding.control) != 'polyaft'
+                or 'polyaft' in seen
+                or (
+                    callback_opcodes := _lfo_callback_pressure_export(
+                        slot,
+                        route,
+                        binding,
+                        curves,
+                        opcode,
+                        (low, high),
+                        scale=1 if linear_amplitude else scale,
+                        percent=linear_amplitude,
+                    )
+                )
+                is None
+            ):
+                return None
+            amount = float(callback_opcodes[f'{opcode}_oncc130'])
+            if (not linear_amplitude and not amount) or route != route_depth_control(
+                carrier.name,
+                'polyaft',
+                amount / divisor,
+                operation=operation,
+                callback=binding.callback,
+            ):
+                return None
+            control_opcodes.update(callback_opcodes)
+            endpoints = [p.amount for p in route.points]
+            if linear_amplitude and min(endpoints) < 0:
+                return None
+            factor = 1 if linear_amplitude else scale
+            ranges.append((min(endpoints) * factor, max(endpoints) * factor))
+            seen.add('polyaft')
+            continue
         control = _lfo_control_input(slot, route, inputs)
         amount = route.points[-1].amount * divisor
         if (
             control is None
-            or control in amounts
+            or control in seen
             or (not linear_amplitude and not amount)
             or not low <= amount <= high
             or amount / divisor != route.points[-1].amount
@@ -3575,11 +3705,11 @@ def _numbered_audio_lfo_export(
             )
         ):
             return None
-        amounts[control] = amount
-    if (
-        not amounts
-        or route_depth_scale(depth_field, base, list(amounts.values())) != scale
-    ):
+        value = amount / 100 if linear_amplitude else amount
+        ranges.append((min(0, value), max(0, value)))
+        control_opcodes[_lfo_control_opcode(opcode, control)] = _number_text(amount)
+        seen.add(control)
+    if not ranges or route_depth_range_scale(depth_field, base, ranges) != scale:
         return None
     standard = _numbered_lfo_export(
         slot,
@@ -3597,11 +3727,8 @@ def _numbered_audio_lfo_export(
     if standard is None:
         return None
     values, reference = standard
-    opcode = f'lfo{reference.removeprefix("numbered-lfo-")}_{depth_field}'
     values[opcode] = _number_text(base)
-    values.update(
-        {_lfo_control_opcode(opcode, c): _number_text(a) for c, a in amounts.items()}
-    )
+    values.update(control_opcodes)
     return values, reference, routes
 
 
@@ -3666,7 +3793,12 @@ def _pitch_modulation_export(
         if route.source.startswith('numbered-lfo-'):
             if (
                 numbered := _numbered_audio_lfo_export(
-                    slot, route, _output_rate(document), lfo_depth_enabled, lfo_inputs
+                    slot,
+                    route,
+                    _output_rate(document),
+                    lfo_depth_enabled,
+                    lfo_inputs,
+                    pending_curves,
                 )
             ) is None:
                 return {}, [], set()
@@ -4245,7 +4377,12 @@ def _amplitude_lfo_export(
         elif route.source.startswith('numbered-lfo-'):
             if (
                 lfo := _numbered_audio_lfo_export(
-                    slot, route, _output_rate(document), lfo_depth_enabled, lfo_inputs
+                    slot,
+                    route,
+                    _output_rate(document),
+                    lfo_depth_enabled,
+                    lfo_inputs,
+                    pending_curves,
                 )
             ) is None:
                 return {}, [], set()
@@ -4388,7 +4525,12 @@ def _spatial_modulation_export(
         assert destination is not None
         if route.source.startswith('numbered-lfo-'):
             lfo = _numbered_audio_lfo_export(
-                slot, route, _output_rate(document), lfo_depth_enabled, lfo_inputs
+                slot,
+                route,
+                _output_rate(document),
+                lfo_depth_enabled,
+                lfo_inputs,
+                pending_curves,
             )
             if lfo is None:
                 return {}, [], set()

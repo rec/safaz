@@ -19,6 +19,7 @@ from ufor.interface import ScoreReference
 from safaz.exporter import write
 from safaz.flex_envelope import FlexEnvelopeResponse
 from safaz.model import SfzMidiBindingRequest
+from safaz.modulators import LfoDepthResponse, LfoRateResponse
 from safaz.reader import read
 
 
@@ -330,6 +331,68 @@ def test_flex_volume_shares_the_direct_callback_pressure_source(
         np.testing.assert_allclose(actual[:4096], audio[:4096], rtol=0, atol=3e-6)
 
 
+@pytest.mark.parametrize('depth_enabled', [False, True], ids=['rate', 'rate-and-depth'])
+def test_numbered_lfo_rate_uses_the_first_requesting_key(
+    depth_enabled: bool,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Numbered LFO rate qualification requires the pinned sfizz probe')
+    folder = reference_paths[3] / f'lfo-rate-poly-pressure-{depth_enabled}'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(
+        folder / 'sample.wav', np.full(rate, 0.0625), rate, subtype='PCM_16'
+    )
+    sfz = folder / 'instrument.sfz'
+    lfo_depth_response: LfoDepthResponse = (
+        'portable_step' if depth_enabled else 'diagnose'
+    )
+    depth = (
+        'lfo1_volume_oncc130=12 lfo1_volume_stepcc130=3 '
+        'lfo1_volume_curvecc130=7 lfo1_volume_smoothcc130=4'
+        if depth_enabled
+        else ''
+    )
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<curve> curve_index=7 v000=0 v064=0.25 v127=1\n'
+        '<global> sample=sample.wav amp_veltrack=0 lfo1_wave=0 lfo1_volume=6 '
+        'lfo1_freq=0 lfo1_freq_oncc130=24 lfo1_freq_stepcc130=6 '
+        f'lfo1_freq_curvecc130=7 lfo1_freq_smoothcc130=4 {depth}\n'
+        '<region> key=60 pan=-100\n'
+        '<region> key=61 pan=100\n'
+    )
+    timeline = [
+        (256, 'n', 60, 127),
+        (320, 'n', 61, 127),
+        (700, 'k', 61, 127),
+        (1180, 'k', 60, 96),
+        (2390, 'k', 60, 0),
+    ]
+    events = folder / 'events.txt'
+    events.write_text(''.join(f'{t} {m} {k} {v}\n' for t, m, k, v in timeline))
+    raw = folder / 'reference.f32'
+    subprocess.run([probe, str(sfz), str(events), str(raw)], check=True, timeout=120)
+    audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+    soundfile.write(raw.with_suffix('.wav'), audio, rate, subtype='FLOAT')
+    assert np.ptp(audio[400:1000, 0]) == 0
+    assert np.ptp(audio[1400:2300, 0]) > 0.02
+    np.testing.assert_array_equal(audio[400:4096, 0], audio[400:4096, 1])
+    for actual in _render_callback_pressure(
+        sfz,
+        events,
+        timeline,
+        probe,
+        audio,
+        lfo_rate_response='portable_step',
+        lfo_depth_response=lfo_depth_response,
+    ):
+        np.testing.assert_allclose(actual[:4096], audio[:4096], rtol=0, atol=3e-6)
+
+
 def _render_callback_pressure(
     sfz: Path,
     events: Path,
@@ -338,6 +401,8 @@ def _render_callback_pressure(
     audio: np.ndarray,
     *,
     flex_envelope_response: FlexEnvelopeResponse = 'diagnose',
+    lfo_rate_response: LfoRateResponse = 'diagnose',
+    lfo_depth_response: LfoDepthResponse = 'diagnose',
 ) -> list[np.ndarray]:
     folder = sfz.parent
     rate = harness.RATE
@@ -345,6 +410,9 @@ def _render_callback_pressure(
     options = dict(
         direct_key_pressure_response='sfizz_callback',
         flex_envelope_response=flex_envelope_response,
+        lfo_rate_response=lfo_rate_response,
+        lfo_depth_response=lfo_depth_response,
+        amplitude_lfo_response='sfizz_waveforms',
         pitch_cc_response='portable_ramp',
         volume_cc_response='portable_ramp',
         amplitude_cc_response='portable_ramp',
@@ -363,6 +431,8 @@ def _render_callback_pressure(
         imported.instrument,
         midi_binding=imported.binding,
         direct_key_pressure_response='sfizz_callback',
+        lfo_rate_response=lfo_rate_response,
+        lfo_depth_response=lfo_depth_response,
     )
     assert exported.complete, exported.unimplemented
     roundtrip = folder / 'roundtrip.sfz'

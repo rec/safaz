@@ -1753,7 +1753,13 @@ def _slot(
                 )
             )
     rate_controls = lfo_rate_controls(
-        region.opcodes, lfo_rate_response, midi_available, output_rate, unimplemented
+        region.opcodes,
+        lfo_rate_response,
+        midi_available,
+        output_rate,
+        unimplemented,
+        callback_key_pressure=direct_key_pressure_response == 'sfizz_callback',
+        custom_curves=custom_curves,
     )
     depth_controls: dict[str, list[ParsedOpcode]] = {}
     for declaration in region.opcodes:
@@ -1772,6 +1778,8 @@ def _slot(
         depth_response=lfo_depth_response,
         beat_response=lfo_beat_response,
         midi_available=midi_available,
+        callback_key_pressure=direct_key_pressure_response == 'sfizz_callback',
+        custom_curves=custom_curves,
     )
     eq_modulators = [
         (d, r) for d, r, _ in controller_routes if r.target.name.startswith('eq-')

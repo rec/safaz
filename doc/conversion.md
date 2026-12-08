@@ -486,8 +486,17 @@ phase at the new rate.
 Pinned sfizz uses the same held-value equation and interpolates incoming
 control values within its render block. The legacy `freqccK` spelling is
 accepted on import. Export with the same profile writes `freq_onccK`.
-CC curves, smoothing, quantization, and complex or timed waveforms
-retain diagnostics.
+Complex or timed waveforms retain diagnostics.
+
+Select `direct_key_pressure_response="sfizz_callback"` alongside the rate or
+depth profile to use sfizz's shared callback source for numbered LFO CC130.
+It accepts `curvecc130`, `stepcc130`, and `smoothcc130`. The curve, normalized
+step, and smoothing identify the source, so matching rate and depth controls
+can share the same pressure trajectory. The first voice that requests the
+source in each callback determines the key. Rates integrate that trajectory
+while preserving the oscillator phase. Export with the same profiles retains
+the effective curve, step, and smoothing. Plain controls outside this callback
+profile keep their event timing.
 
 `lfo_depth_response="portable_step"` imports legacy `depth_onccK`, its
 `depthccK` alias, and `depthchanaft` and `depthpolyaft` on the `amplfo`,
