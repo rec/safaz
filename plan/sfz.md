@@ -13,7 +13,7 @@ spans uFor, enveLFO, enge and safaz. See [the design](../doc/filter-envelope-des
 
 ## Remaining feature priorities
 
-1. Define dynamic envelope refresh, controller-driven modulation depths, and
+1. Define dynamic envelope refresh, depth CC curves, steps and smoothing, and
    stage controls for destinations beyond the voice amplitude envelope.
 2. Scope live aftertouch modulation, additional LFO and CC destinations, and
    live modifiers. Player-specific gain smoothing and within-block
@@ -301,7 +301,7 @@ need separate rules for the effective end when the voice exits the loop.
   bipolar levels and negative depth together. The pinned fixture and
   enge's offline and native live renders preserve that factor through
   release of the independent amplitude envelope. Signed `egN_ampeg`
-  replacement and controller-driven envelope modulation depths remain open.
+  replacement remains open.
   The pinned flexible-envelope depth fixture verifies that
   `egN_volume_onccK` adds to the authored dB depth and
   `egN_amplitude_onccK` multiplies the authored linear depth. Zero is
@@ -311,9 +311,15 @@ need separate rules for the effective end when the voice exits the loop.
   envelopes. enge scales the envelope signal before destination mapping
   and evaluates depth through release. Both offline backends and native
   live verify additive and multiplicative control changes during release.
-  Native live snapshot replay is sample-exact. safaz import and export
-  still need the SFZ opcode mappings. A signed depth that can invert a
-  unipolar envelope needs a bipolar route domain to retain negative values.
+  Native live snapshot replay is sample-exact. safaz round-trips plain
+  7-bit destination-depth CCs for fixed envelopes through a shared MIDI
+  binding. The route domain preserves negative values when CC depth
+  inverts a unipolar envelope. The portable profile applies depth changes
+  at the event frame. The volume and amplitude fixtures qualify the
+  depth equations through sustain and release against pinned sfizz and
+  verify the portable timing in both enge offline backends and native live.
+  Pinned render qualification for other destinations, within-block timing,
+  CC curves, steps and smoothing remain open.
   Pinned sfizz captures controller-derived stage duration and level from
   the callback start, including for stages entered later in that callback.
   `egN_dynamic` refreshes values every 16 frames while retaining elapsed
@@ -392,7 +398,8 @@ need separate rules for the effective end when the voice exits the loop.
   power-curve directions. Release begins from the last emitted attack level.
   Moving EQ with those curves matches pinned RMS windows for release before
   sustain and from the held stage. Both offline backends retain state after
-  restore. Controller-driven EQ envelope depths and stages remain open. Pinned sfizz
+  restore. Plain EQ envelope depth CCs round-trip with the fixed-stage
+  profiles. Pinned EQ depth CC renders and EQ stage controls remain open. Pinned sfizz
   advances its single-precision stage position before lookup, so exact
   render timing needs its own policy. Fixed linear EQ
   envelopes already capture the current level at voice release. enge

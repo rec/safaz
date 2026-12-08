@@ -60,7 +60,7 @@ NUMBERED_DEPTH_FIELDS = (
 )
 LfoBeatResponse = Literal['diagnose', 'portable_transport']
 LfoRateControls = dict[str, list[tuple[LfoControlInput, ParsedOpcode, float]]]
-LfoDepthModulation = tuple[float, modulation.Modulation, list[ControlBinding]]
+RouteDepthModulation = tuple[float, modulation.Modulation, list[ControlBinding]]
 LEGACY_LFO_SOURCES = {
     'amplfo': 'amplitude-lfo',
     'pitchlfo': 'pitch-lfo',
@@ -130,7 +130,7 @@ def numbered_lfos(
             envelfo.LFO | envelfo.Patch,
         ]
     ],
-    dict[str, LfoDepthModulation],
+    dict[str, RouteDepthModulation],
 ]:
     groups: dict[int, dict[str, ParsedOpcode]] = {}
     step_groups: dict[int, list[tuple[str, ParsedOpcode]]] = {}
@@ -165,7 +165,7 @@ def numbered_lfos(
     admitted = _numbered_depth_controls(
         controller_groups, depth_response, midi_available, output_rate, unimplemented
     )
-    live_depths: dict[str, LfoDepthModulation] = {}
+    live_depths: dict[str, RouteDepthModulation] = {}
     result: list[
         tuple[
             int,
@@ -518,7 +518,7 @@ def lfo_control_route(
     )
 
 
-def numbered_lfo_control_route(
+def route_depth_control(
     name: str,
     controller: LfoControlInput,
     amount: float,
@@ -806,7 +806,7 @@ def legacy_lfo_depth_modulation(
     midi_available: bool,
     output_rate: float,
     unimplemented: list[UnimplementedFeature],
-) -> LfoDepthModulation | None:
+) -> RouteDepthModulation | None:
     group = {
         (m[3], m[2]): d
         for d in declarations
@@ -962,7 +962,7 @@ def numbered_lfo_depth_limit(field: str) -> float:
     return PITCH_FILTER_DEPTH_SCALE_LIMIT
 
 
-def numbered_lfo_depth_scale(
+def route_depth_scale(
     field: str,
     base: float,
     amounts: list[float],
@@ -971,7 +971,7 @@ def numbered_lfo_depth_scale(
         factor = prod(a / 100 for a in amounts)
         if not isfinite(factor):
             return None
-        extent = max(1.0, base, base * factor)
+        extent = max(1.0, abs(base), abs(base) * factor)
     else:
         low = base + fsum(min(0, a) for a in amounts)
         high = base + fsum(max(0, a) for a in amounts)
@@ -991,9 +991,9 @@ def _numbered_depth_modulation(
     base: float,
     admitted: list[tuple[LfoControlInput, ParsedOpcode, float]],
     unimplemented: list[UnimplementedFeature],
-) -> LfoDepthModulation | None:
+) -> RouteDepthModulation | None:
     amounts = [a for _, _, a in admitted]
-    scale = numbered_lfo_depth_scale(field, base, amounts)
+    scale = route_depth_scale(field, base, amounts)
     reason = None
     if not isinstance(body, envelfo.LFO) or body.center or body.delay or body.fade_in:
         reason = (
@@ -1013,6 +1013,18 @@ def _numbered_depth_modulation(
             _add_unimplemented(unimplemented, declaration, reason)
         return None
     assert scale is not None
+    return route_depth_modulation(
+        name, field, base, scale, [(c, a) for c, _, a in admitted]
+    )
+
+
+def route_depth_modulation(
+    name: str,
+    field: str,
+    base: float,
+    scale: float,
+    controls: list[tuple[LfoControlInput, float]],
+) -> RouteDepthModulation:
     divisor = 100 if field == 'amplitude' else scale
     operation = (
         modulation.Operation.multiply
@@ -1020,13 +1032,13 @@ def _numbered_depth_modulation(
         else modulation.Operation.add
     )
     routes = [
-        numbered_lfo_control_route(name, c, a / divisor, operation=operation)
-        for c, _, a in admitted
+        route_depth_control(name, c, a / divisor, operation=operation)
+        for c, a in controls
     ]
     sources, bindings = zip(
         *(
             _lfo_control_source(r, c)
-            for r, (c, _, _) in zip(routes, admitted, strict=True)
+            for r, (c, _) in zip(routes, controls, strict=True)
         ),
         strict=True,
     )
@@ -1036,7 +1048,7 @@ def _numbered_depth_modulation(
                 target=routes[0].target,
                 scope='voice',
                 unit=modulation.Unit.ratio,
-                minimum=0 if field == 'amplitude' else -1,
+                minimum=0 if field == 'amplitude' and base >= 0 else -1,
                 maximum=1,
                 default=base / scale,
             )

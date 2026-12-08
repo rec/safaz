@@ -1,4 +1,4 @@
-"""Fixed and CC-captured stages for numbered SFZ envelopes."""
+"""Fixed stages, CC-captured stages, and depth controls for SFZ envelopes."""
 
 from bisect import bisect_left
 from fractions import Fraction
@@ -13,9 +13,19 @@ from ufor.samples.instrument import Slot
 
 from .filters import nearby_values
 from .model import ParsedOpcode, UnimplementedFeature
-from .modulators import CONTROLLER_DEPTHS, CONTROLLER_RATIOS, EQ_FIELDS, _decimal
+from .modulators import (
+    CONTROLLER_DEPTHS,
+    CONTROLLER_RATIOS,
+    EQ_FIELDS,
+    RouteDepthModulation,
+    _decimal,
+    numbered_lfo_depth_limit,
+    route_depth_modulation,
+    route_depth_scale,
+)
 from .parser import _add_unimplemented
 from .registry import (
+    FLEX_DEPTH_CC,
     FLEX_ENVELOPE,
     FLEX_ENVELOPE_DESTINATIONS,
     FLEX_ENVELOPE_FIELDS,
@@ -40,16 +50,21 @@ def flex_envelopes(
     envelfo.Envelope | None,
     dict[str, envelfo.Envelope],
     list[tuple[ParsedOpcode, modulation.Route]],
+    dict[str, RouteDepthModulation],
 ]:
     groups: dict[int, dict[str, ParsedOpcode]] = {}
     for declaration in declarations:
         if match := FLEX_ENVELOPE.fullmatch(declaration.opcode):
-            option = {'cutoff1': 'cutoff', 'resonance1': 'resonance'}.get(
-                match[2], match[2]
+            field, separator, modifier = match[2].partition('_')
+            option = (
+                {'cutoff1': 'cutoff', 'resonance1': 'resonance'}.get(field, field)
+                + separator
+                + modifier
             )
             groups.setdefault(int(match[1]), {})[option] = declaration
     bodies: dict[str, envelfo.Envelope] = {}
     routes: list[tuple[ParsedOpcode, modulation.Route]] = []
+    depths: dict[str, RouteDepthModulation] = {}
     amplitude: envelfo.Envelope | None = None
     ampeg_selected = False
     for number, group in sorted(groups.items()):
@@ -63,6 +78,8 @@ def flex_envelopes(
             )
         replaces_amplitude = not ampeg_selected and flag is True and 1 <= number <= 4
         ampeg_selected |= replaces_amplitude
+        depth_ccs = {n: d for n, d in group.items() if FLEX_DEPTH_CC.fullmatch(n)}
+        group = {n: d for n, d in group.items() if n not in depth_ccs}
         stage_ccs = {n: d for n, d in group.items() if FLEX_STAGE_CC.fullmatch(n)}
         if stage_ccs:
             dynamic = group.get('dynamic')
@@ -77,6 +94,7 @@ def flex_envelopes(
             elif (
                 not ordinary_attack
                 or not replaces_amplitude
+                or depth_ccs
                 or group.keys() & set(FLEX_ENVELOPE_DESTINATIONS)
             ):
                 reason = (
@@ -98,22 +116,28 @@ def flex_envelopes(
                     'SFZ stage controls require standard 7-bit CCs, finite stage '
                     'durations and unipolar targets, with release ending at zero'
                 )
-            for declaration in stage_ccs.values():
+            for declaration in (*stage_ccs.values(), *depth_ccs.values()):
                 _add_unimplemented(unimplemented, declaration, reason)
             continue
-        if not replaces_amplitude and (
-            not group
-            or (
-                flag is not None
-                and 1 <= number <= 4
-                and group.keys() <= FLEX_ENVELOPE_FIELDS
-                and group.keys().isdisjoint(FLEX_ENVELOPE_DESTINATIONS)
+        if (
+            not replaces_amplitude
+            and not depth_ccs
+            and (
+                not group
+                or (
+                    flag is not None
+                    and 1 <= number <= 4
+                    and group.keys() <= FLEX_ENVELOPE_FIELDS
+                    and group.keys().isdisjoint(FLEX_ENVELOPE_DESTINATIONS)
+                )
             )
         ):
             continue
         reason = None
-        if not replaces_amplitude and not group.keys() & set(
-            FLEX_ENVELOPE_DESTINATIONS
+        if (
+            not replaces_amplitude
+            and not depth_ccs
+            and not group.keys() & set(FLEX_ENVELOPE_DESTINATIONS)
         ):
             reason = 'SFZ flexible envelope requires a supported destination'
         elif response == 'diagnose':
@@ -139,13 +163,16 @@ def flex_envelopes(
                 else 'SFZ flexible envelope requires fixed linear stages ending at zero'
             )
         if reason is not None:
-            for declaration in group.values():
+            for declaration in (*group.values(), *depth_ccs.values()):
                 _add_unimplemented(unimplemented, declaration, reason)
             if replaces_amplitude and ampeg is not None:
                 _add_unimplemented(unimplemented, ampeg, reason)
             continue
         assert body is not None
         source = f'flex-envelope-{number}'
+        live = _flex_depths(source, group, depth_ccs, midi_available, unimplemented)
+        if live is None:
+            continue
         minimum = -1 if body.polarity == Polarity.bipolar else 0
         if replaces_amplitude and ampeg is not None:
             if minimum < 0:
@@ -156,12 +183,23 @@ def flex_envelopes(
                 )
             else:
                 amplitude = body
+        if live and minimum == 0:
+            # Route-depth scaling can send a nonnegative envelope below zero.
+            body = body.model_copy(update={'polarity': Polarity.bipolar})
+            minimum = -1
         for option in FLEX_ENVELOPE_DESTINATIONS:
-            if (declaration := group.get(option)) is None:
+            controlled = live.get(option)
+            declaration = group.get(option)
+            if declaration is None and controlled is None:
                 continue
-            depth = float(declaration.value)
+            if controlled is not None:
+                declaration, definition = controlled
+                depth = definition[0]
+            else:
+                assert declaration is not None
+                depth = float(declaration.value)
             target, unit, low, high = _destination(option)
-            if not low <= depth <= high:
+            if controlled is None and not low <= depth <= high:
                 _add_unimplemented(
                     unimplemented, declaration, 'SFZ envelope depth is out of range'
                 )
@@ -183,6 +221,8 @@ def flex_envelopes(
             if ratio and all(p.amount == 1 for p in points):
                 continue
             bodies[source] = body
+            if controlled is not None:
+                depths[f'{source}-{option}'] = controlled[1]
             routes.append(
                 (
                     declaration,
@@ -201,12 +241,76 @@ def flex_envelopes(
                     ),
                 )
             )
-    return amplitude, bodies, routes
+    return amplitude, bodies, routes, depths
+
+
+def _flex_depths(
+    source: str,
+    group: dict[str, ParsedOpcode],
+    declarations: dict[str, ParsedOpcode],
+    midi_available: bool,
+    unimplemented: list[UnimplementedFeature],
+) -> dict[str, tuple[ParsedOpcode, RouteDepthModulation]] | None:
+    grouped: dict[str, list[tuple[int, float, ParsedOpcode]]] = {}
+    for name, declaration in declarations.items():
+        match = FLEX_DEPTH_CC.fullmatch(name)
+        assert match is not None
+        option, kind, cc = match.groups()
+        _, _, low, high = _destination(option)
+        low = 0 if option == 'amplitude' else low
+        amount = float(declaration.value) if kind == 'oncc' else 0.0
+        if (
+            not midi_available
+            or kind != 'oncc'
+            or int(cc) > 127
+            or not low <= amount <= high
+        ):
+            _add_unimplemented(
+                unimplemented,
+                declaration,
+                'SFZ envelope depth requires a shared MIDI binding and '
+                'in-range plain 7-bit CCs',
+            )
+            return None
+        if amount or option == 'amplitude':
+            grouped.setdefault(option, []).append((int(cc), amount, declaration))
+    result: dict[str, tuple[ParsedOpcode, RouteDepthModulation]] = {}
+    for option, entries in grouped.items():
+        base = float(group[option].value) if option in group else 0.0
+        _, _, low, high = _destination(option)
+        scale = route_depth_scale(option, base, [a for _, a, _ in entries])
+        declaration = entries[0][2]
+        if (
+            not low <= base <= high
+            or scale is None
+            or (base / scale) * scale != base
+            or (
+                option != 'amplitude'
+                and any((a / scale) * scale != a for _, a, _ in entries)
+            )
+        ):
+            _add_unimplemented(
+                unimplemented,
+                declaration,
+                'Combined SFZ envelope depth exceeds its finite basis',
+            )
+            return None
+        result[option] = (
+            declaration,
+            route_depth_modulation(
+                f'{source}-{option}',
+                option,
+                base,
+                scale,
+                [(c, a) for c, a, _ in entries],
+            ),
+        )
+    return result
 
 
 def flex_envelope_export(
-    slot: Slot, route: modulation.Route, destination: str
-) -> tuple[dict[str, str], str] | None:
+    slot: Slot, route: modulation.Route, destination: str, controllers: dict[str, int]
+) -> tuple[dict[str, str], str, list[modulation.Route]] | None:
     index = route.source.removeprefix('flex-envelope-')
     if index not in ('1', '2', '3', '4'):
         return None
@@ -257,6 +361,37 @@ def flex_envelope_export(
         not in slot.modulation.sources
     ):
         return None
+    depth_targets = {
+        modulation.Target(name=f'route-{r.name}', parameter='depth')
+        for r in slot.modulation.routes
+        if r.source == route.source
+    }
+    values = flex_envelope_values(
+        body,
+        index,
+        promoted_polarity=any(
+            p.target in depth_targets for p in slot.modulation.parameters
+        ),
+    )
+    if values is None:
+        return None
+    opcode = f'eg{index}_{destination}'
+    target = modulation.Target(name=f'route-{route.name}', parameter='depth')
+    parameter = next(
+        (p for p in slot.modulation.parameters if p.target == target), None
+    )
+    if parameter is not None:
+        if minimum != -1:
+            return None
+        controlled = _flex_depth_export(
+            slot, route, destination, parameter, controllers
+        )
+        if controlled is None:
+            return None
+        base, amounts, routes = controlled
+        values[opcode] = repr(base)
+        values.update({f'{opcode}_oncc{c}': repr(a) for c, a in amounts.items()})
+        return values, binding.reference, routes
     end = route.points[-1].amount
     if ratio:
         base, scale = ratio
@@ -289,15 +424,83 @@ def flex_envelope_export(
     )
     if depth is None:
         return None
-    values = flex_envelope_values(body, index)
-    if values is None:
+    values[opcode] = repr(depth)
+    return values, binding.reference, []
+
+
+def _flex_depth_export(
+    slot: Slot,
+    carrier: modulation.Route,
+    destination: str,
+    parameter: modulation.Parameter,
+    controllers: dict[str, int],
+) -> tuple[float, dict[int, float], list[modulation.Route]] | None:
+    end = carrier.points[-1].amount
+    if end <= 0 or carrier.name != f'{carrier.source}-{destination}':
         return None
-    values[f'eg{index}_{destination}'] = repr(depth)
-    return values, binding.reference
+    ratio = CONTROLLER_RATIOS.get(destination)
+    if ratio is not None:
+        logarithm = log10 if ratio[0] == 10 else log2
+        estimate = logarithm(end) * ratio[1]
+    else:
+        estimate = end * 100 if destination in ('amplitude', 'pan') else end
+    if not 0 < estimate <= 2 * numbered_lfo_depth_limit(destination):
+        return None
+    scale = 2.0 ** round(log2(estimate))
+    if _points(destination, -1, scale) != carrier.points:
+        return None
+    _, _, low, high = _destination(destination)
+    base = parameter.default * scale
+    if not low <= base <= high:
+        return None
+    routes = [r for r in slot.modulation.routes if r.target == parameter.target]
+    amounts: dict[int, float] = {}
+    multiplicative = destination == 'amplitude'
+    divisor = 100 if multiplicative else scale
+    cc_low = 0 if multiplicative else low
+    for route in routes:
+        binding = next((b for b in slot.bindings if b.name == route.source), None)
+        if not isinstance(binding, processing.ControlBinding):
+            return None
+        cc = controllers.get(binding.control, -1)
+        normalized = route.points[-1].amount
+        amount = next(
+            (
+                a
+                for a in nearby_values(normalized * divisor)
+                if (a or multiplicative)
+                and cc_low <= a <= high
+                and a / divisor == normalized
+            ),
+            None,
+        )
+        if not 0 <= cc <= 127 or cc in amounts or amount is None:
+            return None
+        amounts[cc] = amount
+    if (
+        not amounts
+        or route_depth_scale(destination, base, list(amounts.values())) != scale
+    ):
+        return None
+    _, definition, bindings = route_depth_modulation(
+        carrier.name, destination, base, scale, list(amounts.items())
+    )
+    if (
+        definition.parameters != [parameter]
+        or definition.routes != routes
+        or any(s not in slot.modulation.sources for s in definition.sources)
+        or any(b not in slot.bindings for b in bindings)
+    ):
+        return None
+    return base, amounts, routes
 
 
 def flex_envelope_values(
-    body: envelfo.Envelope, index: str, controllers: dict[str, int] | None = None
+    body: envelfo.Envelope,
+    index: str,
+    controllers: dict[str, int] | None = None,
+    *,
+    promoted_polarity: bool = False,
 ) -> dict[str, str] | None:
     if not body.release or len(body.segments) + len(body.release) > 8:
         return None
@@ -343,6 +546,8 @@ def flex_envelope_values(
         if body.stage_controls and controllers is not None
         else _fixed_envelope(canonical, sampled=True)
     )
+    if promoted_polarity and rebuilt is not None:
+        rebuilt = rebuilt.model_copy(update={'polarity': Polarity.bipolar})
     if rebuilt != body:
         return None
     return values

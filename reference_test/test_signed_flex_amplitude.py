@@ -7,6 +7,8 @@ import pytest
 import soundfile
 from enge import sample_instrument
 from enge.live import NativeLiveEngine
+from enge.performance import MidiConverter
+from middy.messages import ControlChange, NoteOff, NoteOn
 from ufor.events import Release, Trigger
 from ufor.interface import ScoreReference
 
@@ -154,6 +156,104 @@ def test_pinned_flex_depth_updates_during_sustain_and_release(
         np.testing.assert_allclose(
             controlled[window], static[window], rtol=0, atol=harness.PCM_ERROR
         )
+
+    binding = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+    imported = read(
+        folder / 'controlled.sfz',
+        flex_envelope_response='portable_linear',
+        midi_binding=binding,
+    )
+    assert imported.complete and imported.instrument and imported.binding, (
+        imported.unimplemented
+    )
+    score = imported.instrument
+    exported = write(score, midi_binding=imported.binding)
+    assert exported.complete, exported.unimplemented
+    canonical = folder / 'canonical.sfz'
+    canonical.write_text(exported.contents)
+    restored = read(
+        canonical, flex_envelope_response='portable_linear', midi_binding=binding
+    )
+    assert restored.complete and restored.instrument, restored.unimplemented
+    assert restored.instrument.body.slots == score.body.slots
+    converter = MidiConverter(source='keys', binding=imported.binding, instrument=score)
+    events = [
+        e
+        for i, (tick, message) in enumerate(
+            (
+                (0, ControlChange(channel=1, controller=1, value=0)),
+                (onset, NoteOn(channel=1, note=60, velocity=127)),
+                (sustain_change, ControlChange(channel=1, controller=1, value=64)),
+                (release, NoteOff(channel=1, note=60, velocity=0)),
+                (release_change, ControlChange(channel=1, controller=1, value=127)),
+            )
+        )
+        for e in converter.feed(message, tick=tick, ordinal=i)
+    ]
+    source = soundfile.read(folder / 'sample.wav', always_2d=True)[0]
+    prepared = sample_instrument.prepare(score, {score.assets[0].name: source})
+    actions = sample_instrument.prepare_trace(prepared, events, seed=0).actions
+    audio = {
+        backend: sample_instrument.OfflineSampler(prepared, backend).advance(
+            actions, 0, rate
+        )
+        for backend in ('numpy', 'native')
+    }
+    live = NativeLiveEngine(
+        {'sampler': sample_instrument.PersistentSampler(prepared, voices=1)}, rate
+    )
+    block = np.empty((rate, 2))
+    split = release + 193
+    head = [a for a in actions if a.tick < split]
+    tail = [a for a in actions if a.tick >= split]
+    live.advance_into({'sampler': head}, [], 0, split, block[:split])
+    state = live.snapshot()
+    live.advance_into({'sampler': tail}, [], split, rate, block[split:])
+    live.restore(state)
+    replay = np.empty_like(block[split:])
+    live.advance_into({'sampler': tail}, [], split, rate, replay)
+    np.testing.assert_array_equal(replay, block[split:])
+
+    render('neutral', 'eg1_volume=0', voice)
+    neutral = read(
+        folder / 'neutral.sfz',
+        flex_envelope_response='portable_linear',
+        midi_binding=binding,
+    )
+    assert neutral.complete and neutral.instrument, neutral.unimplemented
+    dry_score = neutral.instrument
+    dry = sample_instrument.prepare(dry_score, {dry_score.assets[0].name: source})
+    dry_actions = sample_instrument.prepare_trace(
+        dry, [e for e in events if isinstance(e, (Trigger, Release))], seed=0
+    ).actions
+    unmodulated = sample_instrument.OfflineSampler(dry, 'numpy').advance(
+        dry_actions, 0, rate
+    )
+    frames = np.arange(rate)
+    held = 0.25 + 0.5 * np.clip((frames - onset) / (rate // 32), 0, 1)
+    level = np.where(
+        frames < release,
+        held,
+        0.75 * np.maximum(1 - (frames - release) / (rate // 16), 0),
+    )
+    cc = np.where(
+        frames < sustain_change, 0, np.where(frames < release_change, 64, 127)
+    )
+    modifier = amount * cc / 127
+    gain = (
+        level * (base or 0) * modifier / 10000
+        if destination == 'amplitude'
+        else 10 ** (level * ((base or 0) + modifier) / 20)
+    )
+    for backend, rendered in (audio | {'live': block}).items():
+        np.testing.assert_allclose(
+            rendered, unmodulated * gain[:, None], rtol=0, atol=harness.FLOAT_ERROR
+        )
+        soundfile.write(folder / f'{backend}.wav', rendered, rate, subtype='FLOAT')
 
 
 def _assert_portable(

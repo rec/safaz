@@ -71,14 +71,14 @@ from .modulators import (
     lfo_control_route,
     lfo_values,
     numbered_eq_route,
-    numbered_lfo_control_route,
     numbered_lfo_depth_bounds,
     numbered_lfo_depth_limit,
-    numbered_lfo_depth_scale,
     numbered_lfo_route,
     numbered_pan_route,
     numbered_signal_minimum,
     numbered_source_extent,
+    route_depth_control,
+    route_depth_scale,
     signed_numbered_amplitude,
     stepped_bend_values,
     stopped_frequency_lfo,
@@ -2478,10 +2478,13 @@ def _eq_opcodes(
                     depth_routes.extend(consumed)
                     field_generators.add(reference)
                 elif route.source.startswith('flex-envelope-'):
-                    exported = flex_envelope_export(slot, route, f'eq{index}{name}')
+                    exported = flex_envelope_export(
+                        slot, route, f'eq{index}{name}', controllers
+                    )
                     if exported is None:
                         continue
-                    opcodes, reference = exported
+                    opcodes, reference, consumed = exported
+                    depth_routes.extend(consumed)
                     field_generators.add(reference)
                 else:
                     opcodes = _continuous_cc_export(
@@ -2676,9 +2679,12 @@ def _filter_modulation_opcodes(
             generators.add(reference)
             kind = route.source
         elif route.source.startswith('flex-envelope-'):
-            if (flex := flex_envelope_export(slot, route, destination)) is None:
+            if (
+                flex := flex_envelope_export(slot, route, destination, controllers)
+            ) is None:
                 return {}, [], set()
-            opcodes, reference = flex
+            opcodes, reference, consumed = flex
+            depth_routes.extend(consumed)
             values.update(opcodes)
             generators.add(reference)
             kind = route.source
@@ -3520,7 +3526,7 @@ def _numbered_audio_lfo_export(
             or not low <= amount <= high
             or amount / divisor != route.points[-1].amount
             or route
-            != numbered_lfo_control_route(
+            != route_depth_control(
                 carrier.name, control, amount / divisor, operation=operation
             )
         ):
@@ -3528,7 +3534,7 @@ def _numbered_audio_lfo_export(
         amounts[control] = amount
     if (
         not amounts
-        or numbered_lfo_depth_scale(depth_field, base, list(amounts.values())) != scale
+        or route_depth_scale(depth_field, base, list(amounts.values())) != scale
     ):
         return None
     standard = _numbered_lfo_export(
@@ -3624,9 +3630,12 @@ def _pitch_modulation_export(
             generators.add(reference)
             continue
         if route.source.startswith('flex-envelope-'):
-            if (flex := flex_envelope_export(slot, route, 'pitch')) is None:
+            if (
+                flex := flex_envelope_export(slot, route, 'pitch', controllers)
+            ) is None:
                 return {}, [], set()
-            opcodes, reference = flex
+            opcodes, reference, consumed = flex
+            depth_routes.extend(consumed)
             if values.keys() & opcodes.keys():
                 return {}, [], set()
             values.update(opcodes)
@@ -4127,9 +4136,12 @@ def _amplitude_lfo_export(
                 if route.interpolation == modulation.Interpolation.linear
                 else 'volume'
             )
-            if (flex := flex_envelope_export(slot, route, destination)) is None:
+            if (
+                flex := flex_envelope_export(slot, route, destination, controllers)
+            ) is None:
                 return {}, [], set()
-            opcodes, reference = flex
+            opcodes, reference, consumed = flex
+            supported.extend(consumed)
         elif (
             'amplfo_depth' not in values
             and (
@@ -4214,10 +4226,11 @@ def _pan_modulation_export(
             depth_routes.extend(consumed)
             generators.add(reference)
         elif route.source.startswith('flex-envelope-'):
-            flex = flex_envelope_export(slot, route, 'pan')
+            flex = flex_envelope_export(slot, route, 'pan', controllers)
             if flex is None:
                 return {}, [], set()
-            opcodes, reference = flex
+            opcodes, reference, consumed = flex
+            depth_routes.extend(consumed)
             generators.add(reference)
         else:
             cc = _continuous_cc_export(

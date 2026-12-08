@@ -125,6 +125,7 @@ from .registry import (
     CONTROLLER_TRIGGER,
     DIRECT_PRESSURE_TARGETS,
     EQUALIZER_BAND,
+    FLEX_DEPTH_CC,
     FLEX_ENVELOPE,
     FLEX_STAGE_CC,
     INITIAL_CONTROLLER,
@@ -426,6 +427,16 @@ def compile_instrument(
             for d in r.opcodes
             if (envelope := FLEX_ENVELOPE.fullmatch(d.opcode))
             and (cc := FLEX_STAGE_CC.fullmatch(envelope[2]))
+            and int(cc[3]) <= 127
+        )
+    if flex_envelope_response != 'diagnose':
+        sfizz_cc_numbers.update(
+            int(cc[3])
+            for r in source.regions
+            for d in r.opcodes
+            if (envelope := FLEX_ENVELOPE.fullmatch(d.opcode))
+            and (cc := FLEX_DEPTH_CC.fullmatch(envelope[2]))
+            and cc[2] == 'oncc'
             and int(cc[3]) <= 127
         )
     controller_numbers.update(sfizz_cc_numbers)
@@ -1693,7 +1704,7 @@ def _slot(
             eq_modulators.append(
                 (declaration, numbered_eq_route(source, option, depth, extent))
             )
-    flex_amplitude, flex_bodies, flex_routes = flex_envelopes(
+    flex_amplitude, flex_bodies, flex_routes, flex_depths = flex_envelopes(
         region.opcodes,
         flex_envelope_response,
         ordinary_attack,
@@ -2337,6 +2348,13 @@ def _slot(
     routes.extend(lfo_rates.routes)
     sources.extend(lfo_rates.sources)
     bindings.extend(rate_bindings)
+    for carrier in routes.copy():
+        if live := flex_depths.get(carrier.name):
+            _, definition, control_bindings = live
+            parameters.extend(definition.parameters)
+            sources.extend(definition.sources)
+            routes.extend(definition.routes)
+            bindings.extend(control_bindings)
     if generators:
         kwargs['envelfos'] = generators
     if routes:

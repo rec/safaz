@@ -690,8 +690,18 @@ and octaves respectively. Filters and EQ use their existing response
 profiles and combined modulation bounds. `egN_amplitude` multiplies gain by
 the envelope level times its signed percentage depth, independently of the
 voice amplitude envelope. Bipolar levels and negative depths preserve their
-sign through fixed held and release stages. A zero depth explicitly mutes the
-route's voice. Controller-driven destination depths remain diagnosed.
+sign through fixed held and release stages. A zero amplitude depth explicitly
+mutes the route's voice.
+
+The fixed-stage profiles also round-trip plain `egN_<destination>_onccK`
+with a shared MIDI binding on ordinary note-on regions. Each 7-bit CC adds
+its depth to the destination's authored depth, except for
+`egN_amplitude`, where the CC contributes a nonnegative multiplicative
+percentage. An omitted base depth is zero, so an amplitude CC alone leaves
+the voice silent. Controller updates apply at the event frame and continue
+through release. Filter and EQ routes still have to fit their combined
+modulation bounds. CC curves, steps and smoothing, and combining stage-entry
+controls with destination depth controls remain diagnosed.
 
 The sfizz extension `egN_ampeg` replaces the voice amplitude envelope.
 The lowest enabled index wins. The flag accepts on/off and integer

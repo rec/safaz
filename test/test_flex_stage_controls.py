@@ -1,4 +1,5 @@
 from fractions import Fraction
+from typing import Literal
 
 import pytest
 from ufor.envelfo import EnvelopeStageControls
@@ -11,6 +12,73 @@ from safaz.exporter import write
 from safaz.flex_envelope import FlexEnvelopeResponse
 from safaz.model import SfzCompileResult, SfzLocation, SfzMidiBindingRequest
 from safaz.parser import parse
+
+
+@pytest.mark.parametrize(
+    'depths',
+    [
+        'eg1_pitch=-100 eg1_pitch_oncc1=240 eg1_pitch_oncc2=-60',
+        'eg1_pan_oncc1=-25',
+        'eg1_volume=-6 eg1_volume_oncc1=12 eg1_pitch=50',
+        'eg1_ampeg=1 eg1_amplitude=-50 eg1_amplitude_oncc1=25.3',
+        'eg1_amplitude_oncc1=0',
+        'cutoff=3000 resonance=6 eg1_cutoff1_oncc1=100 eg1_resonance1_oncc1=3',
+        'cutoff=3000 cutoff2=4000 resonance2=6 '
+        'eg1_cutoff2_oncc1=100 eg1_resonance2_oncc1=3',
+        'eq1_freq=2200 eq1_gain=4 eg1_eq1freq_oncc1=-0.25 '
+        'eg1_eq1gain_oncc1=0.25 eg1_eq1bw_oncc1=0.125',
+    ],
+)
+def test_fixed_envelope_destination_depth_round_trips(depths: str) -> None:
+    result = _compile(
+        '<control> set_cc1=64\n'
+        '<region> sample=a.wav loop_mode=no_loop eg1_time0=0.1 '
+        f'eg1_level0=0.75 eg1_time1=0.1 {depths}',
+        profile='portable_linear',
+        filter_response='sfizz_rbj',
+        eq_response='sfizz_rbj',
+    )
+    assert result.complete and result.instrument and result.binding, (
+        result.unimplemented
+    )
+    body = result.instrument.body
+    assert body.settings.controls['cc-1'].default == 64 / 127
+    exported = write(result.instrument, midi_binding=result.binding)
+    assert exported.complete, exported.unimplemented
+    assert '_oncc1=' in exported.contents
+    restored = _compile(
+        exported.contents,
+        profile='portable_linear',
+        filter_response='sfizz_rbj',
+        eq_response='sfizz_rbj',
+    )
+    assert restored.complete and restored.instrument, restored.unimplemented
+    assert restored.instrument.body.slots == body.slots
+
+
+@pytest.mark.parametrize(
+    ('opcode', 'midi'),
+    [
+        ('eg1_pitch_oncc1=10', False),
+        ('eg1_pitch_oncc129=10', True),
+        ('eg1_pitch_smoothcc1=10', True),
+        ('eg1_amplitude_oncc1=-10', True),
+    ],
+)
+def test_fixed_envelope_reports_unrepresentable_depth_controls(
+    opcode: str, midi: bool
+) -> None:
+    result = _compile(
+        f'<region> sample=a.wav eg1_time0=0.1 eg1_level0=0.25 eg1_time1=0.1\n{opcode}',
+        profile='portable_linear',
+        midi=midi,
+    )
+    assert result.instrument and not result.complete
+    assert any(
+        issue.location.opcode == opcode.split('=')[0]
+        and 'plain 7-bit CCs' in issue.reason
+        for issue in result.unimplemented
+    )
 
 
 def test_stage_entry_amplitude_round_trips_signed_cc_depths_and_shapes() -> None:
@@ -150,6 +218,8 @@ def _compile(
     *,
     profile: FlexEnvelopeResponse = 'portable_stage_entry',
     midi: bool = True,
+    filter_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
+    eq_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
 ) -> SfzCompileResult:
     return compile_instrument(
         parse(text),
@@ -168,6 +238,8 @@ def _compile(
         output_timebase=Timebase(name='output', rate=Rate(numerator=48000)),
         output_channels=['left', 'right'],
         flex_envelope_response=profile,
+        filter_response=filter_response,
+        eq_response=eq_response,
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
