@@ -173,6 +173,39 @@ def test_sfizz_dynamic_stage_shortening_selects_the_next_stage_entry_level(
     )
 
 
+@pytest.mark.parametrize('release_offset', [-1, 0, 1], ids=['before', 'at', 'after'])
+def test_sfizz_dynamic_stage_shortening_at_note_off(
+    release_offset: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    onset = 512
+    refresh = onset + 1040
+    release = refresh + release_offset
+    audio = _render(
+        request,
+        reference_paths[3] / f'flex-release-at-refresh-{release_offset}',
+        True,
+        'eg1_time0=0.0625 eg1_level0=0.25 eg1_level0_oncc1=0.5 '
+        'eg1_time0_oncc1=-0.0625 '
+        'eg1_time1=0.03125 eg1_level1=0.5 eg1_time2=0.03125 eg1_level2=0',
+        [f'{onset} n 60 127', f'{onset + 1029} c 1 127', f'{release} f 60 0'],
+    )
+
+    if release_offset > 0:
+        # The refresh had one frame to traverse the zero-length attack.
+        captured = 0.75 + (0.5 - 0.75) / 1500
+    else:
+        # A note-off at the refresh skips the attack before its new target
+        # can become the current level.
+        captured = 0.25 * _stage_times(np.array([release - onset - 1]))[0] / 0.0625
+    np.testing.assert_allclose(audio[release - 1], captured, rtol=0, atol=2e-5)
+    expected_release = captured * (1 - _stage_times(np.arange(32)) / 0.03125)
+    np.testing.assert_allclose(
+        audio[release : release + 32], expected_release, rtol=0, atol=2e-5
+    )
+
+
 def test_portable_flexible_envelope_captures_same_frame_stage_controls(
     backend: Literal['numpy', 'native'], tmp_path: Path
 ) -> None:

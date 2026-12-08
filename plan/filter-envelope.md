@@ -54,13 +54,41 @@ even when entry follows a refresh in that callback. Pinned renders verify
 two shortening cases during both attack and release. A refreshed positive
 duration that has already elapsed advances from the last emitted level.
 A refreshed duration of zero applies the refreshed target before the next
-stage begins.
+stage begins. A note-off on the refresh frame skips the attack or sustain
+transition and takes the last emitted level into release. The pinned probe
+verifies note-off one frame before, on, and one frame after a refresh that
+shortens attack to zero.
 
-Portable dynamic playback remains open. Define a refresh schedule that
-survives render partitioning and snapshot restore, along with event ordering
-when a refresh coincides with release or stage entry. Implement and qualify
-the dynamic profile across both offline backends and native live, then add
-SFZ import and export under that profile.
+### Portable dynamic controls
+
+The portable dynamic profile is pending implementation. Use the existing
+bounded stage-control model for ordinary note-on voice amplitude and named
+envelopes. Apply the same control bounds and duration rounding as stage
+entry. Read stage controls at each stage entrance and every 16 rendered
+frames from voice onset. Continue that grid through release. Read the part
+control values visible at the frame being evaluated, including same-frame
+CC events. The cadence is independent of host render partitions.
+
+On the note-off frame, skip the remaining held stages and start the release
+from the last emitted level, or from the initial level if the envelope has
+emitted no frames. Capture the release stage controls on that frame. During
+ordinary refresh, keep the current stage's entry level and elapsed frames.
+Recompute its duration and target together. A positive duration shortened
+to or below elapsed time on a timed stage carries the last emitted level
+into the next stage. A zero duration applies the refreshed target
+immediately. A completed sustain stage keeps counting elapsed frames and
+holds the current target until release. If a refresh extends sustain beyond
+elapsed time, evaluate it from its original entry using the revised
+duration. Use the existing portable envelope convention of evaluating a
+positive stage at zero progress on its entry frame.
+
+Preserve the voice-relative refresh phase, stage index, elapsed frames,
+entry level, sampled duration and target, and last emitted level across
+snapshot restore. Verify the transition cases, control changes during
+sustain and release, and different render splits across both offline
+backends and native live before enabling SFZ import and export. Exact pinned
+sfizz playback still requires a callback schedule and uses sfizz's
+first-sample interpolation convention.
 
 ## Additional work beyond the prompt
 
