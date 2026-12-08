@@ -1,6 +1,7 @@
 """Compile parsed SFZ regions into a native sample instrument."""
 
 import re
+from collections.abc import Collection
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from math import isfinite, prod
@@ -90,6 +91,7 @@ from .modulators import (
     accepted_lfo,
     additive_parameter,
     amplitude_parameter,
+    callback_pressure_curve_index,
     callback_pressure_points,
     callback_pressure_step,
     cc_fade_points,
@@ -482,6 +484,7 @@ def compile_instrument(
         n: v for n, v in {7: 100 / 127, 10: 0.5, 11: 1}.items() if n in sfizz_cc_numbers
     } | {n: v / 127 for n, v in controller_defaults.items()}
     custom_curves: dict[int, list[float] | None] = {}
+    curve_indices: dict[int, ParsedOpcode] = {}
     if 'portable_ramp' in live_cc_responses.values() or (
         flex_envelope_response != 'diagnose'
         and any(
@@ -497,7 +500,7 @@ def compile_instrument(
             for i in unimplemented
             if not isinstance(i.location, SfzLocation) or i.location.header != 'curve'
         ]
-        custom_curves = _custom_curves(source.curves, unimplemented)
+        custom_curves, curve_indices = _custom_curves(source.curves, unimplemented)
     if any(number > 127 for number in controller_numbers):
         raise ValueError('SFZ controller number must be between 0 and 127')
     binding = _midi_binding(
@@ -560,6 +563,21 @@ def compile_instrument(
             if sample_slice is not None:
                 slices.append(sample_slice)
             slot_regions.append(region)
+    if direct_key_pressure_response == 'sfizz_callback' and custom_curves:
+        controls_used = {
+            b.control
+            for slot in slots
+            for b in slot.bindings
+            if isinstance(b, processing.ControlBinding)
+        }
+        for index, required in ((1, {'cc-10'}), (4, {'cc-7', 'cc-11'})):
+            if index in curve_indices and not required <= controls_used:
+                _add_unimplemented(
+                    unimplemented,
+                    curve_indices[index],
+                    'SFZ curve override also affects implicit MIDI pan or gain',
+                )
+        slots = _renumber_callback_pressure_curves(slots, custom_curves.keys())
     for index, region in enumerate(slot_regions):
         group = _group(
             next(
@@ -720,9 +738,11 @@ def compile_instrument(
 
 
 def _custom_curves(
-    sections: list[list[ParsedOpcode]], unimplemented: list[UnimplementedFeature]
-) -> dict[int, list[float] | None]:
+    sections: list[list[ParsedOpcode]],
+    unimplemented: list[UnimplementedFeature],
+) -> tuple[dict[int, list[float] | None], dict[int, ParsedOpcode]]:
     result: dict[int, list[float] | None] = {}
+    explicit: dict[int, ParsedOpcode] = {}
     implicit_index = 7
     explicit_indexing = False
     for section in sections:
@@ -746,6 +766,7 @@ def _custom_curves(
                 )
                 result[0] = None
                 continue
+            explicit[index] = index_item
         points = {0: 0.0, 127: 1.0}
         valid = True
         for item in section:
@@ -778,6 +799,43 @@ def _custom_curves(
             result[index] = levels
         else:
             result[index] = None
+    return result, explicit
+
+
+def _renumber_callback_pressure_curves(
+    slots: list[Slot], custom_indices: Collection[int]
+) -> list[Slot]:
+    used = {
+        index
+        for slot in slots
+        for binding in slot.bindings
+        if isinstance(binding, processing.ControlBinding)
+        and binding.callback is not None
+        and (index := callback_pressure_curve_index(binding.callback)) is not None
+    }
+    overrides = sorted(used.intersection(custom_indices, range(7)))
+    free = (index for index in range(7, 256) if index not in used)
+    replacements = {
+        f'sfz-curve-{old}': f'sfz-curve-{new}'
+        for old, new in zip(overrides, free, strict=False)
+    }
+    if not replacements:
+        return slots
+    result: list[Slot] = []
+    for slot in slots:
+        bindings = []
+        for binding in slot.bindings:
+            if (
+                isinstance(binding, processing.ControlBinding)
+                and (callback := binding.callback) is not None
+                and (group := callback.key_pressure_group) in replacements
+            ):
+                callback = callback.model_copy(
+                    update={'key_pressure_group': replacements[group]}
+                )
+                binding = binding.model_copy(update={'callback': callback})
+            bindings.append(binding)
+        result.append(slot.model_copy(update={'bindings': bindings}))
     return result
 
 
@@ -3860,8 +3918,6 @@ def _continuous_cc(
             curve in custom_curves and custom_curves[curve] is None
         ):
             reason = f'SFZ {target} CC references an invalid curve'
-        elif callback_pressure and curve <= 6 and curve in custom_curves:
-            reason = 'SFZ callback CC130 custom curves require an index from 7 to 255'
         elif not 0 <= smooth <= 65535:
             reason = f'SFZ {target} CC smoothing must be 0 to 65535 whole milliseconds'
         elif not isfinite(step) or step < 0:

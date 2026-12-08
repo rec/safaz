@@ -1122,9 +1122,11 @@ normalized step, and smoothing duration. Its final queued pressure for the
 callback is mapped and quantized before smoothing. The first requester can
 change the signal before its own onset inside that callback. Use the same
 profile for export. A zero-depth route keeps its place in source selection.
-Custom curves at indices 7 through 255 retain their
-identities, including distinct indices with equal values. Custom overrides
-of built-in curve indices remain diagnosed.
+Custom curves at indices 7 through 255 retain their identities, including
+distinct indices with equal values. Overrides of built-in curves move to free
+custom indices when possible. Overrides of curve 1 or 4 also affect sfizz's
+implicit MIDI pan or gain. safaz diagnoses that effect when CC10 or CC7 and
+CC11, respectively, still use the implicit routes.
 
 ## Release conditions
 

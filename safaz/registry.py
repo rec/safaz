@@ -490,7 +490,9 @@ def support_table() -> str:
         '`direct_key_pressure_response="sfizz_callback"` shares the first '
         'requesting voice’s key pressure for each callback group, applies the '
         'curve and step before smoothing, and preserves custom curve identity '
-        'at indices 7 through 255 on export. The default diagnoses CC130.',
+        'on export. Built-in overrides move to free custom indices. Overrides '
+        'that affect implicit MIDI pan or gain remain diagnosed. '
+        'The default diagnoses CC130.',
         '',
         '`output_response="stereo_pairs"` imports and exports dry mono and stereo '
         'regions over the caller’s ordered stereo pairs. Static pan, width and '

@@ -2109,3 +2109,9 @@ An earlier voice with `volume_oncc130=0` still requests the shared source.
 Its zero key pressure holds the second voice at unity even though the
 second key has full pressure. Import, playback, and export preserve that
 request in the callback profile.
+
+The two-key fixture also tests overrides at built-in indices 0, 1, and 4.
+Index 0 is selected through the default CC130 curve. The cases for indices
+1 and 4 author explicit CC10 or CC7 and CC11 routes to suppress sfizz's
+implicit pan and gain controls. Renumbering the override to a custom index
+keeps the pinned re-export sample-for-sample identical in all cases.

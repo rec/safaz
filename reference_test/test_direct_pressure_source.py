@@ -90,10 +90,12 @@ def test_sfizz_direct_pitch_and_volume_pressure_follow_extended_controllers(
     ],
 )
 @pytest.mark.parametrize('smooth_ms', [0, 2])
+@pytest.mark.parametrize('curve_index', [0, 1, 4, 7])
 def test_sfizz_poly_pressure_maps_the_last_event_before_shared_callback_smoothing(
     right_step: int,
     right_targets: tuple[float, float, float],
     smooth_ms: int,
+    curve_index: int,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -109,11 +111,16 @@ def test_sfizz_poly_pressure_maps_the_last_event_before_shared_callback_smoothin
     peak = 0.0625
     soundfile.write(folder / 'sample.wav', np.full(rate, peak), rate, subtype='PCM_16')
     sfz = folder / 'instrument.sfz'
+    defaults, explicit = {
+        1: ('set_cc7=127 set_cc10=0', 'volume_oncc10=1 '),
+        4: ('set_cc7=0 set_cc11=0', 'volume_oncc7=1 volume_oncc11=1 '),
+    }.get(curve_index, ('set_cc7=127', ''))
+    curve = f'volume_curvecc130={curve_index} ' if curve_index else ''
     sfz.write_text(
-        '<control> set_cc7=127\n'
-        '<curve> curve_index=7 v000=0.875 v127=0\n'
+        f'<control> {defaults}\n'
+        f'<curve> curve_index={curve_index} v000=0.875 v127=0\n'
         '<global> sample=sample.wav amp_veltrack=0 ampeg_release=0.002 '
-        f'volume_curvecc130=7 volume_smoothcc130={smooth_ms}\n'
+        f'{explicit}{curve}volume_smoothcc130={smooth_ms}\n'
         '<region> key=60 pan=-100 volume_oncc130=6 volume_stepcc130=1.5\n'
         f'<region> key=61 pan=100 volume_oncc130=12 volume_stepcc130={right_step}\n'
     )

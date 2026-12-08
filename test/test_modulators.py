@@ -352,14 +352,19 @@ def test_direct_key_pressure_round_trips_only_with_explicit_profile(
     assert restored.instrument.body.slots[0].modulation == slot.modulation
 
 
-def test_callback_key_pressure_preserves_distinct_curve_identities() -> None:
+@pytest.mark.parametrize(('first_curve', 'second_curve'), [(7, 8), (0, 7)])
+def test_callback_key_pressure_preserves_distinct_curve_identities(
+    first_curve: int, second_curve: int
+) -> None:
     source = (
-        '<curve> curve_index=7 v000=-0.5 v127=0.75\n'
-        '<curve> curve_index=8 v000=-0.5 v127=0.75\n'
+        f'<curve> curve_index={first_curve} v000=-0.5 v127=0.75\n'
+        f'<curve> curve_index={second_curve} v000=-0.5 v127=0.75\n'
         '<global> sample=a.wav amp_veltrack=0 loop_mode=one_shot\n'
-        '<region> key=60 pitch_oncc130=800 pitch_curvecc130=7 pitch_stepcc130=28 '
-        'volume_oncc130=20 volume_curvecc130=7 volume_stepcc130=0.7\n'
-        '<region> key=61 volume_oncc130=20 volume_curvecc130=8 volume_stepcc130=0.7\n'
+        f'<region> key=60 pitch_oncc130=800 pitch_curvecc130={first_curve} '
+        f'pitch_stepcc130=28 volume_oncc130=20 volume_curvecc130={first_curve} '
+        'volume_stepcc130=0.7\n'
+        f'<region> key=61 volume_oncc130=20 volume_curvecc130={second_curve} '
+        'volume_stepcc130=0.7\n'
         '<region> key=62 volume_oncc130=6 volume_curvecc130=9 '
         'pitch_oncc1=120 pitch_stepcc1=15\n'
     )
@@ -391,6 +396,7 @@ def test_callback_key_pressure_preserves_distinct_curve_identities() -> None:
         direct_key_pressure_response='sfizz_callback',
     )
     assert exported.complete, exported.unimplemented
+    assert 'curve_index=0\n' not in exported.contents
     assert 'curve_index=9\n' not in exported.contents
     assert 'curve_index=10\n' in exported.contents
     restored = compile_modulation(exported.contents, **options)
@@ -398,6 +404,26 @@ def test_callback_key_pressure_preserves_distinct_curve_identities() -> None:
     assert [(s.modulation, s.bindings) for s in restored.instrument.body.slots] == [
         (s.modulation, s.bindings) for s in result.instrument.body.slots
     ]
+
+
+@pytest.mark.parametrize('index', [1, 4])
+def test_callback_curve_overrides_diagnose_shared_implicit_midi_routes(
+    index: int,
+) -> None:
+    result = compile_modulation(
+        f'<curve> curve_index={index} v000=0 v127=0.75\n'
+        '<region> sample=a.wav key=60 loop_mode=one_shot amp_veltrack=0 '
+        f'volume_oncc130=6 volume_curvecc130={index}',
+        midi=True,
+        document=True,
+        volume_cc='portable_ramp',
+        direct_key_pressure='sfizz_callback',
+    )
+    assert result.instrument is not None
+    (issue,) = result.unimplemented
+    assert isinstance(issue.location, SfzLocation)
+    assert issue.location.opcode == 'curve_index'
+    assert 'implicit MIDI pan or gain' in issue.reason
 
 
 @pytest.mark.parametrize(

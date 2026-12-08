@@ -208,8 +208,11 @@ need separate rules for the effective end when the voice exits the loop.
   voice matches all three enge renderers through release handover and slot
   reuse. The released voice retains the portable amplitude envelope's
   one-frame release offset. A moving source ramp also verifies pitch,
-  amplitude, and pan together across all three backends. Voice stealing
-  and built-in curve overrides remain open.
+  amplitude, and pan together across all three backends. Built-in curve
+  overrides receive free custom indices on export without merging distinct
+  pressure sources. Pinned re-exports match for the tested overrides.
+  Voice stealing and curve overrides that alter implicit MIDI pan or gain
+  remain open.
   Held sfizz probes verify additive rate and volume depth from MIDI CCs for
   legacy amplitude LFOs and numbered volume LFOs. Matching sfizz's
   within-block pressure interpolation remains open. Numbered depth
