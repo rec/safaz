@@ -21,6 +21,9 @@ from .modulators import (
     ExportControllerCurves,
     RouteDepthModulation,
     _decimal,
+    callback_pressure_authored_step,
+    callback_pressure_curve_index,
+    callback_pressure_step,
     controller_points,
     export_controller_curve,
     numbered_lfo_depth_limit,
@@ -61,6 +64,7 @@ def flex_envelopes(
     custom_curves: dict[int, list[float] | None],
     *,
     midi_available: bool,
+    callback_key_pressure: bool,
 ) -> tuple[
     envelfo.Envelope | None,
     dict[str, envelfo.Envelope],
@@ -224,6 +228,7 @@ def flex_envelopes(
             custom_curves,
             unimplemented,
             callback_timing=response == 'sfizz_callback',
+            callback_key_pressure=callback_key_pressure,
         )
         if live is None:
             continue
@@ -312,6 +317,7 @@ def _flex_depths(
     unimplemented: list[UnimplementedFeature],
     *,
     callback_timing: bool,
+    callback_key_pressure: bool,
 ) -> dict[str, tuple[ParsedOpcode, RouteDepthModulation]] | None:
     controls: dict[tuple[str, int], dict[str, ParsedOpcode]] = {}
     for name, declaration in declarations.items():
@@ -336,7 +342,11 @@ def _flex_depths(
     for (option, cc), authored in controls.items():
         controller = pressure_cc_control(cc)
         pressure = not isinstance(controller, int)
-        callback_pressure = callback_timing and controller == 'chanaft'
+        channel_callback = callback_timing and controller == 'chanaft'
+        key_callback = (
+            callback_timing and callback_key_pressure and controller == 'polyaft'
+        )
+        callback_pressure = channel_callback or key_callback
         _, _, low, high = _destination(option)
         amplitude = option == 'amplitude'
         values = {k: v.value for k, v in authored.items()}
@@ -384,17 +394,23 @@ def _flex_depths(
             for item in authored.values():
                 _add_unimplemented(unimplemented, item, reason)
             return None
-        curve = curve if curve <= 6 else 0
+        curve_index = curve if curve <= 6 else 0
         callback = None
         initial = None
-        if callback_pressure:
+        if channel_callback:
             # sfizz bypasses the curve for pressure events but uses it to
             # initialize a smoother from the zero pressure at file load.
             if smooth:
-                initial = controller_points(1, curve, levels)[0].amount or None
-            curve, levels = 0, None
+                initial = controller_points(1, curve_index, levels)[0].amount or None
+            curve_index, levels = 0, None
         if callback_timing and (not pressure or callback_pressure):
-            step = step / depth if depth > 0 else 0.0
+            if key_callback:
+                try:
+                    step = callback_pressure_step(depth, step)
+                except OverflowError:
+                    step = float('inf')
+            else:
+                step = step / depth if depth > 0 else 0.0
             if not 0 <= step <= 3.4028234663852886e38:
                 _add_unimplemented(
                     unimplemented,
@@ -403,14 +419,15 @@ def _flex_depths(
                 )
                 return None
             callback = processing.CallbackControlResponse(
-                points=[p.amount for p in controller_points(1, curve, levels)],
+                points=[p.amount for p in controller_points(1, curve_index, levels)],
                 step=step,
                 initial=initial,
+                key_pressure_group=f'sfz-curve-{curve}' if key_callback else None,
             )
             points = _callback_depth_points(callback, depth, amplitude)
         else:
             points = controller_points(
-                depth, curve, levels, percent=amplitude, step=step
+                depth, curve_index, levels, percent=amplitude, step=step
             )
         limit = high / 100 if amplitude else numbered_lfo_depth_limit(option)
         if any(
@@ -721,9 +738,9 @@ def _flex_depth_export(
         bounds = (0 if amplitude else low, high)
         step = 0.0
         if binding.callback is not None:
-            if control == 'polyaft':
-                return None
             callback = binding.callback
+            if (control == 'polyaft') != (callback.key_pressure_group is not None):
+                return None
             if callback.initial is not None and not milliseconds:
                 return None
             conversion = _export_callback_depth(
@@ -800,6 +817,16 @@ def _export_callback_depth(
     )
     if amount is None:
         return None
+    if callback.key_pressure_group is not None:
+        curve = callback_pressure_curve_index(callback)
+        if curve is None or callback.initial is not None:
+            return None
+        builtin = controller_points(1, curve if curve <= 6 else 0)
+        levels = curves.get(curve) or tuple(p.amount for p in builtin)
+        step = callback_pressure_authored_step(amount, callback.step)
+        if tuple(callback.points) != levels or step is None:
+            return None
+        return amount, curve, step
     step = 0.0
     if callback.step:
         if amount <= 0:

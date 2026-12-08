@@ -1794,6 +1794,7 @@ def _slot(
         unimplemented,
         custom_curves,
         midi_available=midi_available,
+        callback_key_pressure=direct_key_pressure_response == 'sfizz_callback',
     )
     eq_modulators.extend(
         (d, r) for d, r in flex_routes if r.target.name.startswith('eq-')

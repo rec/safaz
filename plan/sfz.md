@@ -277,8 +277,15 @@ need separate rules for the effective end when the voice exits the loop.
   A nonzero curve value can initialize the smoother, which advances before
   the first note even through silent callbacks. The verified startup curves
   round-trip and match pinned sfizz in both offline backends and native live.
-  Multi-voice pinned CC130 sharing and callback interpolation for the other
-  pressure destinations still require a player-specific contract.
+  Flexible-envelope depth CC130 uses the shared callback source when both
+  callback profiles are selected. The volume fixtures verify shared voice
+  selection between direct volume and envelope depth, with built-in and
+  custom curves, step, smoothing, and exact sfizz audio after re-export.
+  Both enge offline paths and native live match these fixtures.
+  Pinned callback timing and multi-voice
+  sharing still need qualification for numbered LFO rates and depths and
+  other pressure destinations. Other flexible-envelope destinations still
+  need individual audio qualification.
   Legacy sign crossings, CC curves, and player-specific step timing remain
   open.
   Up to eight deterministic subwaves combine with per-wave frequency ratios,

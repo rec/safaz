@@ -17,6 +17,7 @@ from middy.messages import ChannelPressure, NoteOff, NoteOn, PolyPressure
 from ufor.interface import ScoreReference
 
 from safaz.exporter import write
+from safaz.flex_envelope import FlexEnvelopeResponse
 from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
 
@@ -279,18 +280,71 @@ def test_sfizz_callback_key_pressure_keeps_a_zero_depth_requester(
         np.testing.assert_allclose(actual[:1024], audio[:1024], rtol=0, atol=3e-6)
 
 
+@pytest.mark.parametrize('curve', [3, 7], ids=['built-in', 'custom'])
+def test_flex_volume_shares_the_direct_callback_pressure_source(
+    curve: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Flexible envelope qualification requires the pinned sfizz probe')
+    folder = reference_paths[3] / f'flex-poly-pressure-{curve}'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(
+        folder / 'sample.wav', np.full(rate, 0.0625), rate, subtype='PCM_16'
+    )
+    sfz = folder / 'instrument.sfz'
+    custom_curve = '<curve> curve_index=7 v000=1 v127=0\n' if curve == 7 else ''
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        f'{custom_curve}'
+        '<global> sample=sample.wav amp_veltrack=0\n'
+        '<region> key=60 pan=-100 volume_oncc130=12 volume_stepcc130=3 '
+        f'volume_curvecc130={curve} volume_smoothcc130=4\n'
+        '<region> key=61 pan=100 eg1_time0=0 eg1_level0=1 eg1_time1=.01 '
+        'eg1_level1=1 eg1_sustain=1 eg1_time2=.01 eg1_level2=0 '
+        'eg1_volume_oncc130=12 eg1_volume_stepcc130=3 '
+        f'eg1_volume_curvecc130={curve} eg1_volume_smoothcc130=4\n'
+    )
+    first, second = (60, 61) if curve == 3 else (61, 60)
+    timeline = [
+        (256, 'n', first, 127),
+        (320, 'n', second, 127),
+        (980, 'k', second, 127),
+        (1180, 'k', first, 127),
+        (1820, 'k', first, 0),
+    ]
+    events = folder / 'events.txt'
+    events.write_text(''.join(f'{t} {m} {k} {v}\n' for t, m, k, v in timeline))
+    raw = folder / 'reference.f32'
+    subprocess.run([probe, str(sfz), str(events), str(raw)], check=True, timeout=120)
+    audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+    soundfile.write(raw.with_suffix('.wav'), audio, rate, subtype='FLOAT')
+    np.testing.assert_array_equal(audio[900:1100, 0], audio[900:1100, 1])
+    assert audio[1760, 0] < audio[900, 0] / 2
+    for actual in _render_callback_pressure(
+        sfz, events, timeline, probe, audio, flex_envelope_response='sfizz_callback'
+    ):
+        np.testing.assert_allclose(actual[:4096], audio[:4096], rtol=0, atol=3e-6)
+
+
 def _render_callback_pressure(
     sfz: Path,
     events: Path,
     timeline: list[tuple[int, str, int, int]],
     probe: str,
     audio: np.ndarray,
+    *,
+    flex_envelope_response: FlexEnvelopeResponse = 'diagnose',
 ) -> list[np.ndarray]:
     folder = sfz.parent
     rate = harness.RATE
     block = 256
     options = dict(
         direct_key_pressure_response='sfizz_callback',
+        flex_envelope_response=flex_envelope_response,
         pitch_cc_response='portable_ramp',
         volume_cc_response='portable_ramp',
         amplitude_cc_response='portable_ramp',

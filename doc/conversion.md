@@ -794,7 +794,14 @@ curve for pressure events but uses its zero-pressure value to initialize the
 smoother. safaz stores that initial value separately from the pressure curve.
 The smoother advances through silent callbacks before the first note. Export
 writes a curve with the same initial value and retains the effective step and
-smoothing. Plain polyphonic pressure retains key-local timing.
+smoothing. Select both `flex_envelope_response="sfizz_callback"` and
+`direct_key_pressure_response="sfizz_callback"` to apply the shared sfizz
+callback source to envelope depth `oncc130`. When the curve, normalized step,
+and smoothing match, a direct route and an envelope depth can share the
+same pressure source across voices. Pass
+`direct_key_pressure_response="sfizz_callback"` to export the callback
+curve, step, and smoothing. The other import profile combinations keep
+plain polyphonic pressure key-local.
 
 Combined amplitude replacement and modulation on one stage-controlled
 envelope, and stage bindings outside ordinary 7-bit CCs, retain diagnostics.
