@@ -22,15 +22,18 @@ shared output, so depth controls do not change the stored envelope level.
 Release starts from the generator's own current level, and the voice's
 amplitude envelope still determines when the voice ends.
 
-1. uFor should validate the controls on named voice envelopes in the sampler
-   and preserve the existing profile bounds. Validate resolved generators as
-   well as inline definitions. Keep controls in the part declaration.
-2. enge should reuse stage-entry evaluation and prepare its control indices
+uFor `32410cbc88e218ed2d58f0bd8ada94d15316c27a` validates the controls on named
+voice envelopes in the sampler and preserves the existing profile bounds.
+Python tests cover inline definitions and library resolution. The shared
+fixture covers note-on eligibility and declared unipolar controls in Python
+and Rust. Control values remain in the part declaration.
+
+1. enge should reuse stage-entry evaluation and prepare its control indices
    outside the audio callback. Store the entered stage, elapsed time,
    captured endpoints, and release state for each controlled generator.
    Verify independently advancing voices, a generator shared by several
    destinations, and snapshot replay with different render partitions.
-3. safaz should import and export the same stage controls under
+2. safaz should import and export the same stage controls under
    `portable_stage_entry` for named destinations. Test a filter and an EQ
    destination sharing an envelope, with a CC at stage entry, a CC during
    that stage, and release during attack. Verify both offline backends and
