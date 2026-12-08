@@ -486,8 +486,11 @@ def support_table() -> str:
         '`direct_key_pressure_response="portable_step"`, the equivalent CC130 '
         'opcodes follow timed MIDI key pressure for each note-on voice and its '
         'release tail, with controller curves, steps and input smoothing. '
-        'The same choice enables export. Pinned sfizz can share one '
-        'key’s value across a render block, so the default diagnoses CC130.',
+        'The same choice enables export. '
+        '`direct_key_pressure_response="sfizz_callback"` shares the first '
+        'requesting voice’s key pressure for each callback group, applies the '
+        'curve and step before smoothing, and preserves custom curve identity '
+        'at indices 7 through 255 on export. The default diagnoses CC130.',
         '',
         '`output_response="stereo_pairs"` imports and exports dry mono and stereo '
         'regions over the caller’s ordered stereo pairs. Static pan, width and '

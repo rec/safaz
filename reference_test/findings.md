@@ -2090,3 +2090,22 @@ A new key-60 note at frame 4160 reuses the first render slot. Its shared
 route already controls the right channel at frame 4096, even though its
 own left-channel audio starts at 4160. With separate normalized steps,
 the right channel continues to read the surviving key-61 voice.
+
+The `sfizz_callback` import and export round trip renders identically in
+pinned sfizz in all four cases. Both offline backends and native live match
+the surviving voice through release handover and pre-onset slot reuse.
+The portable amplitude envelope emits the captured level on the note-off
+frame, one frame later in its release progression than the pinned player.
+The released-channel comparison accounts for that frame. The shared
+pressure signal and the surviving-channel comparison use the original clock.
+
+A separate moving fixture applies the same stepped and smoothed callback
+source to pitch, amplitude, and mono pan. Its SFZ export again renders
+identically in pinned sfizz. Both offline backends and native live agree
+with the first 1,536 stereo frames within `5e-4` peak, covering changing
+source positions, gain, and stereo balance.
+
+An earlier voice with `volume_oncc130=0` still requests the shared source.
+Its zero key pressure holds the second voice at unity even though the
+second key has full pressure. Import, playback, and export preserve that
+request in the callback profile.

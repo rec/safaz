@@ -21,6 +21,7 @@ from .generated import GeneratedSourceResponse
 from .model import SfzCompileResult, SfzMidiBindingRequest
 from .modulators import (
     CcCrossfadeResponse,
+    DirectKeyPressureResponse,
     EqLfoResponse,
     FilterLfoResponse,
     LfoBeatResponse,
@@ -87,7 +88,7 @@ def read(
     pan_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     filter_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
-    direct_key_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
+    direct_key_pressure_response: DirectKeyPressureResponse = 'diagnose',
     eq_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     midi_binding: SfzMidiBindingRequest | None = None,
 ) -> SfzCompileResult:

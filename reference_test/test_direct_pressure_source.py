@@ -5,11 +5,18 @@ import harness
 import numpy as np
 import pytest
 import soundfile
+from enge.live import NativeLiveEngine
 from enge.performance import MidiConverter
-from enge.sample_instrument import OfflineSampler, prepare, prepare_trace
-from middy.messages import ChannelPressure, NoteOn
+from enge.sample_instrument import (
+    OfflineSampler,
+    PersistentSampler,
+    prepare,
+    prepare_trace,
+)
+from middy.messages import ChannelPressure, NoteOff, NoteOn, PolyPressure
 from ufor.interface import ScoreReference
 
+from safaz.exporter import write
 from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
 
@@ -110,14 +117,22 @@ def test_sfizz_poly_pressure_maps_the_last_event_before_shared_callback_smoothin
         '<region> key=60 pan=-100 volume_oncc130=6 volume_stepcc130=1.5\n'
         f'<region> key=61 pan=100 volume_oncc130=12 volume_stepcc130={right_step}\n'
     )
+    timeline = [
+        (256, 'n', 60, 127),
+        (320, 'n', 61, 127),
+        (352, 'k', 60, 127),
+        (384, 'k', 60, 64),
+        (448, 'k', 61, 32),
+        (640, 'k', 60, 16),
+        (700, 'k', 61, 127),
+        (900, 'k', 60, 127),
+        (960, 'k', 61, 0),
+        (1024, 'f', 60, 0),
+        (4160, 'n', 60, 127),
+        (4224, 'k', 60, 127),
+    ]
     events = folder / 'events.txt'
-    events.write_text(
-        '256 n 60 127\n320 n 61 127\n'
-        '352 k 60 127\n384 k 60 64\n448 k 61 32\n'
-        '640 k 60 16\n700 k 61 127\n'
-        '900 k 60 127\n960 k 61 0\n1024 f 60 0\n'
-        '4160 n 60 127\n4224 k 60 127\n'
-    )
+    events.write_text(''.join(f'{t} {m} {k} {v}\n' for t, m, k, v in timeline))
     raw = folder / 'reference.f32'
     subprocess.run([probe, str(sfz), str(events), str(raw)], check=True, timeout=120)
     audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
@@ -167,6 +182,187 @@ def test_sfizz_poly_pressure_maps_the_last_event_before_shared_callback_smoothin
         atol=3e-6,
     )
     np.testing.assert_allclose(audio[reuse:4160, 0], 0, rtol=0, atol=3e-6)
+    for actual in _render_callback_pressure(sfz, events, timeline, probe, audio):
+        np.testing.assert_allclose(
+            actual[: reuse + block, 1], audio[: reuse + block, 1], rtol=0, atol=3e-6
+        )
+        release = 1024
+        # The portable amplitude envelope emits its captured level on note-off.
+        np.testing.assert_allclose(
+            actual[release + 1 : handover, 0],
+            audio[release : handover - 1, 0],
+            rtol=0,
+            atol=3e-6,
+        )
+        for start, end in [(0, release), (handover, reuse + block)]:
+            np.testing.assert_allclose(
+                actual[start:end, 0], audio[start:end, 0], rtol=0, atol=3e-6
+            )
+
+
+def test_sfizz_callback_key_pressure_moves_pitch_amplitude_and_pan_together(
+    reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip(
+            'Direct pressure qualification requires the pinned sfizz MIDI probe'
+        )
+    folder = reference_paths[3] / 'poly-pressure-pitch-amplitude-pan'
+    folder.mkdir()
+    rate = harness.RATE
+    sample = (2048 + np.minimum(np.arange(rate), 8192)) / 32768
+    soundfile.write(folder / 'sample.wav', sample, rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 pan=-100 '
+        'pitch_oncc130=1200 pitch_curvecc130=2 pitch_smoothcc130=2 pitch_stepcc130=300 '
+        'amplitude_oncc130=100 amplitude_curvecc130=2 amplitude_smoothcc130=2 '
+        'amplitude_stepcc130=25 pan_oncc130=200 pan_curvecc130=2 pan_smoothcc130=2 '
+        'pan_stepcc130=50\n'
+    )
+    timeline = [
+        (256, 'n', 60, 127),
+        (384, 'k', 60, 64),
+        (744, 'k', 60, 16),
+        (920, 'k', 60, 96),
+        (1130, 'k', 60, 32),
+    ]
+    events = folder / 'events.txt'
+    events.write_text(''.join(f'{t} {m} {k} {v}\n' for t, m, k, v in timeline))
+    raw = folder / 'reference.f32'
+    subprocess.run([probe, str(sfz), str(events), str(raw)], check=True, timeout=120)
+    audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+    soundfile.write(raw.with_suffix('.wav'), audio, rate, subtype='FLOAT')
+    for actual in _render_callback_pressure(sfz, events, timeline, probe, audio):
+        np.testing.assert_allclose(actual[:1536], audio[:1536], rtol=0, atol=5e-4)
+
+
+def test_sfizz_callback_key_pressure_keeps_a_zero_depth_requester(
+    reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip(
+            'Direct pressure qualification requires the pinned sfizz MIDI probe'
+        )
+    folder = reference_paths[3] / 'poly-pressure-zero-depth'
+    folder.mkdir()
+    rate = harness.RATE
+    peak = 0.0625
+    soundfile.write(folder / 'sample.wav', np.full(rate, peak), rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<global> sample=sample.wav amp_veltrack=0\n'
+        '<region> key=60 pan=-100 volume_oncc130=0\n'
+        '<region> key=61 pan=100 volume_oncc130=12\n'
+    )
+    timeline = [(256, 'n', 60, 127), (320, 'n', 61, 127), (384, 'k', 61, 127)]
+    events = folder / 'events.txt'
+    events.write_text(''.join(f'{t} {m} {k} {v}\n' for t, m, k, v in timeline))
+    raw = folder / 'reference.f32'
+    subprocess.run([probe, str(sfz), str(events), str(raw)], check=True, timeout=120)
+    audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+    soundfile.write(raw.with_suffix('.wav'), audio, rate, subtype='FLOAT')
+    gain = peak * 10 ** (3 / 20) * harness.MASTER_GAIN
+    np.testing.assert_allclose(audio[320:1024, 1], gain, rtol=0, atol=3e-6)
+    for actual in _render_callback_pressure(sfz, events, timeline, probe, audio):
+        np.testing.assert_allclose(actual[:1024], audio[:1024], rtol=0, atol=3e-6)
+
+
+def _render_callback_pressure(
+    sfz: Path,
+    events: Path,
+    timeline: list[tuple[int, str, int, int]],
+    probe: str,
+    audio: np.ndarray,
+) -> list[np.ndarray]:
+    folder = sfz.parent
+    rate = harness.RATE
+    block = 256
+    options = dict(
+        direct_key_pressure_response='sfizz_callback',
+        pitch_cc_response='portable_ramp',
+        volume_cc_response='portable_ramp',
+        amplitude_cc_response='portable_ramp',
+        pan_cc_response='portable_ramp',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    imported = read(sfz, **options)
+    assert imported.complete and imported.instrument and imported.binding, (
+        imported.unimplemented
+    )
+    exported = write(
+        imported.instrument,
+        midi_binding=imported.binding,
+        direct_key_pressure_response='sfizz_callback',
+    )
+    assert exported.complete, exported.unimplemented
+    roundtrip = folder / 'roundtrip.sfz'
+    roundtrip.write_text(exported.contents)
+    roundtrip_raw = folder / 'roundtrip.f32'
+    subprocess.run(
+        [probe, str(roundtrip), str(events), str(roundtrip_raw)],
+        check=True,
+        timeout=120,
+    )
+    roundtrip_audio = np.fromfile(roundtrip_raw, dtype=np.float32).reshape(-1, 2)
+    soundfile.write(
+        roundtrip_raw.with_suffix('.wav'), roundtrip_audio, rate, subtype='FLOAT'
+    )
+    np.testing.assert_array_equal(roundtrip_audio, audio)
+    restored = read(roundtrip, **options)
+    assert restored.complete and restored.instrument and restored.binding, (
+        restored.unimplemented
+    )
+    decoded = soundfile.read(folder / 'sample.wav', always_2d=True)[0]
+    score = restored.instrument
+    renderer = prepare(score, {score.assets[0].name: decoded})
+    converter = MidiConverter(
+        source='pressure', binding=restored.binding, instrument=score
+    )
+    actions = []
+    for ordinal, (frame, kind, key, value) in enumerate(timeline):
+        message = (
+            NoteOn(channel=1, note=key, velocity=value)
+            if kind == 'n'
+            else NoteOff(channel=1, note=key, velocity=value)
+            if kind == 'f'
+            else PolyPressure(channel=1, note=key, pressure=value)
+        )
+        actions.extend(converter.feed(message, tick=frame, ordinal=ordinal))
+    trace = prepare_trace(renderer, actions, seed=0).actions
+    rendered = []
+    for backend in ('numpy', 'native', 'live'):
+        live = (
+            NativeLiveEngine({'sampler': PersistentSampler(renderer)}, block)
+            if backend == 'live'
+            else None
+        )
+        offline = (
+            OfflineSampler(renderer, 'native' if backend == 'native' else 'numpy')
+            if live is None
+            else None
+        )
+        actual = np.empty((rate, 2))
+        for start in range(0, rate, block):
+            end = min(start + block, rate)
+            batch = [a for a in trace if start <= a.tick < end]
+            if live is not None:
+                live.advance_into({'sampler': batch}, [], start, end, actual[start:end])
+            else:
+                assert offline is not None
+                actual[start:end] = offline.advance(batch, start, end, callback_end=end)
+        actual *= harness.MASTER_GAIN
+        soundfile.write(folder / f'{backend}.wav', actual, rate, subtype='FLOAT')
+        rendered.append(actual)
+    return rendered
 
 
 def _render_portable_pressure(sfz: Path) -> dict[str, np.ndarray]:

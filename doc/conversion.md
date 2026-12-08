@@ -1115,6 +1115,17 @@ effective stepped mapping. Pinned sfizz caches CC130 from the first voice
 requesting it in each render block and can share that value across keys.
 The default profile diagnoses those routes.
 
+`direct_key_pressure_response="sfizz_callback"` imports and exports those
+same four CC130 destinations with callback timing. The first requesting
+voice in reusable slot order selects the key for each part, curve index,
+normalized step, and smoothing duration. Its final queued pressure for the
+callback is mapped and quantized before smoothing. The first requester can
+change the signal before its own onset inside that callback. Use the same
+profile for export. A zero-depth route keeps its place in source selection.
+Custom curves at indices 7 through 255 retain their
+identities, including distinct indices with equal values. Custom overrides
+of built-in curve indices remain diagnosed.
+
 ## Release conditions
 
 `release_key_response="sfizz_live"` enables `loccN`/`hiccN`,

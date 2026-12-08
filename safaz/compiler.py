@@ -80,6 +80,7 @@ from .modulators import (
     CONTROLLER_RATIOS,
     EQ_FIELDS,
     CcCrossfadeResponse,
+    DirectKeyPressureResponse,
     EqLfoResponse,
     FilterLfoResponse,
     LfoBeatResponse,
@@ -89,6 +90,8 @@ from .modulators import (
     accepted_lfo,
     additive_parameter,
     amplitude_parameter,
+    callback_pressure_points,
+    callback_pressure_step,
     cc_fade_points,
     controller_points,
     legacy_lfo_can_start_from_zero,
@@ -206,7 +209,7 @@ def compile_instrument(
     pan_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     filter_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
-    direct_key_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
+    direct_key_pressure_response: DirectKeyPressureResponse = 'diagnose',
     eq_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     midi_binding: SfzMidiBindingRequest | None = None,
 ) -> SfzCompileResult:
@@ -330,7 +333,11 @@ def compile_instrument(
         raise ValueError(
             f'Unknown SFZ filter pressure response: {filter_pressure_response}'
         )
-    if direct_key_pressure_response not in ('diagnose', 'portable_step'):
+    if direct_key_pressure_response not in (
+        'diagnose',
+        'portable_step',
+        'sfizz_callback',
+    ):
         raise ValueError(
             f'Unknown SFZ direct key pressure response: {direct_key_pressure_response}'
         )
@@ -1185,7 +1192,7 @@ def _slot(
     cc_crossfade_response: CcCrossfadeResponse,
     live_cc_responses: dict[str, Literal['diagnose', 'portable_ramp']],
     filter_pressure_response: Literal['diagnose', 'portable_step'],
-    direct_key_pressure_response: Literal['diagnose', 'portable_step'],
+    direct_key_pressure_response: DirectKeyPressureResponse,
     custom_curves: dict[int, list[float] | None],
 ) -> tuple[Slot, playback.Slice | None, tuple[str, selection.Choke] | None] | None:
     control_trigger = None
@@ -1636,7 +1643,7 @@ def _slot(
         {f.name for f in filters},
         spatial_targets,
         unimplemented,
-        key_pressure_enabled=direct_key_pressure_response == 'portable_step',
+        key_pressure_response=direct_key_pressure_response,
         ordinary_attack=ordinary_attack,
     )
     for number, suffix, control in (
@@ -2338,8 +2345,8 @@ def _slot(
             modulation.Source(
                 name=route.source,
                 scope='trigger' if binding.control == 'key-pressure' else 'part',
-                minimum=0,
-                maximum=1,
+                minimum=route.points[0].input if binding.callback is not None else 0,
+                maximum=route.points[-1].input if binding.callback is not None else 1,
             )
         )
         bindings.append(binding)
@@ -3768,7 +3775,7 @@ def _continuous_cc(
     spatial_targets: dict[str, str],
     unimplemented: list[UnimplementedFeature],
     *,
-    key_pressure_enabled: bool,
+    key_pressure_response: DirectKeyPressureResponse,
     ordinary_attack: bool,
 ) -> list[tuple[ParsedOpcode, modulation.Route, processing.ControlBinding]]:
     groups: dict[tuple[str, int], dict[str, ParsedOpcode]] = {}
@@ -3784,6 +3791,7 @@ def _continuous_cc(
         direct_pressure = target in DIRECT_PRESSURE_TARGETS
         channel_pressure = direct_pressure and number == CHANNEL_PRESSURE_CC
         key_pressure = direct_pressure and number == POLYPHONIC_PRESSURE_CC
+        callback_pressure = key_pressure and key_pressure_response == 'sfizz_callback'
         ratio = CONTROLLER_RATIOS.get(target)
         amplitude = target == 'amplitude'
         spatial = target in STEREO_TARGETS
@@ -3808,12 +3816,12 @@ def _continuous_cc(
         except ValueError:
             curve = smooth = -1
         reason = None
-        if key_pressure and not key_pressure_enabled:
+        if key_pressure and key_pressure_response == 'diagnose':
             reason = (
                 'Pinned sfizz CC130 shares pressure from the first requesting voice '
                 'across the render block. Use '
-                'direct_key_pressure_response="portable_step" for event-timed '
-                'key pressure'
+                'direct_key_pressure_response="sfizz_callback" for callback timing '
+                'or "portable_step" for event timing'
             )
         elif responses[target] == 'diagnose':
             profile = (
@@ -3834,7 +3842,7 @@ def _continuous_cc(
         elif not midi_available:
             reason = f'SFZ {target} CC requires a shared MIDI channel binding request'
         elif key_pressure and not ordinary_attack:
-            reason = 'SFZ portable CC130 requires an ordinary note-on region'
+            reason = 'SFZ CC130 requires an ordinary note-on region'
         elif not (channel_pressure or key_pressure or 0 <= number <= 127):
             reason = f'SFZ {target} CC requires a standard 7-bit MIDI controller'
         elif channel_pressure and group.keys() - {'oncc'}:
@@ -3852,6 +3860,8 @@ def _continuous_cc(
             curve in custom_curves and custom_curves[curve] is None
         ):
             reason = f'SFZ {target} CC references an invalid curve'
+        elif callback_pressure and curve <= 6 and curve in custom_curves:
+            reason = 'SFZ callback CC130 custom curves require an index from 7 to 255'
         elif not 0 <= smooth <= 65535:
             reason = f'SFZ {target} CC smoothing must be 0 to 65535 whole milliseconds'
         elif not isfinite(step) or step < 0:
@@ -3864,17 +3874,37 @@ def _continuous_cc(
             for declaration in group.values():
                 _add_unimplemented(unimplemented, declaration, reason)
             continue
-        if not (depth or amplitude):
+        if not (depth or amplitude or callback_pressure):
             continue
         declaration = group.get('oncc') or next(iter(group.values()))
-        points = controller_points(
-            depth,
-            curve if curve <= 6 else 0,
-            custom_curves.get(curve),
-            ratio=ratio,
-            step=step,
-            percent=amplitude or spatial,
-        )
+        curve_index = curve if curve <= 6 else 0
+        levels = custom_curves.get(curve)
+        callback = None
+        if callback_pressure:
+            try:
+                normalized = callback_pressure_step(depth, step)
+            except OverflowError:
+                _add_unimplemented(
+                    unimplemented, declaration, 'Callback CC130 step exceeds binary32'
+                )
+                continue
+            callback = processing.CallbackControlResponse(
+                points=[p.amount for p in controller_points(1, curve_index, levels)],
+                step=normalized,
+                key_pressure_group=f'sfz-curve-{curve}',
+            )
+            points = callback_pressure_points(
+                callback, depth, ratio, amplitude or spatial
+            )
+        else:
+            points = controller_points(
+                depth,
+                curve_index,
+                levels,
+                ratio=ratio,
+                step=step,
+                percent=amplitude or spatial,
+            )
         name = f'{target}-cc-{number}'
         if eq is not None:
             address = modulation.Target(
@@ -3926,6 +3956,7 @@ def _continuous_cc(
                     if number == 64
                     else f'cc-{number}',
                     smoothing=Fraction(smooth, 1000),
+                    callback=callback,
                 ),
             )
         )

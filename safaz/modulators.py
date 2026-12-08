@@ -15,6 +15,7 @@ from math import (
     sqrt,
     trunc,
 )
+from struct import pack, unpack
 from typing import Literal
 
 from ufor import envelfo, modulation, oscillator, segments
@@ -44,6 +45,8 @@ FilterLfoResponse = Literal[
     'portable_seeded',
 ]
 CcCrossfadeResponse = Literal['diagnose', 'portable_ramp', 'sfizz_endpoints']
+DirectKeyPressureResponse = Literal['diagnose', 'portable_step', 'sfizz_callback']
+ExportControllerCurves = dict[int, tuple[float, ...] | None]
 EqLfoResponse = Literal['diagnose', 'sfizz_waveforms', 'portable_seeded']
 LfoRateResponse = Literal['diagnose', 'portable_step']
 LfoDepthResponse = Literal['diagnose', 'portable_step']
@@ -1276,6 +1279,78 @@ def controller_points(
         modulation.Point(input=i / (len(amounts) - 1), amount=v)
         for i, v in enumerate(amounts)
     ]
+
+
+def callback_pressure_step(depth: float, step: float) -> float:
+    if depth <= 0 or step == 0:
+        return 0.0
+    depth = unpack('!f', pack('!f', depth))[0]
+    if depth == 0:
+        return 0.0
+    step = unpack('!f', pack('!f', step))[0]
+    return float(unpack('!f', pack('!f', step / depth))[0])
+
+
+def callback_pressure_authored_step(depth: float, normalized: float) -> float | None:
+    if normalized == 0:
+        return 0.0
+    if depth <= 0:
+        return None
+    depth = unpack('!f', pack('!f', depth))[0]
+    estimate = normalized * depth
+    if not 0 < estimate <= 3.4028234663852886e38:
+        return None
+    word = unpack('!I', pack('!f', estimate))[0]
+    for candidate in (word, word - 1, word + 1):
+        if 0 < candidate < 0x7F800000:
+            step = float(unpack('!f', pack('!I', candidate))[0])
+            try:
+                restored = callback_pressure_step(depth, step)
+            except OverflowError:
+                continue
+            if restored == normalized:
+                return step
+    return None
+
+
+def callback_pressure_points(
+    response: CallbackControlResponse,
+    depth: float,
+    ratio: tuple[int, int] | None,
+    percent: bool,
+) -> list[modulation.Point]:
+    bounds = (min(0, *response.points), max(1, *response.points))
+    amounts = [v * (depth / 100 if percent else depth) for v in bounds]
+    if ratio is not None:
+        base, scale = ratio
+        amounts = [base ** (a / scale) for a in amounts]
+    return [
+        modulation.Point(input=x, amount=y)
+        for x, y in zip(bounds, amounts, strict=True)
+    ]
+
+
+def callback_pressure_curve_index(response: CallbackControlResponse) -> int | None:
+    group = response.key_pressure_group
+    if group is None or not group.startswith('sfz-curve-'):
+        return None
+    index = group.removeprefix('sfz-curve-')
+    if not index.isascii() or not index.isdecimal() or len(index) > 3:
+        return None
+    value = int(index)
+    return value if 0 <= value <= 255 and str(value) == index else None
+
+
+def export_controller_curve(
+    curves: ExportControllerCurves, levels: tuple[float, ...]
+) -> int | None:
+    for index, value in curves.items():
+        if value == levels:
+            return index
+    index = next((i for i in range(7, 256) if i not in curves), None)
+    if index is not None:
+        curves[index] = levels
+    return index
 
 
 def stepped_bend_points(up: float, down: float, step: float) -> list[modulation.Point]:

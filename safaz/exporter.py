@@ -58,14 +58,20 @@ from .modulators import (
     LEGACY_LFO_SOURCES,
     PITCH_FILTER_DEPTH_SCALE_LIMIT,
     CcCrossfadeResponse,
+    DirectKeyPressureResponse,
+    ExportControllerCurves,
     LfoBeatResponse,
     LfoDepthResponse,
     LfoRateResponse,
     additive_bounds,
     additive_parameter,
     amplitude_parameter,
+    callback_pressure_authored_step,
+    callback_pressure_curve_index,
+    callback_pressure_points,
     cc_fade_points,
     controller_points,
+    export_controller_curve,
     legacy_lfo_depth_route,
     legacy_lfo_depth_scale,
     lfo_control_route,
@@ -135,7 +141,7 @@ def write(
     ] = 'paired_onset',
     sequence_counter: Literal['reject', 'all_note_ons'] = 'reject',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
-    direct_key_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
+    direct_key_pressure_response: DirectKeyPressureResponse = 'diagnose',
     lfo_rate_response: LfoRateResponse = 'diagnose',
     lfo_depth_response: LfoDepthResponse = 'diagnose',
     lfo_beat_response: LfoBeatResponse = 'diagnose',
@@ -170,7 +176,11 @@ def write(
         raise ValueError(f'Unknown SFZ sequence counter rule: {sequence_counter}')
     if cc_crossfade_response not in ('diagnose', 'portable_ramp', 'sfizz_endpoints'):
         raise ValueError(f'Unknown SFZ CC crossfade response: {cc_crossfade_response}')
-    if direct_key_pressure_response not in ('diagnose', 'portable_step'):
+    if direct_key_pressure_response not in (
+        'diagnose',
+        'portable_step',
+        'sfizz_callback',
+    ):
         raise ValueError(
             f'Unknown SFZ direct key pressure response: {direct_key_pressure_response}'
         )
@@ -266,7 +276,20 @@ def write(
     emitted_switches: set[int] = set()
     has_switch_condition = False
     regions: list[list[str]] = []
-    curves: dict[tuple[float, ...], int] = {}
+    curves: ExportControllerCurves = {}
+    if direct_key_pressure_response == 'sfizz_callback':
+        for layer in (*instrument.body.groups, *instrument.body.slots):
+            for binding in layer.bindings:
+                if (
+                    isinstance(binding, processing.ControlBinding)
+                    and (response := binding.callback) is not None
+                    and (curve := callback_pressure_curve_index(response)) is not None
+                    and curve >= 7
+                ):
+                    levels = (
+                        tuple(response.points) if len(response.points) == 128 else None
+                    )
+                    curves.setdefault(curve, levels)
     slot_groups = {g.name: g for g in instrument.body.groups}
     for i, slot in enumerate(instrument.body.slots):
         group = slot_groups.get(slot.group)
@@ -302,7 +325,7 @@ def write(
             sample_window_response,
             output_response != 'diagnose',
             issues,
-            direct_key_pressure=direct_key_pressure_response == 'portable_step',
+            direct_key_pressure_response=direct_key_pressure_response,
         )
         written = {o.name for o in opcodes or []}
         for field, opcode in (
@@ -438,7 +461,9 @@ def write(
         lines.extend(['', '<control>', *control_lines])
     for effect in effects:
         lines.extend(['', *effect])
-    for values, index in curves.items():
+    for index, values in curves.items():
+        if values is None:
+            continue
         lines.extend(['', '<curve>', f'curve_index={index}'])
         lines.extend(f'v{i:03d}={_number_text(v)}' for i, v in enumerate(values))
     if global_lines:
@@ -592,7 +617,7 @@ def _region(
     bend_control: str | None,
     pressure_control: str | None,
     key_pressure_control: str | None,
-    curves: dict[tuple[float, ...], int],
+    curves: ExportControllerCurves,
     cc_crossfade_response: CcCrossfadeResponse,
     lfo_rate_response: LfoRateResponse,
     lfo_depth_response: LfoDepthResponse,
@@ -607,7 +632,7 @@ def _region(
     route_stereo_pairs: bool,
     issues: list[UnimplementedFeature],
     *,
-    direct_key_pressure: bool,
+    direct_key_pressure_response: DirectKeyPressureResponse,
 ) -> list[Opcode] | None:
     path = f'body.slots[{index}]'
     control = _control_trigger_export(document, slot, controllers, path, issues)
@@ -920,7 +945,8 @@ def _region(
             curves,
             cc_crossfade_response,
             pressure_control=pressure_control,
-            key_pressure_control=key_pressure_control if direct_key_pressure else None,
+            key_pressure_control=key_pressure_control,
+            direct_key_pressure_response=direct_key_pressure_response,
             lfo_depth_enabled=lfo_depth_enabled,
             active_lfo_rates=lfo_rates.keys(),
             lfo_inputs=lfo_inputs,
@@ -2390,7 +2416,7 @@ def _eq_opcodes(
     path: str,
     issues: list[UnimplementedFeature],
     controllers: dict[str, int],
-    curves: dict[tuple[float, ...], int],
+    curves: ExportControllerCurves,
     *,
     lfo_depth_enabled: bool = False,
     lfo_inputs: Mapping[str, LfoControlInput] | None = None,
@@ -2548,7 +2574,7 @@ def _filter_opcodes(
     path: str,
     issues: list[UnimplementedFeature],
     controllers: dict[str, int],
-    curves: dict[tuple[float, ...], int],
+    curves: ExportControllerCurves,
     pressure_control: str | None = None,
     key_pressure_control: str | None = None,
     *,
@@ -2647,7 +2673,7 @@ def _filter_modulation_opcodes(
     prefix: str,
     output_rate: float,
     controllers: dict[str, int],
-    curves: dict[tuple[float, ...], int],
+    curves: ExportControllerCurves,
     *,
     resonance: bool,
     pressure_control: str | None,
@@ -3584,10 +3610,11 @@ def _pitch_modulation_export(
     slot: Slot,
     controllers: dict[str, int],
     bend_control: str | None,
-    curves: dict[tuple[float, ...], int],
+    curves: ExportControllerCurves,
     *,
     pressure_control: str | None,
     key_pressure_control: str | None,
+    direct_key_pressure_response: DirectKeyPressureResponse,
     allow_zero_rate: bool,
     lfo_depth_enabled: bool,
     lfo_inputs: Mapping[str, LfoControlInput],
@@ -3625,6 +3652,7 @@ def _pitch_modulation_export(
             'pitch',
             pressure_control=pressure_control,
             key_pressure_control=key_pressure_control,
+            direct_key_pressure_response=direct_key_pressure_response,
         ):
             if values.keys() & cc.keys():
                 return {}, [], set()
@@ -3781,11 +3809,12 @@ def _continuous_cc_export(
     slot: Slot,
     route: modulation.Route,
     controllers: dict[str, int],
-    curves: dict[tuple[float, ...], int],
+    curves: ExportControllerCurves,
     target: str,
     *,
     pressure_control: str | None = None,
     key_pressure_control: str | None = None,
+    direct_key_pressure_response: DirectKeyPressureResponse = 'diagnose',
 ) -> dict[str, str] | None:
     ratio = CONTROLLER_RATIOS.get(target)
     amplitude = target == 'amplitude'
@@ -3810,6 +3839,7 @@ def _continuous_cc_export(
     channel_pressure = binding.control == pressure_control
     key_pressure = binding.control == key_pressure_control
     pressure = channel_pressure or key_pressure
+    callback = binding.callback
     number = (
         CHANNEL_PRESSURE_CC
         if channel_pressure
@@ -3821,6 +3851,12 @@ def _continuous_cc_export(
         number is None
         or (pressure and target not in DIRECT_PRESSURE_TARGETS)
         or (channel_pressure and binding.smoothing)
+        or (
+            key_pressure
+            and direct_key_pressure_response
+            != ('sfizz_callback' if callback is not None else 'portable_step')
+        )
+        or (callback is not None and not key_pressure)
         or (
             key_pressure
             and (slot.trigger != enums.TriggerKind.start or slot.control_trigger)
@@ -3846,8 +3882,8 @@ def _continuous_cc_export(
         or modulation.Source(
             name=route.source,
             scope='trigger' if key_pressure else 'part',
-            minimum=0,
-            maximum=1,
+            minimum=route.points[0].input if callback is not None else 0,
+            maximum=route.points[-1].input if callback is not None else 1,
         )
         not in slot.modulation.sources
     ):
@@ -3855,6 +3891,17 @@ def _continuous_cc_export(
     milliseconds = 1000 * binding.smoothing
     if milliseconds.denominator != 1 or not 0 <= milliseconds <= 65535:
         return None
+    if callback is not None:
+        return _callback_pressure_export(
+            route,
+            callback,
+            curves,
+            target,
+            ratio,
+            percent,
+            (low, high),
+            milliseconds.numerator,
+        )
     candidates = range(4) if len(route.points) == 2 else range(4, 7)
     if channel_pressure:
         candidates = range(1)
@@ -3915,16 +3962,65 @@ def _continuous_cc_export(
             levels = tuple(p.amount for p in route.points)
             if any(abs(v) > limit for v in levels):
                 return None
-        curve = curves.get(levels, len(curves) + 7)
-        if curve > 255:
+        curve = export_controller_curve(curves, levels)
+        if curve is None:
             return None
-        curves[levels] = curve
         depth = 100.0 if percent else 1.0
     values = {f'{target}_oncc{number}': _number_text(depth)}
     if curve:
         values[f'{target}_curvecc{number}'] = str(curve)
     if milliseconds:
         values[f'{target}_smoothcc{number}'] = str(milliseconds.numerator)
+    return values
+
+
+def _callback_pressure_export(
+    route: modulation.Route,
+    response: processing.CallbackControlResponse,
+    curves: ExportControllerCurves,
+    target: str,
+    ratio: tuple[int, int] | None,
+    percent: bool,
+    bounds: tuple[int, int],
+    milliseconds: int,
+) -> dict[str, str] | None:
+    curve = callback_pressure_curve_index(response)
+    if response.initial is not None or curve is None or len(route.points) != 2:
+        return None
+    builtin = controller_points(1, curve if curve <= 6 else 0)
+    levels = curves.get(curve) or tuple(p.amount for p in builtin)
+    if tuple(response.points) != levels:
+        return None
+    endpoint = route.points[-1]
+    if endpoint.input < 1:
+        return None
+    estimates = (
+        _ratio_amount_candidates(endpoint.amount, *ratio)
+        if ratio
+        else list(nearby_values(endpoint.amount * (100 if percent else 1)))
+    )
+    depth = next(
+        (
+            d
+            for estimate in estimates
+            for d in nearby_values(estimate / endpoint.input)
+            if bounds[0] <= d <= bounds[1]
+            and callback_pressure_points(response, d, ratio, percent) == route.points
+        ),
+        None,
+    )
+    if (
+        depth is None
+        or (step := callback_pressure_authored_step(depth, response.step)) is None
+    ):
+        return None
+    values = {f'{target}_oncc130': _number_text(depth)}
+    if curve:
+        values[f'{target}_curvecc130'] = str(curve)
+    if milliseconds:
+        values[f'{target}_smoothcc130'] = str(milliseconds)
+    if step:
+        values[f'{target}_stepcc130'] = _number_text(step)
     return values
 
 
@@ -4071,11 +4167,12 @@ def _amplitude_lfo_export(
     slot: Slot,
     controllers: dict[str, int],
     cc_crossfade_response: CcCrossfadeResponse,
-    curves: dict[tuple[float, ...], int],
+    curves: ExportControllerCurves,
     lfo_depth_enabled: bool,
     *,
     pressure_control: str | None,
     key_pressure_control: str | None,
+    direct_key_pressure_response: DirectKeyPressureResponse,
     allow_zero_rate: bool,
     lfo_inputs: Mapping[str, LfoControlInput],
 ) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
@@ -4111,6 +4208,7 @@ def _amplitude_lfo_export(
             'volume',
             pressure_control=pressure_control,
             key_pressure_control=key_pressure_control,
+            direct_key_pressure_response=direct_key_pressure_response,
         ) or _continuous_cc_export(
             slot,
             route,
@@ -4119,6 +4217,7 @@ def _amplitude_lfo_export(
             'amplitude',
             pressure_control=pressure_control,
             key_pressure_control=key_pressure_control,
+            direct_key_pressure_response=direct_key_pressure_response,
         ):
             if values.keys() & cc.keys():
                 return {}, [], set()
@@ -4229,10 +4328,11 @@ def _spatial_modulation_export(
     document: SampleInstrumentScore,
     slot: Slot,
     controllers: dict[str, int],
-    curves: dict[tuple[float, ...], int],
+    curves: ExportControllerCurves,
     *,
     pressure_control: str | None,
     key_pressure_control: str | None,
+    direct_key_pressure_response: DirectKeyPressureResponse,
     lfo_depth_enabled: bool,
     lfo_inputs: Mapping[str, LfoControlInput],
 ) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
@@ -4313,6 +4413,7 @@ def _spatial_modulation_export(
                 destination,
                 pressure_control=pressure_control,
                 key_pressure_control=key_pressure_control,
+                direct_key_pressure_response=direct_key_pressure_response,
             )
             if cc is None:
                 return {}, [], set()
@@ -4337,11 +4438,12 @@ def _modulation_opcodes(
     generators: set[str],
     controllers: dict[str, int],
     bend_control: str | None,
-    curves: dict[tuple[float, ...], int],
+    curves: ExportControllerCurves,
     cc_crossfade_response: CcCrossfadeResponse,
     *,
     pressure_control: str | None,
     key_pressure_control: str | None = None,
+    direct_key_pressure_response: DirectKeyPressureResponse = 'diagnose',
     lfo_depth_enabled: bool = False,
     active_lfo_rates: Collection[str] = (),
     lfo_inputs: Mapping[str, LfoControlInput] | None = None,
@@ -4355,6 +4457,7 @@ def _modulation_opcodes(
         curves,
         pressure_control=pressure_control,
         key_pressure_control=key_pressure_control,
+        direct_key_pressure_response=direct_key_pressure_response,
         allow_zero_rate=f'sfz-{LEGACY_LFO_SOURCES["pitchlfo"]}' in active_lfo_rates,
         lfo_depth_enabled=lfo_depth_enabled,
         lfo_inputs=controllers if lfo_inputs is None else lfo_inputs,
@@ -4368,6 +4471,7 @@ def _modulation_opcodes(
         lfo_depth_enabled,
         pressure_control=pressure_control,
         key_pressure_control=key_pressure_control,
+        direct_key_pressure_response=direct_key_pressure_response,
         allow_zero_rate=AMPLFO_REFERENCE in active_lfo_rates,
         lfo_inputs=controllers if lfo_inputs is None else lfo_inputs,
     )
@@ -4378,6 +4482,7 @@ def _modulation_opcodes(
         curves,
         pressure_control=pressure_control,
         key_pressure_control=key_pressure_control,
+        direct_key_pressure_response=direct_key_pressure_response,
         lfo_depth_enabled=lfo_depth_enabled,
         lfo_inputs=controllers if lfo_inputs is None else lfo_inputs,
     )

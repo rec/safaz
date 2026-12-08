@@ -18,9 +18,11 @@ from .modulators import (
     CONTROLLER_DEPTHS,
     CONTROLLER_RATIOS,
     EQ_FIELDS,
+    ExportControllerCurves,
     RouteDepthModulation,
     _decimal,
     controller_points,
+    export_controller_curve,
     numbered_lfo_depth_limit,
     route_depth_control,
     route_depth_definition,
@@ -530,7 +532,7 @@ def flex_envelope_export(
     route: modulation.Route,
     destination: str,
     controllers: Mapping[str, LfoControlInput],
-    curves: dict[tuple[float, ...], int],
+    curves: ExportControllerCurves,
 ) -> tuple[dict[str, str], str, list[modulation.Route]] | None:
     index = route.source.removeprefix('flex-envelope-')
     if index not in ('1', '2', '3', '4'):
@@ -661,7 +663,7 @@ def _flex_depth_export(
     destination: str,
     parameter: modulation.Parameter,
     controllers: Mapping[str, LfoControlInput],
-    curves: dict[tuple[float, ...], int],
+    curves: ExportControllerCurves,
     minimum: int,
 ) -> tuple[dict[str, str], list[modulation.Route]] | None:
     end = carrier.points[-1].amount
@@ -780,7 +782,7 @@ def _export_callback_depth(
     callback: processing.CallbackControlResponse,
     bounds: tuple[int, int],
     amplitude: bool,
-    curves: dict[tuple[float, ...], int],
+    curves: ExportControllerCurves,
     *,
     pressure: bool,
 ) -> tuple[float, int, float] | None:
@@ -834,10 +836,9 @@ def _export_callback_depth(
         levels = tuple(callback.points)
     if len(levels) != 128 or any(abs(v) > 1e16 for v in levels):
         return None
-    curve = curves.get(levels, len(curves) + 7)
-    if curve > 255:
+    curve = export_controller_curve(curves, levels)
+    if curve is None:
         return None
-    curves[levels] = curve
     return amount, curve, step
 
 
@@ -845,7 +846,7 @@ def _flex_depth_curve(
     points: list[modulation.Point],
     bounds: tuple[int, int],
     amplitude: bool,
-    curves: dict[tuple[float, ...], int],
+    curves: ExportControllerCurves,
 ) -> tuple[float, int] | None:
     for curve in range(4) if len(points) == 2 else range(4, 7):
         end = points[0 if curve in (2, 3, 6) else -1].amount
@@ -874,10 +875,9 @@ def _flex_depth_curve(
     ):
         return None
     levels = tuple(p.amount for p in points)
-    index = curves.get(levels, len(curves) + 7)
-    if index > 255:
+    index = export_controller_curve(curves, levels)
+    if index is None:
         return None
-    curves[levels] = index
     return (100.0 if amplitude else 1.0), index
 
 

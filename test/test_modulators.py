@@ -13,6 +13,7 @@ from ufor.time import Rate, Timebase
 
 from safaz import compiler, exporter, parser
 from safaz.model import SfzCompileResult, SfzLocation, SfzMidiBindingRequest
+from safaz.modulators import DirectKeyPressureResponse
 
 
 def compile_modulation(
@@ -28,7 +29,7 @@ def compile_modulation(
     volume_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     amplitude_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     pan_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
-    direct_key_pressure: Literal['diagnose', 'portable_step'] = 'diagnose',
+    direct_key_pressure: DirectKeyPressureResponse = 'diagnose',
     pan_lfo: Literal['diagnose', 'sfizz_waveforms', 'portable_seeded'] = 'diagnose',
     flex_envelope: Literal['diagnose', 'portable_linear'] = 'diagnose',
 ) -> SfzCompileResult:
@@ -292,12 +293,13 @@ def test_direct_pressure_diagnostics_keep_the_authored_opcode_location(
     ('target', 'depth'),
     [('pitch', 1200), ('volume', 6), ('amplitude', -50), ('pan', 200)],
 )
+@pytest.mark.parametrize('profile', ['portable_step', 'sfizz_callback'])
 def test_direct_key_pressure_round_trips_only_with_explicit_profile(
-    target: str, depth: int
+    target: str, depth: int, profile: DirectKeyPressureResponse
 ) -> None:
     options = dict(
         midi=True,
-        direct_key_pressure='portable_step',
+        direct_key_pressure=profile,
         pitch_cc='portable_ramp',
         volume_cc='portable_ramp',
         amplitude_cc='portable_ramp',
@@ -314,15 +316,30 @@ def test_direct_key_pressure_round_trips_only_with_explicit_profile(
     assert source.scope == 'trigger'
     (binding,) = slot.bindings
     assert binding == processing.ControlBinding(
-        name=source.name, control='key-pressure', smoothing=Fraction(0)
+        name=source.name,
+        control='key-pressure',
+        smoothing=Fraction(0),
+        callback=processing.CallbackControlResponse(
+            points=[0, 1], key_pressure_group='sfz-curve-0'
+        )
+        if profile == 'sfizz_callback'
+        else None,
     )
     declined = exporter.write(imported.instrument, midi_binding=imported.binding)
+    assert not declined.complete
+    assert f'{target}_oncc130=' not in declined.contents
+    alternate = 'portable_step' if profile == 'sfizz_callback' else 'sfizz_callback'
+    declined = exporter.write(
+        imported.instrument,
+        midi_binding=imported.binding,
+        direct_key_pressure_response=alternate,
+    )
     assert not declined.complete
     assert f'{target}_oncc130=' not in declined.contents
     exported = exporter.write(
         imported.instrument,
         midi_binding=imported.binding,
-        direct_key_pressure_response='portable_step',
+        direct_key_pressure_response=profile,
     )
     assert exported.complete, exported.unimplemented
     assert f'{target}_oncc130={depth}' in exported.contents
@@ -333,6 +350,54 @@ def test_direct_key_pressure_round_trips_only_with_explicit_profile(
     assert restored.binding.body == imported.binding.body
     assert restored.instrument.body.slots[0].bindings == slot.bindings
     assert restored.instrument.body.slots[0].modulation == slot.modulation
+
+
+def test_callback_key_pressure_preserves_distinct_curve_identities() -> None:
+    source = (
+        '<curve> curve_index=7 v000=-0.5 v127=0.75\n'
+        '<curve> curve_index=8 v000=-0.5 v127=0.75\n'
+        '<global> sample=a.wav amp_veltrack=0 loop_mode=one_shot\n'
+        '<region> key=60 pitch_oncc130=800 pitch_curvecc130=7 pitch_stepcc130=28 '
+        'volume_oncc130=20 volume_curvecc130=7 volume_stepcc130=0.7\n'
+        '<region> key=61 volume_oncc130=20 volume_curvecc130=8 volume_stepcc130=0.7\n'
+        '<region> key=62 volume_oncc130=6 volume_curvecc130=9 '
+        'pitch_oncc1=120 pitch_stepcc1=15\n'
+    )
+    options = dict(
+        midi=True,
+        document=True,
+        direct_key_pressure='sfizz_callback',
+        pitch_cc='portable_ramp',
+        volume_cc='portable_ramp',
+    )
+    result = compile_modulation(source, **options)
+    assert result.complete and result.instrument and result.binding, (
+        result.unimplemented
+    )
+    first, second, _ = result.instrument.body.slots
+    pitch, volume = first.bindings
+    (other,) = second.bindings
+    assert isinstance(pitch, processing.ControlBinding) and pitch.callback is not None
+    assert (
+        isinstance(volume, processing.ControlBinding)
+        and volume.callback == pitch.callback
+    )
+    assert isinstance(other, processing.ControlBinding) and other.callback is not None
+    assert other.callback.points == pitch.callback.points
+    assert other.callback.key_pressure_group != pitch.callback.key_pressure_group
+    exported = exporter.write(
+        result.instrument,
+        midi_binding=result.binding,
+        direct_key_pressure_response='sfizz_callback',
+    )
+    assert exported.complete, exported.unimplemented
+    assert 'curve_index=9\n' not in exported.contents
+    assert 'curve_index=10\n' in exported.contents
+    restored = compile_modulation(exported.contents, **options)
+    assert restored.complete and restored.instrument, restored.unimplemented
+    assert [(s.modulation, s.bindings) for s in restored.instrument.body.slots] == [
+        (s.modulation, s.bindings) for s in result.instrument.body.slots
+    ]
 
 
 @pytest.mark.parametrize(

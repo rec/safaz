@@ -201,10 +201,15 @@ need separate rules for the effective end when the voice exits the loop.
   key-pressure groups. The pinned fixture shows that a new note reusing an
   earlier render slot takes over the group at the callback boundary, even
   when it starts later in that callback. Both enge offline backends and
-  native live now verify that pre-onset handover in reusable slot order and
-  replay snapshots across it. safaz import and export and integrated
-  qualification against the pinned fixture remain open, including release
-  tails and voice stealing.
+  native live verify that pre-onset handover in reusable slot order and
+  replay snapshots across it. `direct_key_pressure_response="sfizz_callback"`
+  imports and exports pitch, volume, amplitude, and pan. Pinned sfizz
+  renders the re-exported two-key volume fixture identically. Its surviving
+  voice matches all three enge renderers through release handover and slot
+  reuse. The released voice retains the portable amplitude envelope's
+  one-frame release offset. A moving source ramp also verifies pitch,
+  amplitude, and pan together across all three backends. Voice stealing
+  and built-in curve overrides remain open.
   Held sfizz probes verify additive rate and volume depth from MIDI CCs for
   legacy amplitude LFOs and numbered volume LFOs. Matching sfizz's
   within-block pressure interpolation remains open. Numbered depth
