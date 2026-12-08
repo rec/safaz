@@ -88,9 +88,13 @@ from .polyphony import MAX_NOTE_VOICES, oversized_batch
 from .registry import (
     CHANNEL_PRESSURE_CC,
     DIRECT_PRESSURE_TARGETS,
+    FLEX_DEPTH_CC,
+    FLEX_ENVELOPE,
     POLYPHONIC_PRESSURE_CC,
+    PRESSURE_CCS,
     LfoControlInput,
     lfo_parameter_control,
+    pressure_cc_control,
 )
 from .release import (
     FAST_RELEASE_TIME_CONSTANT,
@@ -443,20 +447,22 @@ def write(
         _issue(
             issues, 'midi_binding', bend_control, 'No region can export the MIDI bend'
         )
-    lfo_pressure = (
-        {
-            m[3]
-            for region in regions
-            for line in region
-            if (m := lfo_parameter_control(line.partition('=')[0]))
-            and isinstance(m[3], str)
-        }
-        if pressure_control is not None or polyphonic_pressure
-        else set()
-    )
+    generator_pressure: set[LfoControlInput] = set()
+    if pressure_control is not None or polyphonic_pressure:
+        for region in regions:
+            for line in region:
+                opcode = line.partition('=')[0]
+                if (lfo := lfo_parameter_control(opcode)) and isinstance(lfo[3], str):
+                    generator_pressure.add(lfo[3])
+                elif (
+                    (flex := FLEX_ENVELOPE.fullmatch(opcode))
+                    and (depth := FLEX_DEPTH_CC.fullmatch(flex[2]))
+                    and depth[2] == 'oncc'
+                ):
+                    generator_pressure.add(pressure_cc_control(int(depth[3])))
     if (
         pressure_control is not None
-        and 'chanaft' not in lfo_pressure
+        and 'chanaft' not in generator_pressure
         and not any(
             line.startswith(
                 (
@@ -481,7 +487,7 @@ def write(
         )
     if (
         polyphonic_pressure
-        and 'polyaft' not in lfo_pressure
+        and 'polyaft' not in generator_pressure
         and not any(
             line.startswith(
                 (
@@ -2479,7 +2485,11 @@ def _eq_opcodes(
                     field_generators.add(reference)
                 elif route.source.startswith('flex-envelope-'):
                     exported = flex_envelope_export(
-                        slot, route, f'eq{index}{name}', controllers, field_curves
+                        slot,
+                        route,
+                        f'eq{index}{name}',
+                        controllers if lfo_inputs is None else lfo_inputs,
+                        field_curves,
                     )
                     if exported is None:
                         continue
@@ -2681,7 +2691,7 @@ def _filter_modulation_opcodes(
         elif route.source.startswith('flex-envelope-'):
             if (
                 flex := flex_envelope_export(
-                    slot, route, destination, controllers, pending_curves
+                    slot, route, destination, lfo_inputs, pending_curves
                 )
             ) is None:
                 return {}, [], set()
@@ -3230,11 +3240,7 @@ def _lfo_rate_export(
         opcodes: dict[LfoControlInput, Opcode] = {}
         for route in routes:
             control = _lfo_control_input(slot, route, inputs)
-            if (
-                control is None
-                or control in opcodes
-                or (prefix.startswith('lfo') and not isinstance(control, int))
-            ):
+            if control is None or control in opcodes:
                 break
             amount = route.points[-1].amount
             if not 0 < abs(amount) <= 100 or route != lfo_control_route(
@@ -3263,6 +3269,8 @@ def _lfo_rate_export(
 
 
 def _lfo_control_opcode(parameter: str, control: LfoControlInput) -> str:
+    if parameter.startswith('lfo') and not isinstance(control, int):
+        control = PRESSURE_CCS[control]
     return (
         f'{parameter}_oncc{control}'
         if isinstance(control, int)
@@ -3513,7 +3521,7 @@ def _numbered_audio_lfo_export(
     if not low <= base <= high or base / scale != parameter.default:
         return None
     routes = [r for r in slot.modulation.routes if r.target == parameter.target]
-    amounts: dict[int, float] = {}
+    amounts: dict[LfoControlInput, float] = {}
     divisor = 100 if linear_amplitude else scale
     operation = (
         modulation.Operation.multiply if linear_amplitude else modulation.Operation.add
@@ -3522,7 +3530,7 @@ def _numbered_audio_lfo_export(
         control = _lfo_control_input(slot, route, inputs)
         amount = route.points[-1].amount * divisor
         if (
-            not isinstance(control, int)
+            control is None
             or control in amounts
             or (not linear_amplitude and not amount)
             or not low <= amount <= high
@@ -3634,7 +3642,7 @@ def _pitch_modulation_export(
         if route.source.startswith('flex-envelope-'):
             if (
                 flex := flex_envelope_export(
-                    slot, route, 'pitch', controllers, pending_curves
+                    slot, route, 'pitch', lfo_inputs, pending_curves
                 )
             ) is None:
                 return {}, [], set()
@@ -4142,7 +4150,7 @@ def _amplitude_lfo_export(
             )
             if (
                 flex := flex_envelope_export(
-                    slot, route, destination, controllers, pending_curves
+                    slot, route, destination, lfo_inputs, pending_curves
                 )
             ) is None:
                 return {}, [], set()
@@ -4232,7 +4240,7 @@ def _pan_modulation_export(
             depth_routes.extend(consumed)
             generators.add(reference)
         elif route.source.startswith('flex-envelope-'):
-            flex = flex_envelope_export(slot, route, 'pan', controllers, pending_curves)
+            flex = flex_envelope_export(slot, route, 'pan', lfo_inputs, pending_curves)
             if flex is None:
                 return {}, [], set()
             opcodes, reference, consumed = flex

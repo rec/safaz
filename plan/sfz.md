@@ -247,6 +247,13 @@ need separate rules for the effective end when the voice exits the loop.
   now import and export for frequency, gain, and bandwidth. The shared
   oscillator fixture verifies held values against pinned sfizz, including
   a fractional bandwidth depth, resumed playback, and native live audio.
+  Plain CC129 and CC130 now round-trip on numbered rates and depths and
+  on flexible-envelope depths. Pinned held pitch and cutoff match static
+  references in a single voice. Both enge offline backends verify pressure
+  changes that hold and resume numbered LFO phase, including isolation from
+  an update on another key. Portable depth playback also matches the held
+  references in native live. Multi-voice pinned pressure sharing and
+  interpolation still require a player-specific contract.
   Legacy sign crossings, CC curves, and player-specific step timing remain
   open.
   Up to eight deterministic subwaves combine with per-wave frequency ratios,

@@ -6,7 +6,7 @@ import pytest
 import soundfile
 from enge.performance import MidiConverter
 from enge.sample_instrument import OfflineSampler, SamplerSnapshot, prepare
-from middy.messages import ControlChange, NoteOn
+from middy.messages import ChannelPressure, ControlChange, NoteOn, PolyPressure
 from ufor.interface import ScoreReference
 from ufor.samples import trace
 
@@ -15,15 +15,18 @@ from safaz.reader import read
 
 
 @pytest.mark.parametrize(
-    ('prefix', 'destination', 'base', 'amount', 'zero_origin'),
+    ('prefix', 'destination', 'base', 'amount', 'zero_origin', 'rate_cc'),
     [
-        ('lfo1', 'volume', 6, 0, False),
-        ('amplfo', 'depth', 6, 0, False),
-        ('amplfo', 'depth', 0, 6, False),
-        ('amplfo', 'depth', -2, -4, False),
-        ('amplfo', 'depth', 0, 6, True),
+        pytest.param('lfo1', 'volume', 6, 0, False, 20, id='numbered-rate'),
+        pytest.param(
+            'lfo1', 'volume', 6, 0, False, 129, id='numbered-channel-pressure'
+        ),
+        pytest.param('lfo1', 'volume', 6, 0, False, 130, id='numbered-key-pressure'),
+        pytest.param('amplfo', 'depth', 6, 0, False, 20, id='legacy-rate'),
+        pytest.param('amplfo', 'depth', 0, 6, False, 20, id='zero-depth'),
+        pytest.param('amplfo', 'depth', -2, -4, False, 20, id='negative-depth'),
+        pytest.param('amplfo', 'depth', 0, 6, True, 20, id='zero-rate'),
     ],
-    ids=['numbered-rate', 'legacy-rate', 'zero-depth', 'negative-depth', 'zero-rate'],
 )
 def test_lfo_ccs_hold_phase_and_resume_after_restore(
     prefix: str,
@@ -31,10 +34,11 @@ def test_lfo_ccs_hold_phase_and_resume_after_restore(
     base: int,
     amount: int,
     zero_origin: bool,
+    rate_cc: int,
     reference_paths: tuple[Path, Path, Path, Path],
 ) -> None:
     _, _, _, output = reference_paths
-    folder = output / f'portable-lfo-cc-{prefix}-{amount}-{zero_origin}'
+    folder = output / f'portable-lfo-cc-{prefix}-{amount}-{zero_origin}-{rate_cc}'
     folder.mkdir()
     rate = harness.RATE
     source = np.zeros((rate, 2))
@@ -46,9 +50,9 @@ def test_lfo_ccs_hold_phase_and_resume_after_restore(
         '<region> sample=sample.wav key=60 amp_veltrack=0 pitch_keytrack=0 '
         f'{prefix}_{destination}={base} {prefix}_wave=0'
         + (
-            f' {prefix}_freq_oncc20={frequency}'
+            f' {prefix}_freq_oncc{rate_cc}={frequency}'
             if zero_origin
-            else f' {prefix}_freq={frequency} {prefix}_freq_oncc20={-frequency}'
+            else f' {prefix}_freq={frequency} {prefix}_freq_oncc{rate_cc}={-frequency}'
         )
         + (f' amplfo_depth_oncc21={amount}' if amount else '')
         + '\n'
@@ -74,21 +78,29 @@ def test_lfo_ccs_hold_phase_and_resume_after_restore(
     onset, hold, resume = 256, 853, 2039
     start_motion = onset + 111 if zero_origin else onset
     louder, quieter = 1157, 3013
+
+    def rate_message(value: int) -> ControlChange | ChannelPressure | PolyPressure:
+        if rate_cc == 129:
+            return ChannelPressure(channel=1, pressure=value)
+        if rate_cc == 130:
+            return PolyPressure(channel=1, note=60, pressure=value)
+        return ControlChange(channel=1, controller=rate_cc, value=value)
+
     messages = [
         (onset, NoteOn(channel=1, note=60, velocity=127)),
         (
             hold,
-            ControlChange(channel=1, controller=20, value=0 if zero_origin else 127),
+            rate_message(0 if zero_origin else 127),
         ),
         (
             resume,
-            ControlChange(channel=1, controller=20, value=127 if zero_origin else 0),
+            rate_message(127 if zero_origin else 0),
         ),
     ]
     if zero_origin:
-        messages.append(
-            (start_motion, ControlChange(channel=1, controller=20, value=127))
-        )
+        messages.append((start_motion, rate_message(127)))
+    if rate_cc == 130:
+        messages.append((hold + 11, PolyPressure(channel=1, note=61, pressure=0)))
     if amount:
         messages.extend(
             [

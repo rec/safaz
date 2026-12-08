@@ -21,6 +21,7 @@ from safaz.parser import parse
         'eg1_pitch=-100 eg1_pitch_cc1=240 eg1_pitch_curvecc1=1 '
         'eg1_pitch_stepcc1=11 eg1_pitch_smoothcc1=25',
         'eg1_pan_oncc1=-25',
+        'eg1_pan_oncc129=35 eg1_volume_oncc130=6',
         'eg1_volume=-6 eg1_volume_oncc1=12 eg1_pitch=50',
         'eg1_ampeg=1 eg1_amplitude=-50 eg1_amplitude_oncc1=25.3',
         'eg1_amplitude=50 eg1_amplitude_oncc1=25.3 eg1_amplitude_curvecc1=5 '
@@ -49,7 +50,7 @@ def test_fixed_envelope_destination_depth_round_trips(depths: str) -> None:
     assert body.settings.controls['cc-1'].default == 64 / 127
     exported = write(result.instrument, midi_binding=result.binding)
     assert exported.complete, exported.unimplemented
-    assert '_oncc1=' in exported.contents
+    assert '_oncc' in exported.contents
     restored = _compile(
         exported.contents,
         profile='portable_linear',
@@ -89,7 +90,7 @@ def test_fixed_envelope_depth_custom_curve_overrides_built_in_curve() -> None:
     ('opcode', 'midi'),
     [
         ('eg1_pitch_oncc1=10', False),
-        ('eg1_pitch_oncc129=10', True),
+        ('eg1_pitch_oncc128=10', True),
         ('eg1_pitch_smoothcc1=10', True),
         ('eg1_amplitude_oncc1=-10', True),
     ],

@@ -5,12 +5,14 @@ import harness
 import numpy as np
 import pytest
 import soundfile
+from enge.live import NativeLiveEngine
 from enge.performance import MidiConverter
-from enge.sample_instrument import OfflineSampler, prepare
+from enge.sample_instrument import OfflineSampler, PersistentSampler, prepare
 from middy.messages import ChannelPressure, ControlChange, NoteOn, PolyPressure
 from ufor.interface import ScoreReference
 from ufor.samples import trace
 
+from safaz.exporter import write
 from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
 
@@ -18,10 +20,12 @@ from safaz.reader import read
 @pytest.mark.parametrize('amount', [0, 127])
 @pytest.mark.parametrize('destination', ['pitch', 'filter'])
 @pytest.mark.parametrize('control', ['_oncc21', 'chanaft', 'polyaft'])
-def test_held_legacy_lfo_depth_equals_the_static_destination(
+@pytest.mark.parametrize('generator', ['legacy', 'numbered', 'flex'])
+def test_held_generator_depth_equals_the_static_destination(
     amount: int,
     destination: str,
     control: str,
+    generator: str,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -29,7 +33,7 @@ def test_held_legacy_lfo_depth_equals_the_static_destination(
     if not probe:
         pytest.skip('Held LFO depth requires the pinned sfizz MIDI probe')
     _, _, _, output = reference_paths
-    folder = output / f'held-{destination}-lfo-depth-{control}-{amount}'
+    folder = output / f'held-{generator}-{destination}-depth-{control}-{amount}'
     folder.mkdir()
     rate = harness.RATE
     frames = np.arange(rate)
@@ -49,11 +53,24 @@ def test_held_legacy_lfo_depth_equals_the_static_destination(
     sample = folder / 'sample.wav'
     soundfile.write(sample, source, rate, subtype='PCM_16')
     decoded = soundfile.read(sample, always_2d=True)[0]
-    # Wave 6 starts at -1 and the unused rate CC holds it at phase zero.
-    live = (
-        f'{settings} {prefix}_wave=6 {prefix}_freq_oncc20=12 '
-        f'{prefix}_depth{control}={depth}'
-    )
+    suffix = {'chanaft': '_oncc129', 'polyaft': '_oncc130'}.get(control, control)
+    field = 'pitch' if destination == 'pitch' else 'cutoff'
+    if generator == 'legacy':
+        live = (
+            f'{settings} {prefix}_wave=6 {prefix}_freq_oncc20=12 '
+            f'{prefix}_depth{control}={depth}'
+        )
+    elif generator == 'numbered':
+        rate_cc = 130 if control == 'chanaft' else 129
+        live = (
+            f'{settings} lfo1_wave=6 lfo1_freq_oncc{rate_cc}=12 '
+            f'lfo1_{field}{suffix}={depth}'
+        )
+    else:
+        live = (
+            f'{settings} eg1_time0=0 eg1_level0=-1 eg1_time1=0.0625 eg1_level1=0 '
+            f'eg1_{field}{suffix}={depth}'
+        )
     onset = 512
     if control == 'chanaft':
         pressure_events = f'0 p {amount} 0\n'
@@ -89,6 +106,7 @@ def test_held_legacy_lfo_depth_equals_the_static_destination(
             pitch_lfo_response='sfizz_waveforms',
             lfo_rate_response='portable_step',
             lfo_depth_response='portable_step',
+            flex_envelope_response='portable_linear',
             midi_binding=SfzMidiBindingRequest(
                 instrument=ScoreReference(path='instrument.toml'),
                 part='main',
@@ -99,6 +117,15 @@ def test_held_legacy_lfo_depth_equals_the_static_destination(
             result.unimplemented
         )
         document = result.instrument
+        if variant == 'live' and generator != 'legacy':
+            exported = write(
+                document,
+                midi_binding=result.binding,
+                lfo_rate_response='portable_step',
+                lfo_depth_response='portable_step',
+            )
+            assert exported.complete, exported.unimplemented
+            assert f'_{field}{suffix}=' in exported.contents
         converter = MidiConverter(
             source='keys', binding=result.binding, instrument=document
         )
@@ -121,8 +148,14 @@ def test_held_legacy_lfo_depth_equals_the_static_destination(
             rendered[backend, variant] = OfflineSampler(prepared, backend).advance(
                 actions, 0, rate
             )
+        engine = NativeLiveEngine(
+            {'sampler': PersistentSampler(prepared, voices=1)}, rate
+        )
+        audio = np.empty_like(rendered['native', variant])
+        engine.advance_into({'sampler': actions}, [], 0, rate, audio)
+        rendered['live', variant] = audio
     window = slice(onset + 1024, onset + 6144)
-    for backend in ('sfizz', 'numpy', 'native'):
+    for backend in ('sfizz', 'numpy', 'native', 'live'):
         actual, expected = (rendered[backend, v] for v in ('live', 'static'))
         for variant, audio in [('live', actual), ('static', expected)]:
             soundfile.write(

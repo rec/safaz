@@ -11,6 +11,10 @@ from typing import Literal
 LfoControlInput = int | Literal['chanaft', 'polyaft']
 CHANNEL_PRESSURE_CC = 129
 POLYPHONIC_PRESSURE_CC = 130
+PRESSURE_CCS: dict[Literal['chanaft', 'polyaft'], int] = {
+    'chanaft': CHANNEL_PRESSURE_CC,
+    'polyaft': POLYPHONIC_PRESSURE_CC,
+}
 DIRECT_PRESSURE_TARGETS = ('pitch', 'volume', 'amplitude', 'pan')
 
 
@@ -103,6 +107,10 @@ def header_support(name: str) -> Support:
     return HEADERS.get(name, Support.vendor_extension)
 
 
+def pressure_cc_control(number: int) -> LfoControlInput:
+    return next((p for p, n in PRESSURE_CCS.items() if n == number), number)
+
+
 def lfo_parameter_control(name: str) -> tuple[str, str, str, LfoControlInput] | None:
     """Identify supported LFO controls, including legacy aliases and pressure."""
     if match := LEGACY_LFO_PRESSURE.fullmatch(name):
@@ -140,7 +148,11 @@ def lfo_parameter_control(name: str) -> tuple[str, str, str, LfoControlInput] | 
         else ('freq', 'depth')
     )
     if field in fields or (prefix.startswith('lfo') and field in NUMBERED_EQ_FIELDS):
-        return prefix, field, 'amount' if kind == 'oncc' else kind, int(controller)
+        input_control = int(controller)
+        control: LfoControlInput = input_control
+        if prefix.startswith('lfo'):
+            control = pressure_cc_control(input_control)
+        return prefix, field, 'amount' if kind == 'oncc' else kind, control
     return None
 
 
@@ -290,7 +302,8 @@ def support_table() -> str:
         'from the event frame through release. Depths add across CCs except '
         'for amplitude, where the CC depth is a multiplicative percentage. '
         'Built-in and custom CC curves and steps map MIDI values to depths. '
-        'Smoothing ramps the input before depth mapping. '
+        'Smoothing ramps the input before depth mapping. Plain CC129 and CC130 '
+        'depths follow channel pressure and the triggering key respectively. '
         'Export recovers representable widths at the same rate. '
         'Basic first-filter LFOs additionally require '
         '`filter_lfo_response="sfizz_parabolic"` or `"sfizz_triangle"`. Fixed '
@@ -352,7 +365,9 @@ def support_table() -> str:
         'Legacy `freqchanaft` and `freqpolyaft` add part and key pressure in Hz '
         'alongside plain CCs, with nonnegative rate bounds '
         'and event-timed steps. Export with the same profile preserves the rate '
-        'routes. Pinned sfizz interpolates controls within its render block.',
+        'routes. Numbered rate and depth accept plain CC129 and CC130 for '
+        'channel pressure and the triggering key. '
+        'Pinned sfizz interpolates controls within its render block.',
         '',
         '`lfo_depth_response="portable_step"` maps legacy depth CCs and '
         'pressure for `amplfo`, `pitchlfo`, and `fillfo` with a single '

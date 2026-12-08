@@ -474,7 +474,9 @@ With a shared MIDI binding, `lfo_rate_response="portable_step"` imports plain
 deterministic wave without delay or fade. Each CC adds its normalized value
 times an amount from −100 to +100 Hz to the base rate. Every reachable rate
 must be nonnegative. Legacy LFOs also accept `freqchanaft` and `freqpolyaft`
-on the `amplfo`, `pitchlfo`, and `fillfo` prefixes. Channel pressure follows
+on the `amplfo`, `pitchlfo`, and `fillfo` prefixes. Numbered LFO rate and
+depth use plain `_oncc129` and `_oncc130` for the same pressure inputs.
+Channel pressure follows
 the MIDI part, and polyphonic pressure follows the triggering part and key.
 Both start at zero and can combine with plain CCs. Legacy LFOs may omit the
 base rate or set it to zero when a supported control can advance the oscillator.
@@ -711,7 +713,11 @@ milliseconds before mapping it to depth. Pinned sfizz smooths the mapped
 result with the player's block timing. Export writes an equivalent
 128-point curve for stepped depths and other shapes that need a table.
 Amplitude curve factors must stay nonnegative. Combining stage-entry
-controls with destination depth controls remains diagnosed.
+controls with destination depth controls remains diagnosed. Plain
+`_oncc129` and `_oncc130` depth controls follow channel and key pressure
+under the fixed-stage profiles. The portable key-pressure control follows
+the triggering key at the event frame. Pinned sfizz can share the value
+from the first requesting voice across a render block.
 
 The sfizz extension `egN_ampeg` replaces the voice amplitude envelope.
 The lowest enabled index wins. The flag accepts on/off and integer
