@@ -70,6 +70,7 @@ from .modulators import (
     legacy_lfo_depth_scale,
     lfo_control_route,
     lfo_values,
+    numbered_eq_route,
     numbered_lfo_control_route,
     numbered_lfo_depth_bounds,
     numbered_lfo_depth_limit,
@@ -890,7 +891,14 @@ def _region(
     )
     opcodes.extend(o for o in filters if o not in envelopes)
     equalizer, eq_routes, eq_generators = _eq_opcodes(
-        document, slot, path, issues, controllers, curves
+        document,
+        slot,
+        path,
+        issues,
+        controllers,
+        curves,
+        lfo_depth_enabled=lfo_depth_enabled,
+        lfo_inputs=lfo_inputs,
     )
     opcodes.extend(o for o in equalizer if o not in filters and o not in envelopes)
     generators.update(eq_generators)
@@ -2365,6 +2373,9 @@ def _eq_opcodes(
     issues: list[UnimplementedFeature],
     controllers: dict[str, int],
     curves: dict[tuple[float, ...], int],
+    *,
+    lfo_depth_enabled: bool = False,
+    lfo_inputs: Mapping[str, LfoControlInput] | None = None,
 ) -> tuple[list[Opcode], list[modulation.Route], set[str]]:
     local = slot.processing
     common = document.body.settings.processing
@@ -2427,6 +2438,7 @@ def _eq_opcodes(
             continue
         band_values: dict[str, str] = {}
         band_routes: list[modulation.Route] = []
+        band_depth_routes: list[modulation.Route] = []
         band_generators: set[str] = set()
         band_curves = curves.copy()
         for name, (field, unit, _, _) in EQ_FIELDS.items():
@@ -2435,6 +2447,7 @@ def _eq_opcodes(
             target = modulation.Target(name=f'eq-{band.name}', parameter=field)
             values: dict[str, str] = {}
             matching: list[modulation.Route] = []
+            depth_routes: list[modulation.Route] = []
             field_generators: set[str] = set()
             field_curves = band_curves.copy()
             base = {'freq': band.frequency_hz, 'gain': band.gain_db, 'bw': bandwidth}[
@@ -2451,12 +2464,18 @@ def _eq_opcodes(
                         continue
                     opcodes = {f'eq{index}_vel2{name}': _number_text(depth)}
                 elif route.source.startswith('numbered-lfo-'):
-                    lfo = _numbered_lfo_export(
-                        slot, route, rate, eq_destination=f'eq{index}{name}'
+                    lfo = _numbered_audio_lfo_export(
+                        slot,
+                        route,
+                        rate,
+                        lfo_depth_enabled,
+                        controllers if lfo_inputs is None else lfo_inputs,
+                        eq_destination=f'eq{index}{name}',
                     )
                     if lfo is None:
                         continue
-                    opcodes, reference = lfo
+                    opcodes, reference, consumed = lfo
+                    depth_routes.extend(consumed)
                     field_generators.add(reference)
                 elif route.source.startswith('flex-envelope-'):
                     exported = flex_envelope_export(slot, route, f'eq{index}{name}')
@@ -2480,6 +2499,7 @@ def _eq_opcodes(
                 ):
                     band_values.update(values)
                     band_routes.extend(matching)
+                    band_depth_routes.extend(depth_routes)
                     band_generators.update(field_generators)
                     band_curves = field_curves
         if (
@@ -2491,6 +2511,7 @@ def _eq_opcodes(
                 if opcode not in result:
                     result.append(opcode)
             routes.extend(band_routes)
+            routes.extend(band_depth_routes)
             generators.update(band_generators)
             curves.update(band_curves)
     return result, routes, generators
@@ -3411,6 +3432,7 @@ def _numbered_audio_lfo_export(
     *,
     filter_destination: Literal['cutoff', 'cutoff2', 'resonance', 'resonance2']
     | None = None,
+    eq_destination: str | None = None,
 ) -> tuple[dict[str, str], str, list[modulation.Route]] | None:
     name = f'route-{carrier.name}'
     parameter = next(
@@ -3423,7 +3445,11 @@ def _numbered_audio_lfo_export(
     )
     if parameter is None:
         static = _numbered_lfo_export(
-            slot, carrier, output_rate, filter_destination=filter_destination
+            slot,
+            carrier,
+            output_rate,
+            filter_destination=filter_destination,
+            eq_destination=eq_destination,
         )
         return (*static, []) if static is not None else None
     linear_amplitude = carrier.name == f'{carrier.source}-amplitude'
@@ -3447,23 +3473,26 @@ def _numbered_audio_lfo_export(
     body = slot.envelfos.get(carrier.source)
     if not isinstance(body, envelfo.LFO) or body.center or body.delay or body.fade_in:
         return None
+    depth_field = eq_destination or field
     endpoint = carrier.points[1].amount
-    if endpoint <= 0 or (field == 'volume' and endpoint <= 1):
+    if endpoint <= 0 or (depth_field == 'volume' and endpoint <= 1):
         return None
     estimate = (
         20 * math.log10(endpoint)
-        if field in ('volume', 'resonance', 'resonance2')
+        if depth_field in ('volume', 'resonance', 'resonance2')
         else 1200 * math.log2(endpoint)
         if filter_destination
         else endpoint * 100
-        if field in ('amplitude', 'pan')
+        if depth_field in ('amplitude', 'pan')
         else endpoint
     )
-    if not 0.5 <= estimate <= numbered_lfo_depth_limit(field) * 2:
+    if not 0 < estimate <= numbered_lfo_depth_limit(depth_field) * 2:
         return None
     scale = 2.0 ** round(math.log2(estimate))
     basis = (
-        numbered_pan_route(carrier.source, carrier.target, scale)
+        numbered_eq_route(carrier.source, eq_destination, scale)
+        if eq_destination is not None
+        else numbered_pan_route(carrier.source, carrier.target, scale)
         if field == 'pan'
         else numbered_lfo_route(
             carrier.source, field, scale, signed_amplitude=linear_amplitude
@@ -3471,7 +3500,7 @@ def _numbered_audio_lfo_export(
     )
     if carrier != basis:
         return None
-    low, high = numbered_lfo_depth_bounds(field)
+    low, high = numbered_lfo_depth_bounds(depth_field)
     base = parameter.default * scale
     if not low <= base <= high or base / scale != parameter.default:
         return None
@@ -3499,23 +3528,26 @@ def _numbered_audio_lfo_export(
         amounts[control] = amount
     if (
         not amounts
-        or numbered_lfo_depth_scale(field, base, list(amounts.values())) != scale
+        or numbered_lfo_depth_scale(depth_field, base, list(amounts.values())) != scale
     ):
         return None
     standard = _numbered_lfo_export(
         slot,
-        numbered_pan_route(carrier.source, carrier.target, 1)
+        numbered_eq_route(carrier.source, eq_destination, 1)
+        if eq_destination is not None
+        else numbered_pan_route(carrier.source, carrier.target, 1)
         if field == 'pan'
         else numbered_lfo_route(
             carrier.source, field, 1, signed_amplitude=linear_amplitude
         ),
         output_rate,
         filter_destination=filter_destination,
+        eq_destination=eq_destination,
     )
     if standard is None:
         return None
     values, reference = standard
-    opcode = f'lfo{reference.removeprefix("numbered-lfo-")}_{field}'
+    opcode = f'lfo{reference.removeprefix("numbered-lfo-")}_{depth_field}'
     values[opcode] = _number_text(base)
     values.update(
         {_lfo_control_opcode(opcode, c): _number_text(a) for c, a in amounts.items()}

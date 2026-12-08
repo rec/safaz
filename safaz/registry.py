@@ -139,7 +139,7 @@ def lfo_parameter_control(name: str) -> tuple[str, str, str, LfoControlInput] | 
         if prefix.startswith('lfo')
         else ('freq', 'depth')
     )
-    if field in fields:
+    if field in fields or (prefix.startswith('lfo') and field in NUMBERED_EQ_FIELDS):
         return prefix, field, 'amount' if kind == 'oncc' else kind, int(controller)
     return None
 
@@ -362,6 +362,8 @@ def support_table() -> str:
         'untimed wave 0 triangle. A zero factor or omitted base silences the route.',
         'Plain `lfoN_resonance_onccX` and `lfoN_resonance2_onccX` add '
         'depth independently on both filters within the verified Q range.',
+        'Plain `lfoN_eqXfreq_onccN`, `lfoN_eqXgain_onccN`, and '
+        '`lfoN_eqXbw_onccN` add independent depths within the verified EQ bounds.',
         '',
         '`lfo_beat_response="portable_transport"` maps fixed positive '
         '`lfoN_beats` periods for numbered pitch, volume, pan, filter cutoff, '
@@ -1248,7 +1250,8 @@ TEMPLATES = {
 }
 LFO_PARAMETER_CC = re.compile(
     r'(lfo\d+|amplfo|pitchlfo|fillfo)_'
-    r'(freq|depth|pitch|volume|amplitude|pan|cutoff[12]?|resonance[12]?)_'
+    r'(freq|depth|pitch|volume|amplitude|pan|cutoff[12]?|resonance[12]?|'
+    r'eq[123](?:freq|gain|bw))_'
     r'(oncc|curvecc|stepcc|smoothcc)(\d+)'
 )
 LEGACY_LFO_PARAMETER_ALIAS = re.compile(r'(amplfo|pitchlfo|fillfo)_(freq|depth)cc(\d+)')
@@ -1258,7 +1261,7 @@ LEGACY_LFO_PRESSURE = re.compile(
 NUMBERED_LFO = re.compile(
     r'lfo(\d+)_(freq\w*|phase\w*|delay\w*|fade\w*|wave\d*|pitch\w*|volume\w*|pan\w*|'
     r'cutoff\w*|resonance\w*|amplitude\w*|'
-    r'eq[123](?:freq|gain|bw)|'
+    r'eq[123](?:freq|gain|bw)(?:_\w+)?|'
     r'beats\w*|steps|step\d+\w*|count|offset\d*|ratio\d*|scale\d*)'
 )
 NUMBERED_EQ_FIELDS = {

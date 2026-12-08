@@ -329,19 +329,17 @@ def test_sfizz_numbered_cutoff_depth_matches_held_static_cutoff(
     np.testing.assert_allclose(actual, expected, rtol=0, atol=harness.PCM_ERROR)
 
 
-@pytest.mark.parametrize('resonance', [False, True], ids=['cutoff', 'both-resonances'])
+@pytest.mark.parametrize('destination', ['cutoff', 'both-resonances', 'equalizer'])
 def test_filter_depth_cc_steps_preserve_shared_pitch_volume_and_filter_state(
-    resonance: bool,
+    destination: str,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
-        pytest.skip('Numbered cutoff LFO depth requires the pinned sfizz probe')
+        pytest.skip('Numbered filter LFO depth requires the pinned sfizz probe')
     _, _, _, output = reference_paths
-    folder = output / (
-        'numbered-resonance-depth-step' if resonance else 'numbered-cutoff-depth-step'
-    )
+    folder = output / f'numbered-depth-step-{destination}'
     folder.mkdir()
     rate = harness.RATE
     source = np.zeros((rate, 2))
@@ -356,17 +354,20 @@ def test_filter_depth_cc_steps_preserve_shared_pitch_volume_and_filter_state(
         f'{middle} c 23 64\n{end} c 23 127\n'
     )
 
-    region = (
-        '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
-        'fil_type=lpf_2p '
-    )
-    if resonance:
-        region += 'cutoff=2000 fil2_type=lpf_2p cutoff2=4500 '
+    region = '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
+    if destination == 'both-resonances':
+        region += 'fil_type=lpf_2p cutoff=2000 fil2_type=lpf_2p cutoff2=4500 '
         filter_depths = (
             'resonance=18 resonance2=12 '
             'lfo1_resonance1_oncc23=12 lfo1_resonance2_oncc23=6'
         )
+    elif destination == 'equalizer':
+        filter_depths = (
+            'eq1_freq=2200 eq1_gain=8 eq1_bw=0.5 lfo1_eq1freq=-120 '
+            'lfo1_eq1freq_oncc23=240 lfo1_eq1gain_oncc23=-6 lfo1_eq1bw_oncc23=0.125'
+        )
     else:
+        region += 'fil_type=lpf_2p '
         filter_depths = 'cutoff=2000 lfo1_cutoff=-1200 lfo1_cutoff_oncc23=2400'
     depths = f'lfo1_wave=6 lfo1_pitch_oncc21=-1200 lfo1_volume_oncc22=6 {filter_depths}'
 
@@ -386,11 +387,18 @@ def test_filter_depth_cc_steps_preserve_shared_pitch_volume_and_filter_state(
     # Wave 6 holds at -1. Pitch and volume stay fixed throughout the filter steps.
     windows = [slice(t + 768, t + 1518) for t in (onset, middle, end)]
     for (_, cc), window in zip(steps, windows, strict=True):
-        held = (
-            f'resonance={18 - 12 * cc / 127:.15g} resonance2={12 - 6 * cc / 127:.15g}'
-            if resonance
-            else f'cutoff={2000 * 2 ** (1 - 2 * cc / 127):.15g}'
-        )
+        if destination == 'both-resonances':
+            held = (
+                f'resonance={18 - 12 * cc / 127:.15g} '
+                f'resonance2={12 - 6 * cc / 127:.15g}'
+            )
+        elif destination == 'equalizer':
+            held = (
+                f'eq1_freq={2320 - 240 * cc / 127:.15g} '
+                f'eq1_gain={8 + 6 * cc / 127:.15g} eq1_bw={0.5 - 0.125 * cc / 127:.15g}'
+            )
+        else:
+            held = f'cutoff={2000 * 2 ** (1 - 2 * cc / 127):.15g}'
         static = reference_render(f'static-{cc}', f'{held} transpose=12 volume=-6')
         assert np.max(np.abs(static[window])) > 100 * harness.PCM_ERROR
         np.testing.assert_allclose(
@@ -399,37 +407,62 @@ def test_filter_depth_cc_steps_preserve_shared_pitch_volume_and_filter_state(
 
     instrument = folder / 'portable.sfz'
     instrument.write_text(f'{region}{depths}\n')
-    result = read(
-        instrument,
-        filter_response='sfizz_rbj',
-        filter_lfo_response='sfizz_waveforms',
-        pitch_lfo_response='sfizz_waveforms',
-        amplitude_lfo_response='sfizz_waveforms',
-        lfo_depth_response='portable_step',
-        midi_binding=SfzMidiBindingRequest(
-            instrument=ScoreReference(path='instrument.toml'),
-            part='main',
-            repeated_key_release='oldest',
-        ),
+    midi_binding = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
     )
+
+    def import_profile(path: Path) -> SfzCompileResult:
+        return read(
+            path,
+            filter_response='sfizz_rbj',
+            filter_lfo_response='sfizz_waveforms',
+            eq_response='sfizz_rbj',
+            eq_lfo_response='sfizz_waveforms',
+            pitch_lfo_response='sfizz_waveforms',
+            amplitude_lfo_response='sfizz_waveforms',
+            lfo_depth_response='portable_step',
+            midi_binding=midi_binding,
+        )
+
+    result = import_profile(instrument)
     assert result.complete and result.instrument and result.binding, (
         result.unimplemented
     )
     document = result.instrument
     slot = document.body.slots[0]
     assert list(slot.envelfos) == ['numbered-lfo-1']
+    filter_targets = {
+        'cutoff': {'cutoff_hz'},
+        'both-resonances': {'q'},
+        'equalizer': {'frequency_hz', 'gain_db', 'bandwidth_octaves'},
+    }
     assert {
         r.target.parameter
         for r in slot.modulation.routes
         if r.source == 'numbered-lfo-1'
-    } == {'tuning_cents', 'amplitude', 'q' if resonance else 'cutoff_hz'}
-    if resonance:
+    } == {'tuning_cents', 'amplitude'} | filter_targets[destination]
+    if destination != 'cutoff':
         exported = write(
             document, midi_binding=result.binding, lfo_depth_response='portable_step'
         )
         assert exported.complete, exported.unimplemented
-        assert 'lfo1_resonance_oncc23=12' in exported.contents
-        assert 'lfo1_resonance2_oncc23=6' in exported.contents
+        expected = (
+            {'lfo1_resonance_oncc23=12', 'lfo1_resonance2_oncc23=6'}
+            if destination == 'both-resonances'
+            else {
+                'lfo1_eq1freq_oncc23=240',
+                'lfo1_eq1gain_oncc23=-6',
+                'lfo1_eq1bw_oncc23=0.125',
+            }
+        )
+        assert expected <= set(exported.contents.splitlines())
+        canonical = folder / 'canonical.sfz'
+        canonical.write_text(exported.contents)
+        restored = import_profile(canonical)
+        assert restored.complete and restored.instrument, restored.unimplemented
+        assert restored.instrument.body.slots[0].modulation == slot.modulation
     converter = MidiConverter(
         source='keys', binding=result.binding, instrument=document
     )
@@ -480,7 +513,7 @@ def test_filter_depth_cc_steps_preserve_shared_pitch_volume_and_filter_state(
                 reference[window],
                 rtol=0,
                 # The cascade needs twice the usual allowance across renderers.
-                atol=(2 if resonance else 1) * harness.PCM_ERROR,
+                atol=(2 if destination == 'both-resonances' else 1) * harness.PCM_ERROR,
             )
         soundfile.write(folder / f'{backend}.wav', audio, rate, subtype='FLOAT')
         compared.append(audio)

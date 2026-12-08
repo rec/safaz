@@ -96,6 +96,7 @@ from .modulators import (
     legacy_lfo_depth_route,
     lfo_rate_controls,
     lfo_rate_modulation,
+    numbered_eq_route,
     numbered_lfo_route,
     numbered_lfos,
     numbered_pan_route,
@@ -1686,27 +1687,11 @@ def _slot(
         for option, (declaration, depth) in depths.items():
             if option not in NUMBERED_EQ_FIELDS:
                 continue
-            index, field = NUMBERED_EQ_FIELDS[option]
-            parameter, unit, _, _ = EQ_FIELDS[field]
             source = f'numbered-lfo-{number}'
-            amount = depth * extent
+            if live := numbered_depths.get(f'{source}-{option}'):
+                depth = live[0]
             eq_modulators.append(
-                (
-                    declaration,
-                    modulation.Route(
-                        name=f'{source}-{option}',
-                        source=source,
-                        target=modulation.Target(
-                            name=f'eq-sfz-eq-{index}', parameter=parameter
-                        ),
-                        operation=modulation.Operation.add,
-                        unit=unit,
-                        points=[
-                            modulation.Point(input=-extent, amount=-amount),
-                            modulation.Point(input=extent, amount=amount),
-                        ],
-                    ),
-                )
+                (declaration, numbered_eq_route(source, option, depth, extent))
             )
     flex_amplitude, flex_bodies, flex_routes = flex_envelopes(
         region.opcodes,
@@ -1839,6 +1824,13 @@ def _slot(
             bindings.append(processing.EventBinding(name='velocity', kind='velocity'))
         parameters.extend(equalizer_parameters)
         routes.extend(eq_routes)
+        for carrier in eq_routes:
+            if live := numbered_depths.get(carrier.name):
+                _, definition, control_bindings = live
+                parameters.extend(definition.parameters)
+                sources.extend(definition.sources)
+                routes.extend(definition.routes)
+                bindings.extend(control_bindings)
     eq_sources = {r.source for r in eq_routes}
     velocity_times = (
         _velocity_envelope_times(values, slot_envelope)

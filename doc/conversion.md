@@ -645,6 +645,13 @@ its phase, subwaves, delay, and fade, when it also drives another supported
 destination. The same signed depth limits and combined DSP bounds apply.
 Export writes the numbered LFO once with every representable depth.
 
+With `lfo_depth_response="portable_step"`, the plain `_onccK` form of each
+numbered EQ depth adds the normalized CC value times the authored amount.
+Each destination has its own depth, with zero as the default. The profile
+uses a single centered wave with no delay or fade. CC events change the
+depth at their event frame and preserve oscillator phase. The importer
+checks the combined EQ bounds, including the bandwidth of the moving band.
+
 Pinned sfizz's within-block coefficient smoothing and native pre-amplitude
 EQ remain outside the qualified profile.
 

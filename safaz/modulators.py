@@ -47,7 +47,7 @@ CcCrossfadeResponse = Literal['diagnose', 'portable_ramp', 'sfizz_endpoints']
 EqLfoResponse = Literal['diagnose', 'sfizz_waveforms', 'portable_seeded']
 LfoRateResponse = Literal['diagnose', 'portable_step']
 LfoDepthResponse = Literal['diagnose', 'portable_step']
-NumberedDepthField = Literal[
+NUMBERED_DEPTH_FIELDS = (
     'pitch',
     'volume',
     'amplitude',
@@ -56,7 +56,8 @@ NumberedDepthField = Literal[
     'cutoff2',
     'resonance',
     'resonance2',
-]
+    *NUMBERED_EQ_FIELDS,
+)
 LfoBeatResponse = Literal['diagnose', 'portable_transport']
 LfoRateControls = dict[str, list[tuple[LfoControlInput, ParsedOpcode, float]]]
 LfoDepthModulation = tuple[float, modulation.Modulation, list[ControlBinding]]
@@ -144,16 +145,7 @@ def numbered_lfos(
                 parameter_control := lfo_parameter_control(declaration.opcode)
             ):
                 _, field, kind, controller = parameter_control
-                if field in (
-                    'pitch',
-                    'volume',
-                    'amplitude',
-                    'pan',
-                    'cutoff',
-                    'cutoff2',
-                    'resonance',
-                    'resonance2',
-                ):
+                if field in NUMBERED_DEPTH_FIELDS:
                     groups.setdefault(number, {})
                     controller_groups.setdefault((number, field), {})[
                         controller, kind
@@ -365,16 +357,7 @@ def numbered_lfos(
                 'Signed SFZ numbered amplitude requires one untimed wave 0 triangle',
             )
             del depths['amplitude']
-        for field in (
-            'pitch',
-            'volume',
-            'amplitude',
-            'pan',
-            'cutoff',
-            'cutoff2',
-            'resonance',
-            'resonance2',
-        ):
+        for field in NUMBERED_DEPTH_FIELDS:
             if field not in depths or not (
                 controls := admitted.pop((number, field), [])
             ):
@@ -561,6 +544,25 @@ def numbered_pan_route(
         target=target,
         operation=modulation.Operation.add,
         unit=modulation.Unit.normalized,
+        points=[
+            modulation.Point(input=-extent, amount=-amount),
+            modulation.Point(input=extent, amount=amount),
+        ],
+    )
+
+
+def numbered_eq_route(
+    source: str, option: str, depth: float, extent: float = 1.0
+) -> modulation.Route:
+    index, field = NUMBERED_EQ_FIELDS[option]
+    parameter, unit, _, _ = EQ_FIELDS[field]
+    amount = depth * extent
+    return modulation.Route(
+        name=f'{source}-{option}',
+        source=source,
+        target=modulation.Target(name=f'eq-sfz-eq-{index}', parameter=parameter),
+        operation=modulation.Operation.add,
+        unit=unit,
         points=[
             modulation.Point(input=-extent, amount=-amount),
             modulation.Point(input=extent, amount=amount),
@@ -937,6 +939,10 @@ def _numbered_depth_controls(
 
 
 def numbered_lfo_depth_bounds(field: str) -> tuple[int, int]:
+    if field in NUMBERED_EQ_FIELDS:
+        _, name = NUMBERED_EQ_FIELDS[field]
+        limit = EQ_FIELDS[name][2]
+        return -limit, limit
     if field == 'volume':
         return -144, 48
     if field == 'pan':
@@ -948,7 +954,7 @@ def numbered_lfo_depth_bounds(field: str) -> tuple[int, int]:
     return -12000, 12000
 
 
-def numbered_lfo_depth_limit(field: NumberedDepthField) -> float:
+def numbered_lfo_depth_limit(field: str) -> float:
     if field == 'amplitude':
         return NUMBERED_AMPLITUDE_DEPTH_SCALE_LIMIT
     if field in ('volume', 'resonance', 'resonance2'):
@@ -957,7 +963,7 @@ def numbered_lfo_depth_limit(field: NumberedDepthField) -> float:
 
 
 def numbered_lfo_depth_scale(
-    field: NumberedDepthField,
+    field: str,
     base: float,
     amounts: list[float],
 ) -> float | None:
@@ -974,12 +980,13 @@ def numbered_lfo_depth_scale(
         return None
     fraction, exponent = frexp(extent)
     # A positive binary power preserves signed amounts through normalization.
-    return 2.0 ** max(0, exponent - (fraction == 0.5))
+    power = exponent - (fraction == 0.5)
+    return 2.0 ** (power if field in NUMBERED_EQ_FIELDS else max(0, power))
 
 
 def _numbered_depth_modulation(
     name: str,
-    field: NumberedDepthField,
+    field: str,
     body: envelfo.LFO | envelfo.Patch,
     base: float,
     admitted: list[tuple[LfoControlInput, ParsedOpcode, float]],

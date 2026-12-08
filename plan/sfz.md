@@ -242,9 +242,12 @@ need separate rules for the effective end when the voice exits the loop.
   now import and export for both filters within the verified Q bounds.
   The cascaded fixture matches pinned sfizz's held output within twice
   the standard PCM error allowance. It verifies independent depth on
-  the shared oscillator and snapshot replay. Legacy sign crossings,
-  controller depths for numbered EQ, CC curves, and player-specific step
-  timing remain open.
+  the shared oscillator and snapshot replay. Plain numbered EQ depth CCs
+  now import and export for frequency, gain, and bandwidth. The shared
+  oscillator fixture verifies held values against pinned sfizz, including
+  a fractional bandwidth depth, resumed playback, and native live audio.
+  Legacy sign crossings, CC curves, and player-specific step timing remain
+  open.
   Up to eight deterministic subwaves combine with per-wave frequency ratios,
   output scales and offsets before the shared delay and fade. A pinned sfizz
   fixture checks a static sum above unity against both enge backends. A second
@@ -377,7 +380,7 @@ need separate rules for the effective end when the voice exits the loop.
   power-curve directions. Release begins from the last emitted attack level.
   Moving EQ with those curves matches pinned RMS windows for release before
   sustain and from the held stage. Both offline backends retain state after
-  restore. Controller-driven depths and stages for EQ remain open. Pinned sfizz
+  restore. Controller-driven EQ envelope depths and stages remain open. Pinned sfizz
   advances its single-precision stage position before lookup, so exact
   render timing needs its own policy. Fixed linear EQ
   envelopes already capture the current level at voice release. enge

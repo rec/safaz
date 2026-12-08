@@ -26,6 +26,7 @@ Numbered `lfoN_pitch` and `lfoN_volume` routes use the same explicit waveform ch
 The same profile maps independent numbered `lfoN_pitch_onccX`, `lfoN_volume_onccX`, and `lfoN_pan_onccX` depths on a shared zero-centered single wave, including an omitted base and changes crossing zero.
 Plain `lfoN_amplitude_onccX` depths multiply the authored base on an untimed wave 0 triangle. A zero factor or omitted base silences the route.
 Plain `lfoN_resonance_onccX` and `lfoN_resonance2_onccX` add depth independently on both filters within the verified Q range.
+Plain `lfoN_eqXfreq_onccN`, `lfoN_eqXgain_onccN`, and `lfoN_eqXbw_onccN` add independent depths within the verified EQ bounds.
 
 `lfo_beat_response="portable_transport"` maps fixed positive `lfoN_beats` periods for numbered pitch, volume, pan, filter cutoff, resonance, and EQ frequency, gain and bandwidth on an untimed triangle or pulse wave with the corresponding waveform profiles. A host tempo map supplies playing phase. `lfoN_freq` supplies the per-voice Hz fallback while stopped and defaults to zero.
 
