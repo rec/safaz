@@ -88,7 +88,8 @@ phase, stage entry, sampled duration and target, and the previous level
 across snapshots. safaz imports and exports those envelopes under
 `portable_dynamic`. The SFZ render fixture verifies that an off-grid stage
 entry keeps the voice refresh grid, a held sustain target follows CC changes,
-and release timing stays stable across snapshot restore. Exact pinned sfizz
+and release timing stays stable across snapshot restore. The full enge
+allocation-audited run passed 3,844 tests with 29 skipped. Exact pinned sfizz
 playback still requires a callback schedule and uses sfizz's first-sample
 interpolation convention.
 
@@ -118,11 +119,14 @@ position, and the stage's binary32 elapsed time and last emitted level
 when replaying from a snapshot inside that callback. Offline processing
 and snapshot boundaries must preserve the declared callbacks. The exact
 profile still needs runtime support and end-to-end comparisons with pinned
-sfizz. enveLFO `0de3dc5` provides the Rust evaluator and callback CC lookup.
-Its tests cover both callback sizes, last-value fallback, same-offset
-replacement, snapshot replay with the same callback inputs, and release
-on a refresh boundary. The Python evaluator, authored mode, enge callback
-input plumbing, and safaz import and export remain open.
+sfizz. enveLFO `0de3dc5` and `6919277` provide the Rust and Python
+evaluators and callback CC lookup. Their tests cover both callback sizes,
+last-value fallback, same-offset replacement, snapshot replay with the same
+callback inputs, and release on a refresh boundary. uFor `2661995` declares
+the mode as `stage_control_timing = "callback"`, for fixed and dynamic
+stage controls. enge still needs to pass callback boundaries, queued controls,
+and their binding order to amplitude and named modulation envelopes.
+safaz import and export for the callback profile remain open.
 
 ## Additional work beyond the prompt
 
