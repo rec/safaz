@@ -1,5 +1,5 @@
 #include "sfizz.h"
-#include <array>
+#include <algorithm>
 #include <charconv>
 #include <cstring>
 #include <fstream>
@@ -7,25 +7,34 @@
 #include <memory>
 #include <vector>
 
+static bool readInteger(const char* text, int& value)
+{
+    const auto end = text + std::strlen(text);
+    const auto parsed = std::from_chars(text, end, value);
+    return parsed.ec == std::errc{} && parsed.ptr == end;
+}
+
 int main(int argc, char** argv)
 {
-    if (argc != 4 && argc != 5) {
-        std::cerr << "usage: midi_pressure_probe instrument.sfz events.txt output.f32 [channels]\n";
+    if (argc < 4 || argc > 6) {
+        std::cerr << "usage: midi_pressure_probe instrument.sfz events.txt output.f32 [channels [block-frames]]\n";
         return 1;
     }
     int channelCount = 2;
-    if (argc == 5) {
-        const auto end = argv[4] + std::strlen(argv[4]);
-        const auto parsed = std::from_chars(argv[4], end, channelCount);
-        if (parsed.ec != std::errc{} || parsed.ptr != end || channelCount < 2
+    if (argc >= 5) {
+        if (!readInteger(argv[4], channelCount) || channelCount < 2
             || channelCount > 32 || channelCount % 2 != 0) {
             std::cerr << "channels must be an even integer from 2 to 32\n";
             return 1;
         }
     }
-    constexpr int blockSize = 256;
     constexpr int rate = 48000;
     constexpr int duration = rate * 2;
+    int blockSize = 256;
+    if (argc == 6 && (!readInteger(argv[5], blockSize) || blockSize <= 0 || blockSize > duration)) {
+        std::cerr << "block-frames must be a positive integer no greater than the render duration\n";
+        return 1;
+    }
     std::ifstream events(argv[2]);
     std::ofstream output(argv[3], std::ios::binary);
     std::unique_ptr<sfizz_synth_t, decltype(&sfizz_free)> owner(sfizz_create_synth(), sfizz_free);
@@ -49,13 +58,14 @@ int main(int argc, char** argv)
         return type == 'B' ? bool(events >> beat) : bool(events >> second);
     };
     bool pending = readEvent();
-    std::vector<std::array<float, blockSize>> planar(channelCount);
+    std::vector<std::vector<float>> planar(channelCount, std::vector<float>(blockSize));
     std::vector<float*> channels(channelCount);
     for (int channel = 0; channel < channelCount; ++channel)
         channels[channel] = planar[channel].data();
     std::vector<float> interleaved(channelCount * blockSize);
     for (int start = 0; start < duration; start += blockSize) {
-        while (pending && frame < start + blockSize) {
+        const int frames = std::min(blockSize, duration - start);
+        while (pending && frame < start + frames) {
             if (frame < start)
                 return 1;
             const int offset = frame - start;
@@ -72,13 +82,13 @@ int main(int argc, char** argv)
             }
             pending = readEvent();
         }
-        sfizz_render_block(synth, channels.data(), channelCount, blockSize);
-        for (int i = 0; i < blockSize; ++i) {
+        sfizz_render_block(synth, channels.data(), channelCount, frames);
+        for (int i = 0; i < frames; ++i) {
             for (int channel = 0; channel < channelCount; ++channel)
                 interleaved[channelCount * i + channel] = planar[channel][i];
         }
         output.write(reinterpret_cast<const char*>(interleaved.data()),
-            interleaved.size() * sizeof(float));
+            channelCount * frames * sizeof(float));
     }
     return !output || !events.eof() || pending;
 }

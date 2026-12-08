@@ -13,7 +13,8 @@ spans uFor, enveLFO, enge and safaz. See [the design](../doc/filter-envelope-des
 
 ## Remaining feature priorities
 
-1. Define the callback schedule for exact pinned envelope capture and refresh.
+1. Implement exact pinned envelope capture and refresh using the host
+   callback boundaries and the complete CC event list for each callback.
    Qualify pinned timing for envelope-depth CC interpolation and smoothing.
 2. Scope live aftertouch modulation, additional LFO and CC destinations, and
    live modifiers. Player-specific gain smoothing and within-block

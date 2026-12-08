@@ -91,6 +91,9 @@ used by enge, and all three WAVs.
 
 The dry output routing and beat LFO fixtures use the probe's optional final
 channel count argument. The three-argument invocation renders two channels.
+To test envelope callback timing, supply a block size after the channel count.
+The default is 256 frames. The last callback is shortened when needed to
+preserve the two-second render length.
 For transport events, the probe accepts `frame T bpm 0` for tempo,
 `frame B bar beat` for host position, and `frame S playing 0` for playback
 state (`0` or `1`). Host position accepts a fractional beat within the bar.

@@ -115,6 +115,105 @@ def test_sfizz_flexible_stage_entry_reads_the_callback_start_control(
         )
 
 
+@pytest.mark.parametrize(('block_size', 'refresh'), [(256, 1552), (257, 1558)])
+def test_sfizz_dynamic_stage_refresh_restarts_at_actual_callback_boundaries(
+    block_size: int,
+    refresh: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    onset = 512
+    audio = _render(
+        request,
+        reference_paths[3] / f'flex-refresh-block-{block_size}',
+        True,
+        'eg1_time0=0.0625 eg1_level0=0.25 eg1_level0_oncc1=0.5 '
+        'eg1_time1=0 eg1_level1=0.5 eg1_time2=0.03125 eg1_level2=0',
+        [f'{onset} n 60 127', '1544 c 1 127'],
+        block_size=block_size,
+    )
+    frames = np.arange(refresh - 16, refresh + 16)
+    target = np.where(frames < refresh, 0.25, 0.75)
+    expected = target * _stage_times(frames - onset) / 0.0625
+    np.testing.assert_allclose(audio[frames], expected, rtol=0, atol=2e-5)
+
+
+@pytest.mark.parametrize(('block_size', 'sustain'), [(256, 0.5), (257, 0.75)])
+def test_sfizz_fixed_stage_entry_reads_control_from_actual_callback_start(
+    block_size: int,
+    sustain: float,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    audio = _render(
+        request,
+        reference_paths[3] / f'flex-entry-block-{block_size}',
+        False,
+        'eg1_time0=0.01875 eg1_level0=0.25 eg1_time1=0 eg1_level1=0.5 '
+        'eg1_level1_oncc1=0.25 eg1_time2=0.03125 eg1_level2=0',
+        ['512 n 60 127', '1283 c 1 127'],
+        block_size=block_size,
+    )
+    # Stage entry is in [1280,1536) or [1285,1542), respectively.
+    # The same CC is visible at only the latter callback's start.
+    np.testing.assert_allclose(audio[1440:1504], sustain, rtol=0, atol=2e-5)
+
+
+def test_sfizz_dynamic_refresh_reads_the_next_cc_in_the_current_callback(
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    onset = 512
+    audio = _render(
+        request,
+        reference_paths[3] / 'flex-refresh-future-cc',
+        True,
+        'eg1_time0=0.0625 eg1_level0=0.25 eg1_level0_oncc1=0.5 '
+        'eg1_time1=0 eg1_level1=0.5 eg1_time2=0.03125 eg1_level2=0',
+        [f'{onset} n 60 127', '1573 c 1 32', '1573 c 1 64', '1615 c 1 127'],
+    )
+    # The callback starts at 1536. At delay 0 the prior callback's value
+    # is visible. At delays 16 and 32 the next event is at delay 37.
+    # At delay 48 the next event is at delay 79. Equal delays keep the
+    # last submitted event's value.
+    frames = np.arange(1536, 1648)
+    target = np.where(
+        frames < 1552, 0.25, np.where(frames < 1584, 0.25 + 32 / 127, 0.75)
+    )
+    expected = target * _stage_times(frames - onset) / 0.0625
+    np.testing.assert_allclose(audio[frames], expected, rtol=0, atol=2e-5)
+
+
+@pytest.mark.parametrize(('dynamic', 'target'), [(False, 0.25), (True, 0.75)])
+@pytest.mark.parametrize(
+    'cc_frame', [580, 612], ids=['cc-before-onset', 'cc-after-onset']
+)
+def test_sfizz_can_refresh_the_first_stage_before_an_off_grid_note_onset(
+    dynamic: bool,
+    target: float,
+    cc_frame: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    onset = 601
+    audio = _render(
+        request,
+        reference_paths[3] / f'flex-off-grid-onset-{dynamic}-{cc_frame}',
+        dynamic,
+        'eg1_time0=0.0625 eg1_level0=0.25 eg1_level0_oncc1=0.5 '
+        'eg1_time1=0 eg1_level1=0.5 eg1_time2=0.03125 eg1_level2=0',
+        [
+            f'{frame} {event}'
+            for frame, event in sorted([(cc_frame, 'c 1 127'), (onset, 'n 60 127')])
+        ],
+    )
+    np.testing.assert_array_equal(audio[onset - 16 : onset], 0)
+    elapsed = _stage_times(np.arange(32))
+    np.testing.assert_allclose(
+        audio[onset : onset + 32], target * elapsed / 0.0625, rtol=0, atol=2e-5
+    )
+
+
 @pytest.mark.parametrize('phase', ['attack', 'release'])
 @pytest.mark.parametrize('duration', [0.015625, 0], ids=['positive', 'zero'])
 def test_sfizz_dynamic_stage_shortening_selects_the_next_stage_entry_level(
@@ -486,6 +585,8 @@ def _render(
     dynamic: bool,
     stages: str,
     events: list[str],
+    *,
+    block_size: int = 256,
 ) -> np.ndarray:
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
@@ -508,8 +609,12 @@ def _render(
     commands = folder / 'events.txt'
     commands.write_text('\n'.join(events) + '\n')
     raw = folder / 'output.f32'
-    subprocess.run([probe, str(sfz), str(commands), str(raw)], check=True, timeout=120)
+    args = [probe, str(sfz), str(commands), str(raw)]
+    if block_size != 256:
+        args.extend(('2', str(block_size)))
+    subprocess.run(args, check=True, timeout=120)
     rendered = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+    assert rendered.shape == (2 * rate, 2)
     soundfile.write(raw.with_suffix('.wav'), rendered, rate, subtype='FLOAT')
     return rendered[:, 0] / (amplitude * 10 ** (3 / 20) * harness.MASTER_GAIN)
 

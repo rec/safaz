@@ -92,6 +92,34 @@ and release timing stays stable across snapshot restore. Exact pinned sfizz
 playback still requires a callback schedule and uses sfizz's first-sample
 interpolation convention.
 
+### Exact pinned callback timing
+
+The pinned MIDI probe verifies fixed capture and dynamic refresh at block
+sizes 256 and 257. With the same note and CC frames, a stage entered after
+a CC change still captures the prior value if the CC follows the start
+of the same callback.
+Moving the callback start between the CC and the stage entry exposes the
+new value. In the dynamic case, the first refresh after callback start
+moves from frame 1552 to 1558 when the block size changes.
+
+The pinned MIDI lookup retains each control's final value from the previous
+callback at offset zero. An event at offset zero replaces that value.
+At each refresh offset, sfizz reads the first event at or after the offset
+in the current callback, or the final event in that callback if there is
+no such event. Events at the same offset keep the last submitted value.
+A render with two CC changes in one callback confirms that both can affect
+the envelope before their authored frames. A delayed onset fixture also
+confirms that refresh can update the first stage before it emits a sample.
+
+An exact profile must use the declared callback boundaries and the full
+set of ordered CC events in each callback, including those after the
+current sample. Preserve the active callback's inputs, the 16-frame refresh
+position, and the stage's binary32 elapsed time and last emitted level
+when replaying from a snapshot inside that callback. Offline processing
+and snapshot boundaries must preserve the declared callbacks. The exact
+profile still needs runtime support and end-to-end comparisons with pinned
+sfizz.
+
 ## Additional work beyond the prompt
 
 None.
