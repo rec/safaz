@@ -118,7 +118,11 @@ position, and the stage's binary32 elapsed time and last emitted level
 when replaying from a snapshot inside that callback. Offline processing
 and snapshot boundaries must preserve the declared callbacks. The exact
 profile still needs runtime support and end-to-end comparisons with pinned
-sfizz.
+sfizz. enveLFO `0de3dc5` provides the Rust evaluator and callback CC lookup.
+Its tests cover both callback sizes, last-value fallback, same-offset
+replacement, snapshot replay with the same callback inputs, and release
+on a refresh boundary. The Python evaluator, authored mode, enge callback
+input plumbing, and safaz import and export remain open.
 
 ## Additional work beyond the prompt
 
