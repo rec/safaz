@@ -13,9 +13,7 @@ spans uFor, enveLFO, enge and safaz. See [the design](../doc/filter-envelope-des
 
 ## Remaining feature priorities
 
-1. Extend pinned envelope capture and refresh to native live playback using
-   the host callback boundaries and the complete CC event list for each callback.
-   Qualify pinned timing for envelope-depth CC interpolation and smoothing.
+1. Qualify pinned timing for envelope-depth CC interpolation and smoothing.
 2. Scope live aftertouch modulation, additional LFO and CC destinations, and
    live modifiers. Player-specific gain smoothing and within-block
    controller step timing still need verified mappings.
@@ -388,7 +386,7 @@ need separate rules for the effective end when the voice exits the loop.
   `egN_dynamic=1` for bounded stage controls, with a voice-relative
   16-frame refresh grid through sustain and release. `sfizz_callback`
   uses the pinned callback rules for both fixed and dynamic stage controls
-  in the offline backends. See
+  in both offline backends and native live. See
   [the remaining envelope work](filter-envelope.md).
 - **Articulation history and retirement.** The pinned repeated-note fixture
   verifies that `note_polyphony=1` counts matching voices by group and key.

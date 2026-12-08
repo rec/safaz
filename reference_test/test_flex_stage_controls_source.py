@@ -9,6 +9,7 @@ import soundfile
 from enge import sample_instrument
 from enge.live import NativeLiveEngine
 from ufor.events import ControlChange, PerformanceEvent, Release, Trigger
+from ufor.instrument_trace import TraceAction
 from ufor.interface import ScoreReference
 
 from safaz.exporter import write
@@ -139,11 +140,12 @@ def test_sfizz_dynamic_stage_refresh_restarts_at_actual_callback_boundaries(
 
 
 @pytest.mark.parametrize('block_size', [256, 257])
+@pytest.mark.parametrize('backend', ['numpy', 'native', 'live'])
 @pytest.mark.parametrize('dynamic', [False, True], ids=['stage-entry', 'dynamic'])
 @pytest.mark.parametrize('amplitude', [True, False], ids=['replacement', 'named'])
 @pytest.mark.parametrize('shaped', [False, True], ids=['linear', 'sampled-shape'])
 def test_sfizz_callback_profile_matches_pinned_audio_and_restores(
-    backend: Literal['numpy', 'native'],
+    backend: Literal['numpy', 'native', 'live'],
     block_size: int,
     dynamic: bool,
     amplitude: bool,
@@ -214,25 +216,30 @@ def test_sfizz_callback_profile_matches_pinned_audio_and_restores(
     ]
     events.sort(key=lambda e: (e.tick, e.ordinal))
     actions = sample_instrument.prepare_trace(prepared, events, seed=0).actions
-    sampler = sample_instrument.OfflineSampler(
-        prepared, backend, envelope_controller_numbers=numbers
-    )
-    audio = np.empty((rate, 2))
     split = (1283 // block_size) * block_size + 1
-    for start in range(0, rate, block_size):
-        end = min(start + block_size, rate)
-        queued = [a for a in actions if start <= a.tick < end]
-        if start < split < end:
-            audio[start:split] = sampler.advance(queued, start, split, callback_end=end)
-            saved = sample_instrument.SamplerSnapshot.model_validate_json(
-                sampler.snapshot().model_dump_json()
-            )
-            first = sampler.advance([], split, end)
-            sampler.restore(saved)
-            audio[split:end] = sampler.advance([], split, end)
-            np.testing.assert_array_equal(audio[split:end], first)
-        else:
-            audio[start:end] = sampler.advance(queued, start, end, callback_end=end)
+    if backend == 'live':
+        audio = _render_live_callbacks(prepared, actions, numbers, block_size, split)
+    else:
+        sampler = sample_instrument.OfflineSampler(
+            prepared, backend, envelope_controller_numbers=numbers
+        )
+        audio = np.empty((rate, 2))
+        for start in range(0, rate, block_size):
+            end = min(start + block_size, rate)
+            queued = [a for a in actions if start <= a.tick < end]
+            if start < split < end:
+                audio[start:split] = sampler.advance(
+                    queued, start, split, callback_end=end
+                )
+                saved = sample_instrument.SamplerSnapshot.model_validate_json(
+                    sampler.snapshot().model_dump_json()
+                )
+                first = sampler.advance([], split, end)
+                sampler.restore(saved)
+                audio[split:end] = sampler.advance([], split, end)
+                np.testing.assert_array_equal(audio[split:end], first)
+            else:
+                audio[start:end] = sampler.advance(queued, start, end, callback_end=end)
     soundfile.write(folder / f'{backend}.wav', audio, rate, subtype='FLOAT')
     actual = audio[:, 0] / (0.125 * 10 ** (3 / 20))
     expected = reference[:rate]
@@ -262,8 +269,13 @@ def test_sfizz_callback_profile_matches_pinned_audio_and_restores(
             [e for e in events if not isinstance(e, ControlChange)],
             seed=0,
         ).actions
-        native_neutral = sample_instrument.OfflineSampler(neutral_prepared, backend)
-        baseline = native_neutral.advance(neutral_actions, 0, rate)[:, 0]
+        if backend == 'live':
+            baseline = _render_live_callbacks(
+                neutral_prepared, neutral_actions, {}, block_size, None
+            )[:, 0]
+        else:
+            native_neutral = sample_instrument.OfflineSampler(neutral_prepared, backend)
+            baseline = native_neutral.advance(neutral_actions, 0, rate)[:, 0]
         baseline /= 0.125 * 10 ** (3 / 20)
         assert np.all(neutral_ref[onset : release + 3002] > 0)
         assert np.all(baseline[onset : release + 3002] > 0)
@@ -715,6 +727,34 @@ def test_portable_named_stage_controls_share_filter_and_eq_through_release(
                 )
                 reference = np.sqrt(np.mean(pinned[windows, 0] ** 2, axis=1))
                 np.testing.assert_allclose(actual, reference, rtol=0.03, atol=0.0003)
+
+
+def _render_live_callbacks(
+    prepared: sample_instrument.PreparedSampler,
+    actions: list[TraceAction],
+    numbers: dict[str, int],
+    block_size: int,
+    replay: int | None,
+) -> np.ndarray:
+    rate = harness.RATE
+    sampler = sample_instrument.PersistentSampler(
+        prepared, voices=1, envelope_controller_numbers=numbers
+    )
+    live = NativeLiveEngine({'sampler': sampler}, rate)
+    audio = np.empty((rate, 2))
+    for start in range(0, rate, block_size):
+        end = min(start + block_size, rate)
+        queued = {'sampler': [a for a in actions if start <= a.tick < end]}
+        if replay is not None and start < replay < end:
+            saved = live.snapshot()
+            first = np.empty_like(audio[start:end])
+            live.advance_into(queued, [], start, end, first)
+            live.restore(saved)
+            live.advance_into(queued, [], start, end, audio[start:end])
+            np.testing.assert_array_equal(audio[start:end], first)
+        else:
+            live.advance_into(queued, [], start, end, audio[start:end])
+    return audio
 
 
 def _render(

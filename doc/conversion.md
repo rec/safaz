@@ -771,6 +771,10 @@ To restore inside a callback, preserve the sampler snapshot and continue
 with its queued actions. Export uses SFZ envelope declarations.
 Select `sfizz_callback` again on reimport to recover the timing profile.
 
+For native live, supply the same control map to enge's `PersistentSampler`.
+Each call to `NativeLiveEngine.advance_into` defines one callback. A live
+snapshot preserves the envelope and carried controls at callback boundaries.
+
 Combined amplitude replacement and modulation on one stage-controlled
 envelope, and stage bindings outside ordinary 7-bit CCs, retain diagnostics.
 

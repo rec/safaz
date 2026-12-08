@@ -117,9 +117,8 @@ set of ordered CC events in each callback, including those after the
 current sample. Preserve the active callback's inputs, the 16-frame refresh
 position, and the stage's binary32 elapsed time and last emitted level
 when replaying from a snapshot inside that callback. Offline processing
-and snapshot boundaries must preserve the declared callbacks. The exact
-profile still needs native live runtime support. enveLFO `0de3dc5` and
-`6919277` provide the Rust and Python
+and snapshot boundaries must preserve the declared callbacks.
+enveLFO `0de3dc5` and `6919277` provide the Rust and Python
 evaluators and callback CC lookup. Their tests cover both callback sizes,
 last-value fallback, same-offset replacement, snapshot replay with the same
 callback inputs, and release on a refresh boundary. uFor `2661995` declares
@@ -128,13 +127,14 @@ stage controls. enge `20f9024` passes callback boundaries, queued actions,
 and MIDI controller numbers to amplitude and named modulation envelopes in
 both offline backends. Tests restore a snapshot taken before a queued CC
 inside 256- and 257-frame callbacks and reproduce the unsplit output.
-safaz imports and exports those envelopes under `sfizz_callback`. Both
-offline backends match the pinned renderer for fixed and dynamic capture,
-linear and sampled shapes, amplitude replacement, and named envelope
-modulation at both callback sizes. The named comparisons use neutral
-renders to isolate the envelope through release. Snapshots taken before a
-queued CC replay the same samples. Native live integration and direct
-pinned comparisons on that path remain open.
+safaz imports and exports those envelopes under `sfizz_callback`. enge
+`a80d161` reads each native live callback's queued CC actions while leaving
+other action timing intact. Both offline backends and native live match the
+pinned renderer for fixed and dynamic capture, linear and sampled shapes,
+amplitude replacement, and named envelope modulation at both callback
+sizes. The named comparisons use neutral renders to isolate the envelope
+through release. Offline snapshots replay inside callbacks. Native live
+snapshots replay at callback boundaries. Both preserve the same samples.
 
 ## Additional work beyond the prompt
 
