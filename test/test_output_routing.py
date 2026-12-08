@@ -98,11 +98,11 @@ def test_canonical_stereo_retains_its_spatial_parameter() -> None:
 
 
 @pytest.mark.parametrize('spatial', ['width=50', 'position=25'])
-def test_stereo_pairs_diagnose_incompatible_pan_cc_and_effect_sends(
+def test_stereo_pairs_diagnose_effect_sends_with_live_spatial_controls(
     spatial: str,
 ) -> None:
     compiled = _compile(
-        f'<region> sample=sample.wav output=1 {spatial} pan_oncc1=20 '
+        f'<region> sample=sample.wav output=1 amp_veltrack=0 {spatial} pan_oncc1=20 '
         'lfo1_freq=8 lfo1_pan=10 effect1=50',
         sample_channels=2,
         midi_binding=MIDI,
@@ -112,72 +112,94 @@ def test_stereo_pairs_diagnose_incompatible_pan_cc_and_effect_sends(
         i.location.opcode
         for i in compiled.unimplemented
         if isinstance(i.location, SfzLocation)
-    } == {'effect1', 'pan_oncc1', 'lfo1_pan'}
-    assert all(
-        r.target.parameter not in ('pan', 'stereo_balance')
-        for r in compiled.instrument.body.slots[0].modulation.routes
-    )
+    } == {'effect1'}
+    assert {
+        r.target.parameter for r in compiled.instrument.body.slots[0].modulation.routes
+    } == {'stereo_balance'}
 
 
-@pytest.mark.parametrize(
-    ('channels', 'spatial', 'reason'),
-    [
-        (1, '', 'requires stereo'),
-        (2, 'width=50', 'identity width'),
-        (2, 'pan=-25', 'centered input pan'),
-        (2, 'pan_oncc2=20', 'cannot combine with live input pan'),
-        (2, 'lfo1_freq=8 lfo1_pan=10', 'cannot combine with live input pan'),
-    ],
-)
-def test_position_cc_reports_unrepresentable_stereo_stages(
-    channels: int, spatial: str, reason: str
-) -> None:
+@pytest.mark.parametrize('target', ['position', 'width'])
+def test_stereo_only_cc_reports_mono_source(target: str) -> None:
+    opcode = f'{target}_oncc1'
     compiled = _compile(
-        f'<region> sample=sample.wav output=1 {spatial} position_oncc1=30',
-        sample_channels=channels,
-        midi_binding=MIDI,
-    )
-    assert compiled.instrument and not compiled.complete
-    assert any(
-        isinstance(i.location, SfzLocation)
-        and i.location.opcode == 'position_oncc1'
-        and reason in i.reason
-        for i in compiled.unimplemented
-    )
-    slot = compiled.instrument.body.slots[0]
-    assert all(not r.source.startswith('position-cc-') for r in slot.modulation.routes)
-    if spatial == 'pan_oncc2=20':
-        assert any(r.source == 'pan-cc-2' for r in slot.modulation.routes)
-
-
-@pytest.mark.parametrize(
-    ('generator', 'opcode'),
-    [
-        ('lfo1_freq=8 lfo1_position=30 lfo1_pan=10', 'lfo1_position'),
-        (
-            'eg1_time0=0 eg1_level0=1 eg1_time1=0.0625 eg1_level1=0 eg1_position=30',
-            'eg1_position',
-        ),
-    ],
-)
-def test_position_generators_cannot_share_the_input_pan_stage(
-    generator: str, opcode: str
-) -> None:
-    compiled = _compile(
-        f'<region> sample=sample.wav output=1 pan_oncc1=20 {generator}',
-        sample_channels=2,
+        f'<region> sample=sample.wav output=1 amp_veltrack=0 {opcode}=30',
         midi_binding=MIDI,
     )
     assert compiled.instrument and not compiled.complete
     assert any(
         isinstance(i.location, SfzLocation)
         and i.location.opcode == opcode
-        and 'cannot combine with live input pan' in i.reason
+        and 'source layout' in i.reason
         for i in compiled.unimplemented
     )
     slot = compiled.instrument.body.slots[0]
-    assert any(r.source == 'pan-cc-1' for r in slot.modulation.routes)
-    assert all(not r.name.endswith('-position') for r in slot.modulation.routes)
+    assert slot.modulation.routes == []
+
+
+@pytest.mark.parametrize(
+    'generator',
+    [
+        'lfo1_freq=8 lfo1_position=30 lfo1_width=40 lfo1_pan=10',
+        'eg1_time0=0 eg1_level0=1 eg1_time1=0.0625 eg1_level1=0 '
+        'eg1_position=30 eg1_width=40 eg1_pan=10',
+    ],
+)
+def test_shared_spatial_generator_round_trips_all_three_stages(generator: str) -> None:
+    compiled = _compile(
+        '<region> sample=sample.wav output=1 amp_veltrack=0 '
+        'pan=-25 width=50 position=30 '
+        f'pan_oncc1=20 width_oncc2=30 position_oncc3=-40 {generator}',
+        sample_channels=2,
+        midi_binding=MIDI,
+    )
+    assert compiled.complete and compiled.instrument and compiled.binding, (
+        compiled.unimplemented
+    )
+    slot = compiled.instrument.body.slots[0]
+    assert {p.target.parameter: p.default for p in slot.modulation.parameters} == {
+        'stereo_balance': -0.25,
+        'stereo_width': 0.5,
+        'stereo_position': 0.3,
+    }
+    assert len(slot.modulation.routes) == 6
+    written = exporter.write(
+        compiled.instrument,
+        output_response='stereo_pairs',
+        midi_binding=compiled.binding,
+    )
+    assert written.complete, written.unimplemented
+    recovered = _compile(written.contents, midi_binding=MIDI, sample_channels=2)
+    assert recovered.complete and recovered.instrument and recovered.binding, (
+        recovered.unimplemented
+    )
+    assert recovered.instrument.body == compiled.instrument.body
+    assert recovered.binding.body == compiled.binding.body
+
+
+def test_legacy_output_position_exports_as_position() -> None:
+    compiled = _compile(
+        '<region> sample=sample.wav output=1 amp_veltrack=0 '
+        'position=-25 position_oncc1=40',
+        sample_channels=2,
+        midi_binding=MIDI,
+    )
+    assert compiled.complete and compiled.instrument and compiled.binding
+    score = compiled.instrument.model_dump(mode='json')
+    (slot,) = score['body']['slots']
+    slot['processing']['stereo_balance'] = slot['processing'].pop('stereo_position')
+    for collection in ('parameters', 'routes'):
+        (entry,) = slot['modulation'][collection]
+        entry['target']['parameter'] = 'stereo_balance'
+    legacy = type(compiled.instrument).model_validate(score)
+    written = exporter.write(
+        legacy, output_response='stereo_pairs', midi_binding=compiled.binding
+    )
+    assert written.complete, written.unimplemented
+    assert 'position=-25\n' in written.contents
+    assert 'position_oncc1=40\n' in written.contents
+    recovered = _compile(written.contents, midi_binding=MIDI, sample_channels=2)
+    assert recovered.complete and recovered.instrument
+    assert recovered.instrument.body == compiled.instrument.body
 
 
 @pytest.mark.parametrize('output', [0, 1], ids=['main', 'auxiliary'])

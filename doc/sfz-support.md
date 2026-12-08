@@ -35,8 +35,8 @@ Export with the MIDI binding preserves the verified bend curve.
 `pitch_cc_response="portable_ramp"` accepts `pitch_onccN` with the shared MIDI binding, predefined curves 0–6, and integer smoothing times in milliseconds. It also resolves sparse `<curve>` tables for pitch CCs. Positive depths support CC steps through a held-value lookup table.
 `volume_cc_response="portable_ramp"` maps `volume_onccN` to dB gain with the same curves and portable controller ramp.
 `amplitude_cc_response="portable_ramp"` maps sfizz linear amplitude CCs with nonnegative gains, including explicit zero depth.
-`pan_cc_response="portable_ramp"` maps pan CCs to mono pan or stereo balance. Position CCs use stereo output position with identity width and fixed, centered input pan. Both controls saturate the summed position at the pan endpoints.
-`pan_lfo_response="sfizz_waveforms"` maps numbered pan LFOs to the same targets and checks their combined range with pan CCs. Numbered pan and position LFOs and fixed pan and position envelopes can use a selected stereo pair under the same layout constraints.
+`pan_cc_response="portable_ramp"` maps pan CCs to mono pan or stereo input balance. Stereo width and output position CCs use independent stages. Each stage saturates its summed value at the endpoints.
+`pan_lfo_response="sfizz_waveforms"` maps numbered LFOs to those same stages. Fixed linear envelopes can also drive each stage. The generators can share a waveform or envelope across destinations.
 `filter_cc_response="portable_ramp"` maps live CCs to cutoff and Q on both supported filters, subject to the combined modulation bounds.
 `filter_pressure_response="portable_step"` maps the sfizz opcodes `cutoff_chanaft` and `cutoff2_chanaft` with event-timed steps and verified sfizz held values.
 `cutoff_polyaft` and `cutoff2_polyaft` use per-key pressure through the same profile.
@@ -55,8 +55,8 @@ Static stereo `width` and `position` use the mathematical sfizz pan law. Input p
 
 Plain `pitch_oncc129`, `volume_oncc129`, `amplitude_oncc129`, and `pan_oncc129` use the shared MIDI channel pressure binding with their existing portable ramp profiles. With `direct_key_pressure_response="portable_step"`, the equivalent plain CC130 opcodes follow timed MIDI key pressure for each note-on voice and its release tail. The same choice enables export. Pinned sfizz can share one key’s value across a render block, so the default diagnoses CC130.
 
-`output_response="stereo_pairs"` imports and exports dry mono and stereo regions over the caller’s ordered stereo pairs. Static pan, width and position are represented by routes to the selected pair.
-With `pan_cc_response="portable_ramp"`, mono pan CCs and stereo balance CCs act within the selected pair. Stereo balance requires identity width and zero output position.
+`output_response="stereo_pairs"` imports and exports dry mono and stereo regions over the caller’s ordered stereo pairs. Static pan, width and position can be represented by routes to the selected pair.
+With `pan_cc_response="portable_ramp"`, mono pan and all three independent stereo stages can be modulated within the selected pair.
 `output_response="sfizz_static_buses"` adds parallel buses `fx1` through `fx256` per pair with ordered static `type=gain` and `type=width` stages, inherited `effectN` sends and independent `directtomain`, `fxNtomain` and `fxNtomix` gains.
 
 `variation_response="portable_seeded"` accepts bounded random gain, pitch, offset and delay in ordinary note-on regions. It preserves the variation ranges using independent, deterministic native draws. Export with the same profile preserves representable distributions. Unsafe offsets, ambiguous delays and seed portability retain diagnostics.
@@ -230,7 +230,7 @@ With `pan_cc_response="portable_ramp"`, mono pan CCs and stereo balance CCs act 
 | Opcode | `egN_sustain` | SFZ v2 | ambiguous |
 | Opcode | `egN_timeX` | SFZ v2 | ambiguous |
 | Opcode | `egN_volume` | SFZ v2 | ambiguous |
-| Opcode | `egN_width` | SFZ v2 | new_model |
+| Opcode | `egN_width` | SFZ v2 | ambiguous |
 | Opcode | `end` | SFZ v1 | asset_metadata |
 | Opcode | `eq_bw` | SFZ v2 | new_model |
 | Opcode | `eq_freq` | SFZ v2 | new_model |
@@ -342,7 +342,7 @@ With `pan_cc_response="portable_ramp"`, mono pan CCs and stereo balance CCs act 
 | Opcode | `lfoN_stepX` | SFZ v2 | ambiguous |
 | Opcode | `lfoN_volume` | SFZ v2 | ambiguous |
 | Opcode | `lfoN_wave` | SFZ v2 | ambiguous |
-| Opcode | `lfoN_width` | SFZ v2 | new_model |
+| Opcode | `lfoN_width` | SFZ v2 | ambiguous |
 | Opcode | `load_end` | SFZ v2 | new_model |
 | Opcode | `load_mode` | SFZ v2 | new_model |
 | Opcode | `load_start` | SFZ v2 | new_model |

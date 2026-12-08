@@ -53,6 +53,7 @@ NUMBERED_DEPTH_FIELDS = (
     'amplitude',
     'pan',
     'position',
+    'width',
     'cutoff',
     'cutoff2',
     'resonance',
@@ -197,6 +198,7 @@ def numbered_lfos(
             ('amplitude', volume_response, 'amplitude_lfo_response', 0, 10000),
             ('pan', pan_response, 'pan_lfo_response', -200, 200),
             ('position', pan_response, 'pan_lfo_response', -200, 200),
+            ('width', pan_response, 'pan_lfo_response', -200, 200),
             ('cutoff', filter_response, 'filter_lfo_response', -12000, 12000),
             ('cutoff2', filter_response, 'filter_lfo_response', -12000, 12000),
             ('resonance', filter_response, 'filter_lfo_response', 0, 96),
@@ -301,7 +303,7 @@ def numbered_lfos(
                     else volume_response
                     if field in ('volume', 'amplitude')
                     else pan_response
-                    if field in ('pan', 'position')
+                    if field in ('pan', 'position', 'width')
                     else eq_response
                     if field in NUMBERED_EQ_FIELDS
                     else filter_response
@@ -418,6 +420,7 @@ def _fixed_beat_rate(
             'volume',
             'pan',
             'position',
+            'width',
             'cutoff',
             'cutoff2',
             'resonance',
@@ -437,7 +440,7 @@ def _fixed_beat_rate(
             _add_unimplemented(
                 unimplemented,
                 declaration,
-                'SFZ beat LFO supports fixed pitch, volume, pan, position, filter and '
+                'SFZ beat LFO supports fixed pitch, volume, spatial, filter and '
                 'EQ depths on one untimed wave',
             )
         return None
@@ -952,7 +955,7 @@ def numbered_lfo_depth_bounds(field: str) -> tuple[int, int]:
         return -limit, limit
     if field == 'volume':
         return -144, 48
-    if field in ('pan', 'position'):
+    if field in ('pan', 'position', 'width'):
         return -200, 200
     if field == 'amplitude':
         return 0, 10000
@@ -2055,6 +2058,7 @@ CONTROLLER_DEPTHS = {
     'pitch': (-12000, 12000, 'cents', 120000),
     'pan': (-200, 200, 'percent', 200),
     'position': (-200, 200, 'percent', 200),
+    'width': (-200, 200, 'percent', 200),
     'volume': (-144, 48, 'dB', 6000),
     'amplitude': (-10000, 10000, 'percent', 10000),
     'cutoff': (-12000, 12000, 'cents', 1_000_000),

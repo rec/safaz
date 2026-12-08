@@ -134,12 +134,9 @@ dry audio through the selected pair. The canonical `["left", "right"]` layout
 uses the existing stereo spatial processing. Other named layouts bake static
 pan, width and position into the channel matrix.
 Export reconstructs a representable single-pair matrix under the same profile.
-With `pan_cc_response="portable_ramp"`, mono CC pan and stereo CC balance run
-within the selected pair. Numbered pan LFOs and fixed linear pan envelopes
-also use that pair. Dynamic stereo balance requires identity width and zero
-output position. Export retains the base pan, smoothing and modulation.
-Stereo output position CCs use the selected pair with identity width and
-centered, fixed input pan.
+With `pan_cc_response="portable_ramp"`, mono CC pan and the three stereo
+stages run within the selected pair. Numbered LFOs and fixed linear envelopes
+can also drive those stages. Export retains the bases, smoothing and modulation.
 The dry stereo-pair profile diagnoses effect sends and routes spanning pairs.
 Pinned sfizz folds pairs onto available stereo outputs.
 The portable profile reports an index outside the configured pairs at its
@@ -461,7 +458,7 @@ Export preserves the oscillator and its amplitude depth. Other bipolar
 waveforms and timed or composite bipolar amplitude retain diagnostics.
 
 `lfo_beat_response="portable_transport"` uses fixed positive `lfoN_beats`
-periods for numbered pitch, volume, pan, output position, cutoff, resonance,
+periods for numbered pitch, volume, pan, stereo width, output position, cutoff, resonance,
 and EQ frequency, gain and bandwidth on an untimed triangle or pulse with
 the matching waveform profile. A host tempo map supplies
 the playing phase. The voice advances its separate `lfoN_freq` phase while
@@ -515,8 +512,8 @@ shared MIDI binding and the corresponding numbered waveform profiles.
 One centered deterministic wave can drive all three routes without delay or
 fade. The controls set each destination's depth independently before mapping
 the waveform to cents, dB, or pan percentage. Pan depth amounts range from
-−200 to +200 percent. Pan uses the existing mono or identity-width stereo
-output rules.
+−200 to +200 percent. Stereo width and output position depth CCs use the same
+range and can share the generator with input balance.
 Depth can start at zero and cross zero. Export preserves the oscillator and
 the independent amounts. Both offline backends match pinned sfizz's held
 values, and native live playback preserves the shared phase and control state
@@ -922,37 +919,31 @@ effective curve table so re-import preserves both the held levels and the
 portable ramp. Pinned sfizz distributes steps within the render block.
 
 `pan_cc_response="portable_ramp"` maps `pan_onccN` and `pan_ccN` to mono
-pan or stereo balance. Both can use a selected pair with
-`output_response="stereo_pairs"`. Stereo regions use identity width and
-zero output position. Depths from −200 to 200 percent add to the static pan.
+pan or stereo input balance. Both can use a selected pair with
+`output_response="stereo_pairs"`. Depths from −200 to 200 percent add to the static pan.
 The sfizz pan law saturates the sum at −100 and 100 percent.
 CC curves, steps in percent, and per-part smoothing use the same portable
 rules. Held levels agree with pinned sfizz. Export preserves the effective
 curve and smoothing with the MIDI binding.
 
-The same profile maps `position_onccN` and `position_ccN` to stereo
-output position. It accepts a static `position` base, depths from −200 to
-200 percent, and the same predefined or custom curves, steps and smoothing.
-The portable ramp applies to the selected pair and saturates at ±100 percent.
-This mapping requires identity width and centered, fixed input pan so the
-existing stereo balance stage can represent the output position. Export
-retains the `position` spelling and the effective controller curve.
-Under the same stereo layout constraints, `lfoN_position` and
-`egN_position` add numbered LFO and flexible-envelope contributions to
-that output position. Their existing waveform and envelope profiles apply.
-Position depth CCs follow the same rules as pan depth CCs. The beat-LFO
-profile also supports a fixed numbered position depth.
+The same profile maps `width_onccN` and `width_ccN` to stereo width,
+and `position_onccN` and `position_ccN` to stereo output position. Each
+accepts a static base, depths from −200 to 200 percent, and the same predefined
+or custom curves, steps and smoothing. Stereo sources can combine all three
+stages on one pair. Processing applies input balance first, then width mixing,
+then output position. Each stage saturates its own sum at ±100 percent.
 
 `pan_lfo_response="sfizz_waveforms"` maps numbered `lfoN_pan` to the same
-mono pan or stereo balance. The LFO can share its waveform and timing with
-pitch, gain, or filter routes. The static position, live pan CCs, and pan LFOs
-sum before saturation. Delay and fade apply before adding the waveform's
+mono pan or stereo balance, and maps `lfoN_width` and `lfoN_position` to
+the other two stereo stages. The LFO can share its waveform and timing with
+other destinations. Plain depth CCs and fixed beat periods follow the same
+profiles as pan. Delay and fade apply before adding the waveform's
 contribution. `portable_seeded` also accepts the shared seeded sample-and-hold
 waveform. Export retains the numbered LFO and its destinations.
 
 `flex_envelope_response="portable_linear"` also maps `egN_pan` to mono
-pan or stereo balance, with the same layout and saturation. The
-pan envelope follows voice release, and export retains its stage times,
+pan or stereo balance, and `egN_width` and `egN_position` to the other two
+stereo stages. The envelope follows voice release, and export retains its stage times,
 levels, and depth. The release comparison allows for sfizz's pan lookup
 quantization.
 

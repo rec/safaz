@@ -108,8 +108,9 @@ from .release import (
     sfizz_repeat_span,
 )
 from .spatial import (
+    STEREO_TARGETS,
     OutputResponse,
-    is_position_route,
+    is_legacy_position_route,
     stereo_opcodes,
     stereo_pair_opcodes,
     valid_stereo_pairs,
@@ -690,13 +691,9 @@ def _region(
             and document.body.pan_law == processing.PanLaw.sfizz
         ):
             stereo = source_channels == 2
-            target = 'stereo_balance' if stereo else 'pan'
             if (
                 source_channels in (1, 2)
-                and any(
-                    r.target.name == 'processing' and r.target.parameter == target
-                    for r in slot.modulation.routes
-                )
+                and _has_spatial_processing(document, slot, stereo)
                 and (
                     start := processing.spatial_pair_start(
                         outputs, slot.channels, stereo=stereo
@@ -2187,6 +2184,8 @@ def _processing_opcodes(
                 result.append(Opcode(name='tune', value=_number_text(residual)))
     pan = instrument.pan + local.pan
     balance = instrument.stereo_balance + local.stereo_balance
+    width = instrument.stereo_width - 1 + local.stereo_width
+    position = instrument.stereo_position + local.stereo_position
     if pan and balance:
         _issue(
             issues,
@@ -2197,10 +2196,22 @@ def _processing_opcodes(
     elif pan or balance:
         result.append(
             Opcode(
-                name='position' if _uses_output_position(slot) else 'pan',
+                name='position'
+                if any(is_legacy_position_route(r) for r in slot.modulation.routes)
+                else 'pan',
                 value=_number_text(100 * (pan or balance)),
             )
         )
+    for field, value, neutral in (('width', width, 1), ('position', position, 0)):
+        if not -1 <= value <= 1:
+            _issue(
+                issues,
+                f'{path}.processing.stereo_{field}',
+                value,
+                f'Combined SFZ {field} base exceeds [-100, 100] percent',
+            )
+        elif value != neutral:
+            result.append(Opcode(name=field, value=_number_text(100 * value)))
     return result
 
 
@@ -2982,11 +2993,7 @@ def _lfo_export(
     ):
         return None
     gain = numbered and route.target.parameter == 'amplitude'
-    pan = (
-        numbered
-        and route.target.name == 'processing'
-        and route.target.parameter in ('pan', 'stereo_balance')
-    )
+    spatial = _spatial_destination(route) if numbered else None
     amplitude = gain and route.interpolation == modulation.Interpolation.linear
     volume = gain and not amplitude
     route_extent = route.points[1].input
@@ -3014,9 +3021,9 @@ def _lfo_export(
             None,
         )
     elif prefix == 'pitchlfo' or (numbered and not gain and filter_destination is None):
-        unit = modulation.Unit.normalized if pan else modulation.Unit.cents
-        limit = 200 if pan else 12000 if numbered else 1200
-        scale = 100 if pan else 1
+        unit = modulation.Unit.normalized if spatial else modulation.Unit.cents
+        limit = 200 if spatial else 12000 if numbered else 1200
+        scale = 100 if spatial else 1
         if eq_destination is not None:
             _, unit, limit, _ = EQ_FIELDS[eq_destination[3:]]
         if (
@@ -3131,8 +3138,8 @@ def _lfo_export(
             if amplitude
             else 'volume'
             if volume
-            else ('position' if is_position_route(route) else 'pan')
-            if pan
+            else spatial
+            if spatial is not None
             else 'pitch'
             if numbered
             else 'depth'
@@ -3167,7 +3174,8 @@ def _lfo_beat_export(slot: Slot) -> tuple[Slot, dict[str, Opcode]]:
             not (
                 r.target.name == 'processing'
                 and (
-                    r.target.parameter in ('tuning_cents', 'pan', 'stereo_balance')
+                    r.target.parameter
+                    in ('tuning_cents', 'pan', *STEREO_TARGETS.values())
                     or r.target.parameter == 'amplitude'
                     and r.interpolation == modulation.Interpolation.exponential
                 )
@@ -3478,11 +3486,10 @@ def _numbered_audio_lfo_export(
         or len(carrier.points) != 2
     ):
         return None
+    spatial = _spatial_destination(carrier)
     field = filter_destination or (
         'pitch'
         if carrier.target.parameter == 'tuning_cents'
-        else ('position' if is_position_route(carrier) else 'pan')
-        if carrier.target.parameter in ('pan', 'stereo_balance')
         else 'amplitude'
         if linear_amplitude
         else 'volume'
@@ -3490,7 +3497,7 @@ def _numbered_audio_lfo_export(
     body = slot.envelfos.get(carrier.source)
     if not isinstance(body, envelfo.LFO) or body.center or body.delay or body.fade_in:
         return None
-    depth_field = eq_destination or field
+    depth_field = eq_destination or spatial or field
     endpoint = carrier.points[1].amount
     if endpoint <= 0 or (depth_field == 'volume' and endpoint <= 1):
         return None
@@ -3500,7 +3507,7 @@ def _numbered_audio_lfo_export(
         else 1200 * math.log2(endpoint)
         if filter_destination
         else endpoint * 100
-        if depth_field in ('amplitude', 'pan', 'position')
+        if depth_field == 'amplitude' or depth_field in STEREO_TARGETS
         else endpoint
     )
     if not 0 < estimate <= numbered_lfo_depth_limit(depth_field) * 2:
@@ -3509,8 +3516,8 @@ def _numbered_audio_lfo_export(
     basis = (
         numbered_eq_route(carrier.source, eq_destination, scale)
         if eq_destination is not None
-        else numbered_spatial_route(carrier.source, field, carrier.target, scale)
-        if field in ('pan', 'position')
+        else numbered_spatial_route(carrier.source, spatial, carrier.target, scale)
+        if spatial is not None
         else numbered_lfo_route(
             carrier.source, field, scale, signed_amplitude=linear_amplitude
         )
@@ -3552,8 +3559,8 @@ def _numbered_audio_lfo_export(
         slot,
         numbered_eq_route(carrier.source, eq_destination, 1)
         if eq_destination is not None
-        else numbered_spatial_route(carrier.source, field, carrier.target, 1)
-        if field in ('pan', 'position')
+        else numbered_spatial_route(carrier.source, spatial, carrier.target, 1)
+        if spatial is not None
         else numbered_lfo_route(
             carrier.source, field, 1, signed_amplitude=linear_amplitude
         ),
@@ -3782,7 +3789,7 @@ def _continuous_cc_export(
 ) -> dict[str, str] | None:
     ratio = CONTROLLER_RATIOS.get(target)
     amplitude = target == 'amplitude'
-    spatial = target in ('pan', 'position')
+    spatial = target in STEREO_TARGETS
     percent = amplitude or spatial
     eq = EQ_FIELDS.get(target.partition('_')[2])
     if eq is None:
@@ -4187,11 +4194,37 @@ def _amplitude_lfo_export(
     return values, supported, generators
 
 
-def _uses_output_position(slot: Slot) -> bool:
-    return any(is_position_route(r) for r in slot.modulation.routes)
+def _spatial_destination(route: modulation.Route) -> str | None:
+    if route.target.name != 'processing':
+        return None
+    if route.target.parameter == 'pan':
+        return 'pan'
+    if is_legacy_position_route(route):
+        return 'position'
+    return next(
+        (n for n, p in STEREO_TARGETS.items() if p == route.target.parameter), None
+    )
 
 
-def _pan_modulation_export(
+def _has_spatial_processing(
+    document: SampleInstrumentScore, slot: Slot, stereo: bool
+) -> bool:
+    bases = (
+        {'stereo_balance': 0, 'stereo_width': 1, 'stereo_position': 0}
+        if stereo
+        else {'pan': 0}
+    )
+    return any(
+        any(getattr(s.processing, n) != v for n, v in bases.items())
+        or any(
+            r.target.name == 'processing' and r.target.parameter in bases
+            for r in s.modulation.routes
+        )
+        for s in (document.body.settings, slot)
+    )
+
+
+def _spatial_modulation_export(
     document: SampleInstrumentScore,
     slot: Slot,
     controllers: dict[str, int],
@@ -4202,43 +4235,45 @@ def _pan_modulation_export(
     lfo_depth_enabled: bool,
     lfo_inputs: Mapping[str, LfoControlInput],
 ) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
-    routes = [
-        r
-        for r in slot.modulation.routes
-        if r.target.name == 'processing'
-        and r.target.parameter in ('pan', 'stereo_balance')
-    ]
+    routes = [r for r in slot.modulation.routes if _spatial_destination(r) is not None]
     if not routes:
         return {}, [], set()
-    target = routes[0].target
-    position = _uses_output_position(slot)
-    destination = 'position' if position else 'pan'
+    groups: dict[modulation.Target, list[modulation.Route]] = {}
+    for route in routes:
+        groups.setdefault(route.target, []).append(route)
+    stereo = all(t.parameter != 'pan' for t in groups)
+    legacy = any(is_legacy_position_route(r) for r in routes)
     outputs = next(
         p.stream.channels for p in document.outputs if isinstance(p.stream, AudioType)
     )
     paired = outputs != ['left', 'right']
     if (
-        any(r.target != target for r in routes)
-        or additive_parameter(routes, getattr(slot.processing, target.parameter))
-        not in slot.modulation.parameters
+        (not stereo and len(groups) != 1)
+        or any(
+            additive_parameter(group, getattr(slot.processing, target.parameter))
+            not in slot.modulation.parameters
+            for target, group in groups.items()
+        )
         or (
-            (paired or position)
+            (paired or stereo)
             and (
                 document.body.pan_law != processing.PanLaw.sfizz
-                or processing.spatial_pair_start(
-                    outputs, slot.channels, stereo=target.parameter == 'stereo_balance'
-                )
+                or processing.spatial_pair_start(outputs, slot.channels, stereo=stereo)
                 is None
             )
         )
         or (
-            position
+            legacy
             and (
-                target.parameter != 'stereo_balance'
+                len(groups) != 1
                 or slot.processing.pan
+                or slot.processing.stereo_width != 1
+                or slot.processing.stereo_position
                 or document.body.settings.processing.pan
                 or document.body.settings.processing.stereo_balance
-                or any(not is_position_route(r) for r in routes)
+                or document.body.settings.processing.stereo_width != 1
+                or document.body.settings.processing.stereo_position
+                or any(not is_legacy_position_route(r) for r in routes)
             )
         )
     ):
@@ -4248,6 +4283,8 @@ def _pan_modulation_export(
     generators: set[str] = set()
     depth_routes: list[modulation.Route] = []
     for route in routes:
+        destination = _spatial_destination(route)
+        assert destination is not None
         if route.source.startswith('numbered-lfo-'):
             lfo = _numbered_audio_lfo_export(
                 slot, route, _output_rate(document), lfo_depth_enabled, lfo_inputs
@@ -4279,7 +4316,11 @@ def _pan_modulation_export(
             if cc is None:
                 return {}, [], set()
             opcodes = cc
-        if values.keys() & opcodes.keys():
+        if any(
+            values[k] != opcodes[k]
+            or not route.source.startswith(('numbered-lfo-', 'flex-envelope-'))
+            for k in values.keys() & opcodes.keys()
+        ):
             return {}, [], set()
         values.update(opcodes)
     curves.update(pending_curves)
@@ -4329,7 +4370,7 @@ def _modulation_opcodes(
         allow_zero_rate=AMPLFO_REFERENCE in active_lfo_rates,
         lfo_inputs=controllers if lfo_inputs is None else lfo_inputs,
     )
-    pan, pan_routes, pan_generators = _pan_modulation_export(
+    spatial, spatial_routes, spatial_generators = _spatial_modulation_export(
         document,
         slot,
         controllers,
@@ -4339,14 +4380,14 @@ def _modulation_opcodes(
         lfo_depth_enabled=lfo_depth_enabled,
         lfo_inputs=controllers if lfo_inputs is None else lfo_inputs,
     )
-    generators.update(pitch_generators, volume_generators, pan_generators)
-    result = [Opcode(name=n, value=v) for n, v in (pitch | volume | pan).items()]
+    generators.update(pitch_generators, volume_generators, spatial_generators)
+    result = [Opcode(name=n, value=v) for n, v in (pitch | volume | spatial).items()]
     for i, curve in enumerate(slot.modulation.routes):
         if (
             curve in exported_routes
             or curve in pitch_routes
             or curve in volume_routes
-            or curve in pan_routes
+            or curve in spatial_routes
         ):
             continue
         if _amplitude_velocity_route(slot, curve):

@@ -43,6 +43,9 @@ from safaz.reader import read
             'position',
             id='auxiliary-position-envelope',
         ),
+        pytest.param(
+            True, False, 'cc-and-lfo', True, 'width', id='combined-stereo-stages'
+        ),
     ],
 )
 def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
@@ -50,7 +53,7 @@ def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
     stepped: bool,
     modulator: Literal['cc', 'cc-and-lfo', 'cc-and-envelope'],
     auxiliary: bool,
-    target: Literal['pan', 'position'],
+    target: Literal['pan', 'position', 'width'],
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -78,6 +81,12 @@ def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
         '<control> set_cc7=127 set_cc1=20\n'
         '<region> sample=a.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
         f'{target}=-25 {target}_oncc1={depth} {target}_smoothcc1=8 '
+        + (
+            'pan=-25 pan_oncc1=40 pan_smoothcc1=8 '
+            'position=30 position_oncc1=-50 position_smoothcc1=8 '
+            if target == 'width'
+            else ''
+        )
         + ('output=1 ' if auxiliary else '')
         + (
             f'lfo1_freq=8 lfo1_wave=0 lfo1_phase=0.25 lfo1_{target}=20 '
@@ -155,12 +164,27 @@ def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
     angle = (position + 1) * np.pi / 4
     compensation = 10 ** (6 / 20) / 2**0.5 if stereo else 10 ** (3 / 20)
     expected = np.zeros((rate, len(channels)))
-    expected[onset:, pair] = (
-        source[: rate - onset]
-        * np.column_stack((np.cos(angle[onset:]), np.sin(angle[onset:])))
-        * compensation
-        * harness.MASTER_GAIN
-    )
+    samples = source[: rate - onset]
+    if target == 'width':
+        balance = (1 + (-25 + 40 * wheel[onset:] / 127) / 100) * np.pi / 4
+        output_position = (1 + (30 - 50 * wheel[onset:] / 127) / 100) * np.pi / 4
+        left = samples[:, 0] * np.cos(balance)
+        right = samples[:, 1] * np.sin(balance)
+        direct, cross = np.sin(angle[onset:]), np.cos(angle[onset:])
+        samples = (
+            np.column_stack(
+                (
+                    (left * direct + right * cross) * np.cos(output_position),
+                    (left * cross + right * direct) * np.sin(output_position),
+                )
+            )
+            * 2**0.5
+        )
+    else:
+        samples = samples * np.column_stack(
+            (np.cos(angle[onset:]), np.sin(angle[onset:]))
+        )
+    expected[onset:, pair] = samples * compensation * harness.MASTER_GAIN
     soundfile.write(folder / 'expected.wav', expected, rate, subtype='FLOAT')
     exported = write(
         document,

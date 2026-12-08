@@ -140,6 +140,7 @@ def lfo_parameter_control(name: str) -> tuple[str, str, str, LfoControlInput] | 
             'amplitude',
             'pan',
             'position',
+            'width',
             'cutoff',
             'cutoff2',
             'resonance',
@@ -414,13 +415,11 @@ def support_table() -> str:
         '`amplitude_cc_response="portable_ramp"` maps sfizz linear amplitude '
         'CCs with nonnegative gains, including explicit zero depth.',
         '`pan_cc_response="portable_ramp"` maps pan CCs to mono pan or stereo '
-        'balance. Position CCs use stereo output position with identity width '
-        'and fixed, centered input pan. Both controls saturate the summed '
-        'position at the pan endpoints.',
-        '`pan_lfo_response="sfizz_waveforms"` maps numbered pan LFOs to '
-        'the same targets and checks their combined range with pan CCs. '
-        'Numbered pan and position LFOs and fixed pan and position envelopes '
-        'can use a selected stereo pair under the same layout constraints.',
+        'input balance. Stereo width and output position CCs use independent '
+        'stages. Each stage saturates its summed value at the endpoints.',
+        '`pan_lfo_response="sfizz_waveforms"` maps numbered LFOs to those '
+        'same stages. Fixed linear envelopes can also drive each stage. '
+        'The generators can share a waveform or envelope across destinations.',
         '`filter_cc_response="portable_ramp"` maps live CCs to cutoff and Q '
         'on both supported filters, subject to the combined modulation bounds.',
         '`filter_pressure_response="portable_step"` maps the sfizz opcodes '
@@ -480,10 +479,9 @@ def support_table() -> str:
         '',
         '`output_response="stereo_pairs"` imports and exports dry mono and stereo '
         'regions over the caller’s ordered stereo pairs. Static pan, width and '
-        'position are represented by routes to the selected pair.',
-        'With `pan_cc_response="portable_ramp"`, mono pan CCs and stereo '
-        'balance CCs act within the selected pair. Stereo balance requires '
-        'identity width and zero output position.',
+        'position can be represented by routes to the selected pair.',
+        'With `pan_cc_response="portable_ramp"`, mono pan and all three '
+        'independent stereo stages can be modulated within the selected pair.',
         '`output_response="sfizz_static_buses"` adds parallel buses `fx1` '
         'through `fx256` per pair with ordered static `type=gain` and '
         '`type=width` stages, inherited `effectN` sends and independent '
@@ -790,7 +788,7 @@ CONTROLLER_CONDITION = re.compile(r'(lo|hi)cc(\d+)')
 CONTROLLER_TRIGGER = re.compile(r'(on_lo|on_hi)cc(\d+)')
 CONTROLLER_CROSSFADE = re.compile(r'(xf(?:in|out)_(?:lo|hi))cc(\d+)')
 CONTINUOUS_CC = re.compile(
-    r'(pitch|tune|pan|position|volume|gain|amplitude|cutoff[12]?|resonance[12]?|eq[123]_(?:freq|gain|bw))_'
+    r'(pitch|tune|pan|width|position|volume|gain|amplitude|cutoff[12]?|resonance[12]?|eq[123]_(?:freq|gain|bw))_'
     r'(oncc|cc|curvecc|smoothcc|stepcc)(\d+)'
 )
 SAMPLE_WINDOW_CC = re.compile(r'(offset|end)_(?:oncc|cc)(\d+)')
@@ -805,7 +803,7 @@ INITIAL_CONTROLLER = re.compile(r'set_cc(\d+)')
 FLEX_ENVELOPE = re.compile(r'eg(\d+)_(\w+)')
 FLEX_STAGE_CC = re.compile(r'(time|level)(\d)_oncc(\d+)')
 FLEX_DEPTH_CC = re.compile(
-    r'(pitch|pan|position|volume|amplitude|cutoff[12]?|resonance[12]?|eq[123](?:freq|gain|bw))_'
+    r'(pitch|pan|width|position|volume|amplitude|cutoff[12]?|resonance[12]?|eq[123](?:freq|gain|bw))_'
     r'(oncc|cc|curvecc|stepcc|smoothcc)(\d+)'
 )
 EQUALIZER_BAND = re.compile(r'eq(\d+|N)_(freq|bw|gain|type|vel(?:2|to)(?:freq|gain))')
@@ -1277,7 +1275,7 @@ TEMPLATES = {
 }
 LFO_PARAMETER_CC = re.compile(
     r'(lfo\d+|amplfo|pitchlfo|fillfo)_'
-    r'(freq|depth|pitch|volume|amplitude|pan|position|cutoff[12]?|resonance[12]?|'
+    r'(freq|depth|pitch|volume|amplitude|pan|width|position|cutoff[12]?|resonance[12]?|'
     r'eq[123](?:freq|gain|bw))_'
     r'(oncc|curvecc|stepcc|smoothcc)(\d+)'
 )
@@ -1287,7 +1285,7 @@ LEGACY_LFO_PRESSURE = re.compile(
 )
 NUMBERED_LFO = re.compile(
     r'lfo(\d+)_(freq\w*|phase\w*|delay\w*|fade\w*|wave\d*|pitch\w*|volume\w*|pan\w*|'
-    r'cutoff\w*|resonance\w*|amplitude\w*|position\w*|'
+    r'cutoff\w*|resonance\w*|amplitude\w*|position\w*|width\w*|'
     r'eq[123](?:freq|gain|bw)(?:_\w+)?|'
     r'beats\w*|steps|step\d+\w*|count|offset\d*|ratio\d*|scale\d*)'
 )
@@ -1301,6 +1299,7 @@ FLEX_ENVELOPE_DESTINATIONS = (
     'amplitude',
     'pan',
     'position',
+    'width',
     'cutoff',
     'cutoff2',
     'resonance',
@@ -1332,6 +1331,7 @@ NUMBERED_LFO_FIELDS = {
     'amplitude',
     'pan',
     'position',
+    'width',
     'steps',
     *(f'step{index}' for index in range(1, 129)),
     *(

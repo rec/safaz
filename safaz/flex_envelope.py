@@ -38,6 +38,7 @@ from .registry import (
     LfoControlInput,
     pressure_cc_control,
 )
+from .spatial import STEREO_TARGETS
 
 FlexEnvelopeResponse = Literal[
     'diagnose', 'portable_linear', 'portable_sampled', 'portable_stage_entry'
@@ -48,12 +49,11 @@ def flex_envelopes(
     declarations: list[ParsedOpcode],
     response: FlexEnvelopeResponse,
     ordinary_attack: bool,
-    pan_target: str | None,
+    spatial_targets: dict[str, str],
     unimplemented: list[UnimplementedFeature],
     custom_curves: dict[int, list[float] | None],
     *,
     midi_available: bool,
-    position_available: bool,
 ) -> tuple[
     envelfo.Envelope | None,
     dict[str, envelfo.Envelope],
@@ -216,24 +216,18 @@ def flex_envelopes(
                 continue
             if not depth and option != 'amplitude':
                 continue
-            if option == 'pan':
-                if pan_target is None:
+            if option in STEREO_TARGETS:
+                if option not in spatial_targets:
                     _add_unimplemented(
                         unimplemented,
                         declaration,
-                        'SFZ pan envelope requires left/right output and mono, or '
-                        'stereo with identity width and zero output position',
+                        f'SFZ {option} envelope requires the matching source layout '
+                        'routed to one stereo pair',
                     )
                     continue
-                target = modulation.Target(name='processing', parameter=pan_target)
-            elif option == 'position' and not position_available:
-                _add_unimplemented(
-                    unimplemented,
-                    declaration,
-                    'SFZ position envelope requires stereo routed to one pair with '
-                    'identity width and centered input pan',
+                target = modulation.Target(
+                    name='processing', parameter=spatial_targets[option]
                 )
-                continue
             ratio = option in CONTROLLER_RATIOS
             points = _points(option, minimum, depth)
             if ratio and all(p.amount == 1 for p in points):
@@ -514,7 +508,7 @@ def flex_envelope_export(
                 )
             )
         candidates = (d for estimate in estimates for d in nearby_values(estimate))
-    elif destination in ('amplitude', 'pan', 'position'):
+    elif destination == 'amplitude' or destination in STEREO_TARGETS:
         candidates = nearby_values(end * 100)
     else:
         candidates = iter((end,))
@@ -551,7 +545,11 @@ def _flex_depth_export(
         logarithm = log10 if ratio[0] == 10 else log2
         estimate = logarithm(end) * ratio[1]
     else:
-        estimate = end * 100 if destination in ('amplitude', 'pan', 'position') else end
+        estimate = (
+            end * 100
+            if destination == 'amplitude' or destination in STEREO_TARGETS
+            else end
+        )
     if not 0 < estimate <= 2 * numbered_lfo_depth_limit(destination):
         return None
     scale = 2.0 ** round(log2(estimate))
@@ -736,11 +734,11 @@ def _destination(option: str) -> tuple[modulation.Target, modulation.Unit, int, 
             low,
             high,
         )
-    if option in ('pan', 'position'):
+    if option in STEREO_TARGETS:
         return (
             modulation.Target(
                 name='processing',
-                parameter='pan' if option == 'pan' else 'stereo_balance',
+                parameter=STEREO_TARGETS[option],
             ),
             modulation.Unit.normalized,
             low,
@@ -759,7 +757,7 @@ def _destination(option: str) -> tuple[modulation.Target, modulation.Unit, int, 
 
 def _points(option: str, minimum: int, depth: float) -> list[modulation.Point]:
     ratio = CONTROLLER_RATIOS.get(option)
-    if option in ('amplitude', 'pan', 'position'):
+    if option == 'amplitude' or option in STEREO_TARGETS:
         depth /= 100
     return [
         modulation.Point(

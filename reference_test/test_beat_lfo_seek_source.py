@@ -119,8 +119,8 @@ def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
 
 
 @pytest.mark.parametrize('wave', [0, 3], ids=['triangle', 'square'])
-@pytest.mark.parametrize('target', ['pan', 'position'])
-def test_fixed_beat_lfo_shares_seeks_across_pitch_volume_and_pan(
+@pytest.mark.parametrize('target', ['pan', 'position', 'width'])
+def test_fixed_beat_lfo_shares_seeks_across_pitch_volume_and_spatial_stages(
     reference_output: Path,
     wave: int,
     target: str,
@@ -136,9 +136,10 @@ def test_fixed_beat_lfo_shares_seeks_across_pitch_volume_and_pan(
     )
     soundfile.write(sample, source, rate, subtype='PCM_16')
     sfz = folder / 'instrument.sfz'
+    base = 'width=0 ' if target == 'width' else ''
     sfz.write_text(
         '<region> sample=stereo.wav key=60 amp_veltrack=0 pitch_keytrack=0 '
-        f'lfo1_freq=3 lfo1_beats=2 lfo1_wave={wave} '
+        f'{base}lfo1_freq=3 lfo1_beats=2 lfo1_wave={wave} '
         f'lfo1_pitch=75 lfo1_volume=6 lfo1_{target}=50\n'
     )
     compiled = read(
@@ -178,16 +179,19 @@ def test_fixed_beat_lfo_shares_seeks_across_pitch_volume_and_pan(
     center_gain = 10 ** (6 / 20) / 2
     gain = center_gain * 10 ** (6 * shape / 20)
     angle = np.pi * (1 + shape / 2) / 4
-    balance = np.sqrt(2) * np.column_stack((np.cos(angle), np.sin(angle)))
-    expected = (
-        np.column_stack(
-            [
-                gain * np.interp(position, np.arange(len(decoded)), decoded[:, c])
-                for c in (0, 1)
-            ]
-        )
-        * balance
+    expected = np.column_stack(
+        [
+            gain * np.interp(position, np.arange(len(decoded)), decoded[:, c])
+            for c in (0, 1)
+        ]
     )
+    if target == 'width':
+        expected = (
+            expected * np.sin(angle)[:, None]
+            + expected[:, ::-1] * np.cos(angle)[:, None]
+        )
+    else:
+        expected *= np.sqrt(2) * np.column_stack((np.cos(angle), np.sin(angle)))
     split = SEEK_STOPPED + 173
     boundary = RESUME - 41
     for backend in ('numpy', 'native'):

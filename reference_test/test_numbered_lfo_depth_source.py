@@ -168,10 +168,10 @@ def test_numbered_generators_have_independent_pitch_and_volume_depths(
 @pytest.mark.parametrize('prefix', ['lfo1', 'eg1'])
 @pytest.mark.parametrize(
     ('channels', 'target'),
-    [(1, 'pan'), (2, 'pan'), (2, 'position')],
-    ids=['mono-pan', 'stereo-balance', 'output-position'],
+    [(1, 'pan'), (2, 'pan'), (2, 'position'), (2, 'width')],
+    ids=['mono-pan', 'stereo-balance', 'output-position', 'stereo-width'],
 )
-def test_generator_pan_depth_tracks_cc_and_preserves_shared_volume(
+def test_generator_spatial_depth_tracks_cc_and_preserves_shared_volume(
     prefix: str,
     channels: int,
     target: str,
@@ -196,6 +196,7 @@ def test_generator_pan_depth_tracks_cc_and_preserves_shared_volume(
     )
     generator = 'lfo1_wave=6 lfo1_freq_oncc20=12 ' if prefix == 'lfo1' else FLEX_HOLD
     opcodes = (
+        f'{"width=0 " if target == "width" else ""}'
         f'{generator}{prefix}_{target}=-60 {prefix}_{target}_oncc21=120 '
         f'{prefix}_volume=6'
     )

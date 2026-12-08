@@ -8,8 +8,14 @@ from ufor.samples.processing import ChannelRoute, PanLaw, pan_gains
 
 OutputResponse = Literal['diagnose', 'stereo_pairs', 'sfizz_static_buses']
 
+STEREO_TARGETS = {
+    'pan': 'stereo_balance',
+    'width': 'stereo_width',
+    'position': 'stereo_position',
+}
 
-def is_position_route(route: Route) -> bool:
+
+def is_legacy_position_route(route: Route) -> bool:
     return (
         route.target.name == 'processing'
         and route.target.parameter == 'stereo_balance'
