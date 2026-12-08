@@ -50,12 +50,17 @@ separate host-timing requirements. In a dynamic stage sfizz refreshes values
 every 16 frames while retaining elapsed stage time. An exact profile needs a
 declared callback schedule. The pinned implementation restarts the 16-frame
 grid at each render callback. Stage entry reads the callback-start control
-even when entry follows a refresh in that callback. The source also
-distinguishes a refreshed positive duration that has already elapsed from a
-zero duration. The positive case advances from the last emitted level. The
-zero case uses the refreshed target as the entry to the next stage.
-Qualify both transitions on attack and release before defining their portable
-counterparts.
+even when entry follows a refresh in that callback. Pinned renders verify
+two shortening cases during both attack and release. A refreshed positive
+duration that has already elapsed advances from the last emitted level.
+A refreshed duration of zero applies the refreshed target before the next
+stage begins.
+
+Portable dynamic playback remains open. Define a refresh schedule that
+survives render partitioning and snapshot restore, along with event ordering
+when a refresh coincides with release or stage entry. Implement and qualify
+the dynamic profile across both offline backends and native live, then add
+SFZ import and export under that profile.
 
 ## Additional work beyond the prompt
 

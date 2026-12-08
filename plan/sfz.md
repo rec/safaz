@@ -370,7 +370,10 @@ need separate rules for the effective end when the voice exits the loop.
   Pinned sfizz captures controller-derived stage duration and level from
   the callback start, including for stages entered later in that callback.
   `egN_dynamic` refreshes values every 16 frames while retaining elapsed
-  stage time. Release captures the last emitted level. With
+  stage time. Release captures the last emitted level. Pinned attack and
+  release renders verify that shortening an already elapsed stage to a
+  positive duration carries forward the last emitted level and shortening
+  it to zero applies the refreshed target before the next stage. With
   `flex_envelope_response="portable_stage_entry"`, ordinary note-on voice
   amplitude and named modulation envelopes capture bounded additive duration and level
   inputs at the exact stage boundary. Both offline backends and native live
@@ -380,7 +383,8 @@ need separate rules for the effective end when the voice exits the loop.
   depth follows the portable captured values through release during attack.
   The pinned comparison qualifies RMS windows when the controller arrives
   before the callback containing entry. Exact pinned capture and refresh
-  need a host block schedule.
+  need a host block schedule. The portable dynamic profile is still open.
+  See [the remaining envelope work](filter-envelope.md).
 - **Articulation history and retirement.** The pinned repeated-note fixture
   verifies that `note_polyphony=1` counts matching voices by group and key.
   With default masking or `note_selfmask=on`, a louder voice survives a

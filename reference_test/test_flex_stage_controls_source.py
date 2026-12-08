@@ -115,6 +115,64 @@ def test_sfizz_flexible_stage_entry_reads_the_callback_start_control(
         )
 
 
+@pytest.mark.parametrize('phase', ['attack', 'release'])
+@pytest.mark.parametrize('duration', [0.015625, 0], ids=['positive', 'zero'])
+def test_sfizz_dynamic_stage_shortening_selects_the_next_stage_entry_level(
+    phase: Literal['attack', 'release'],
+    duration: float,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    onset = 512
+    release = onset + 4096
+    time_change = duration - 0.0625
+    if phase == 'attack':
+        start = onset
+        initial_level = 0.0
+        next_target = 0.5
+        stages = (
+            'eg1_time0=0.0625 eg1_level0=0.25 eg1_level0_oncc1=0.5 '
+            f'eg1_time0_oncc1={time_change} '
+            'eg1_time1=0.03125 eg1_level1=0.5 eg1_time2=0.03125 eg1_level2=0'
+        )
+    else:
+        start = release
+        initial_level = 0.8
+        next_target = 0.0
+        stages = (
+            'eg1_time0=0 eg1_level0=0 eg1_time1=0.03125 eg1_level1=0.8 '
+            'eg1_time2=0.0625 eg1_level2=0.25 eg1_level2_oncc1=0.5 '
+            f'eg1_time2_oncc1={time_change} eg1_time3=0.03125 eg1_level3=0'
+        )
+    control = start + 1029
+    refresh = start + 1040
+    events = [
+        (onset, 'n 60 127'),
+        (release, 'f 60 0'),
+        (control, 'c 1 127'),
+    ]
+    audio = _render(
+        request,
+        reference_paths[3] / f'flex-stage-shortening-{phase}-{duration}',
+        True,
+        stages,
+        [f'{t} {event}' for t, event in sorted(events)],
+    )
+
+    before_refresh = initial_level + (0.25 - initial_level) * (
+        _stage_times(np.array([refresh - start - 1]))[0] / 0.0625
+    )
+    np.testing.assert_allclose(audio[refresh - 1], before_refresh, rtol=0, atol=2e-5)
+    # A positive duration has already elapsed. Zero applies the refreshed target
+    # before the next stage begins.
+    entry_level = before_refresh if duration else 0.75
+    progress = _stage_times(np.arange(32)) / 0.03125
+    expected = entry_level + (next_target - entry_level) * progress
+    np.testing.assert_allclose(
+        audio[refresh : refresh + 32], expected, rtol=0, atol=2e-5
+    )
+
+
 def test_portable_flexible_envelope_captures_same_frame_stage_controls(
     backend: Literal['numpy', 'native'], tmp_path: Path
 ) -> None:
