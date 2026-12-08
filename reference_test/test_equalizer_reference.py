@@ -19,7 +19,8 @@ from ufor.control import TempoMap, TempoPoint
 from ufor.events import ControlChange, Release, Trigger
 from ufor.interface import ScoreReference
 
-from safaz.model import SfzMidiBindingRequest
+from safaz.exporter import write
+from safaz.model import SfzCompileResult, SfzMidiBindingRequest
 from safaz.reader import read
 
 
@@ -379,7 +380,9 @@ def test_moving_numbered_eq_lfo_tracks_reference_and_restores(
     'destinations',
     [
         'eq',
+        'eq-depth',
         'eq-shaped',
+        'filter-depth',
         'filter-pitch-volume',
         'zero-amplitude',
         'ampeg',
@@ -394,7 +397,9 @@ def test_flexible_envelope_releases_from_current_level(
     gate: int,
     destinations: Literal[
         'eq',
+        'eq-depth',
         'eq-shaped',
+        'filter-depth',
         'filter-pitch-volume',
         'zero-amplitude',
         'ampeg',
@@ -417,6 +422,7 @@ def test_flexible_envelope_releases_from_current_level(
     track = midi.tracks[0]
     note_off = next(i for i, m in enumerate(track) if m.type == 'note_off')
     ampeg = destinations.startswith('ampeg')
+    live_depth = destinations.endswith('-depth')
     shaped = destinations == 'eq-shaped'
     portable_fade = destinations == 'time-fade'
     choke = destinations in (
@@ -428,6 +434,21 @@ def test_flexible_envelope_releases_from_current_level(
     pedal = ampeg and not choke and gate == 960
     note_gate = gate // 2 if pedal else gate
     track[note_off].time = note_gate
+    depth_steps = ((gate - 120, 110), (gate + 48, 32)) if live_depth else ()
+    if live_depth:
+        (before, before_value), (after, after_value) = depth_steps
+        track.insert(
+            note_off,
+            mido.Message('control_change', control=23, value=before_value, time=before),
+        )
+        track[note_off + 1].time = gate - before
+        track.insert(
+            note_off + 2,
+            mido.Message(
+                'control_change', control=23, value=after_value, time=after - gate
+            ),
+        )
+        track[note_off + 3].time -= after - gate
     if choke:
         track[note_off] = mido.Message('note_on', note=61, velocity=127, time=gate)
     if pedal:
@@ -440,6 +461,16 @@ def test_flexible_envelope_releases_from_current_level(
     sfz = folder / 'instrument.sfz'
     mapping = {
         'eq': 'eq1_freq=2300 eq1_bw=1 eg1_eq1freq=300 eg1_eq1bw=0.5 eg1_eq1gain=12',
+        'eq-depth': (
+            'eq1_freq=2300 eq1_bw=1 eg1_eq1freq=300 eg1_eq1bw=0.5 eg1_eq1gain=8 '
+            'eg1_eq1freq_oncc23=-500 eg1_eq1bw_oncc23=-0.75 eg1_eq1gain_oncc23=8'
+        ),
+        'filter-depth': (
+            'cutoff=3000 cutoff2=4300 resonance=6 resonance2=3 '
+            'eg1_cutoff=-500 eg1_cutoff_oncc23=1250 '
+            'eg1_cutoff2=-300 eg1_cutoff2_oncc23=700 '
+            'eg1_resonance=3 eg1_resonance_oncc23=10 eg1_resonance2_oncc23=6'
+        ),
         'filter-pitch-volume': (
             'cutoff=1200 cutoff2=4600 eg1_cutoff=700 eg1_cutoff2=-400 '
             'eg1_resonance=3 eg1_resonance2=8 eg1_pitch=120 eg1_volume=18 '
@@ -497,20 +528,35 @@ def test_flexible_envelope_releases_from_current_level(
         soundfile.write(
             folder / 'b.wav', np.zeros_like(decoded), rate, subtype='PCM_16'
         )
-    compiled = read(
-        sfz,
-        eq_response='sfizz_rbj',
-        filter_response='sfizz_rbj',
-        flex_envelope_response='portable_sampled' if shaped else 'portable_linear',
-        timed_choke_response='portable_fade' if portable_fade else 'diagnose',
-        midi_binding=SfzMidiBindingRequest(
-            instrument=ScoreReference(path='instrument.toml'),
-            part='main',
-            repeated_key_release='oldest',
-        ),
+    binding = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
     )
+
+    def compile_profile(path: Path) -> SfzCompileResult:
+        return read(
+            path,
+            eq_response='sfizz_rbj',
+            filter_response='sfizz_rbj',
+            flex_envelope_response='portable_sampled' if shaped else 'portable_linear',
+            timed_choke_response='portable_fade' if portable_fade else 'diagnose',
+            midi_binding=binding,
+        )
+
+    compiled = compile_profile(sfz)
     assert compiled.complete and compiled.instrument is not None
     document = compiled.instrument
+    if live_depth:
+        assert compiled.binding is not None
+        exported = write(document, midi_binding=compiled.binding)
+        assert exported.complete, exported.unimplemented
+        round_trip = folder / 'exported.sfz'
+        round_trip.write_text(exported.contents)
+        recovered = compile_profile(round_trip)
+        assert recovered.complete and recovered.instrument, recovered.unimplemented
+        assert recovered.instrument.body == document.body
+        assert recovered.binding and recovered.binding.body == compiled.binding.body
     assets = {document.assets[0].name: decoded}
     if choke:
         assets[document.assets[1].name] = np.zeros_like(decoded)
@@ -556,13 +602,32 @@ def test_flexible_envelope_releases_from_current_level(
             )
             for tick, ordinal, value in ((0, 0, 1.0), (release, 3, 0.0))
         )
+    events.extend(
+        ControlChange(
+            tick=onset + 25 * tick,
+            ordinal=0,
+            part='main',
+            scope='part',
+            control='cc-23',
+            value=value / 127,
+        )
+        for tick, value in depth_steps
+    )
     actions = prepare_trace(document.body, events, seed=0).actions
 
-    def rms(audio: np.ndarray) -> np.ndarray:
-        windows = audio[release - 4096 : release + 4096, 0].reshape(-1, 1024)
-        return np.sqrt(np.mean(windows**2, axis=1))
+    block = 256
+    frames = np.arange(release - 4096, release + 4096).reshape(-1, 1024)
+    compared = np.ones_like(frames, dtype=bool)
+    # sfizz interpolates CC input within a callback and updates filter
+    # coefficients in 16-frame intervals. Compare moving stages on both sides
+    # of each CC change without requiring the same transition timing.
+    for tick, _ in depth_steps:
+        compared &= np.abs(frames - (onset + 25 * tick)) >= block
 
-    reference_audio = harness.render_reference(executable, folder, 256)
+    def rms(audio: np.ndarray) -> np.ndarray:
+        return np.sqrt(np.mean(audio[frames, 0] ** 2, axis=1, where=compared))
+
+    reference_audio = harness.render_reference(executable, folder, block)
     reference = rms(reference_audio)
     if destinations == 'zero-amplitude':
         assert np.max(reference) <= harness.PCM_ERROR
@@ -572,6 +637,9 @@ def test_flexible_envelope_releases_from_current_level(
         assert (
             np.max(np.abs(reference_audio[release + 6000 : rate])) <= harness.PCM_ERROR
         )
+    split = release + (917 if live_depth else 1513)
+    head_actions = [a for a in actions if a.tick < split]
+    tail_actions = [a for a in actions if a.tick >= split]
     for backend in ('numpy', 'native'):
         full = OfflineSampler(prepared, backend)
         rendered = full.advance(actions, 0, rate)
@@ -593,13 +661,28 @@ def test_flexible_envelope_releases_from_current_level(
             np.testing.assert_allclose(
                 rms(rendered * harness.MASTER_GAIN), reference, rtol=0.03, atol=0.0003
             )
-        split = release + 1513
         sampler = OfflineSampler(prepared, backend)
-        sampler.advance(actions, 0, split)
+        sampler.advance(head_actions, 0, split)
         snapshot = SamplerSnapshot.model_validate_json(
             sampler.snapshot().model_dump_json()
         )
-        second = sampler.advance([], split, rate)
+        second = sampler.advance(tail_actions, split, rate)
         restored = OfflineSampler(prepared, backend)
         restored.restore(snapshot)
-        np.testing.assert_array_equal(restored.advance([], split, rate), second)
+        np.testing.assert_array_equal(
+            restored.advance(tail_actions, split, rate), second
+        )
+    if live_depth:
+        engine = NativeLiveEngine(
+            {'sampler': PersistentSampler(prepared, voices=1)}, rate
+        )
+        live = np.empty_like(rendered)
+        engine.advance_into({'sampler': head_actions}, [], 0, split, live[:split])
+        saved = engine.snapshot()
+        engine.advance_into({'sampler': tail_actions}, [], split, rate, live[split:])
+        np.testing.assert_allclose(live, rendered, rtol=0, atol=harness.FLOAT_ERROR)
+        engine.restore(saved)
+        replay = np.empty_like(live[split:])
+        engine.advance_into({'sampler': tail_actions}, [], split, rate, replay)
+        np.testing.assert_array_equal(replay, live[split:])
+        soundfile.write(folder / 'native-live.wav', live, rate, subtype='FLOAT')

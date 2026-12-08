@@ -361,8 +361,13 @@ need separate rules for the effective end when the voice exits the loop.
   bandwidth match the pinned renderer and static processing oracles.
   Both offline backends and native live reproduce the qualified audio.
   Native replay across the pan, filter, and EQ changes is sample-exact.
-  Moving-envelope reference coverage for those destinations and exact
-  within-block interpolation and smoothing remain open.
+  Moving linear envelopes with live depth on both cutoffs, both resonances,
+  and EQ frequency, gain, and bandwidth round-trip. Pinned sfizz and both
+  enge offline engines agree in RMS windows on both sides of CC changes
+  during attack and release, with a 256-frame guard on each side of the
+  change. Both offline backends and native live verify snapshot replay.
+  Moving pitch and pan with live depth and exact within-block interpolation
+  and smoothing remain open.
   Pinned sfizz captures controller-derived stage duration and level from
   the callback start, including for stages entered later in that callback.
   `egN_dynamic` refreshes values every 16 frames while retaining elapsed
@@ -443,7 +448,11 @@ need separate rules for the effective end when the voice exits the loop.
   sustain and from the held stage. Both offline backends retain state after
   restore. EQ envelope depth CCs round-trip with the fixed-stage profiles.
   Held envelope levels with changing EQ depth CCs match pinned renders.
-  Moving envelopes with live depth and EQ stage controls remain open. Pinned sfizz
+  Moving linear EQ envelopes with live depth are qualified around CC changes
+  during attack and release. Shaped EQ with live depth before sustain has a
+  remaining transient residual. A 1024-frame RMS window near the first CC
+  change differed by 4.7% after excluding frames within 256 of the event.
+  Shaped EQ with live depth and EQ stage controls remain open. Pinned sfizz
   advances its single-precision stage position before lookup, so exact
   render timing needs its own policy. Fixed linear EQ
   envelopes already capture the current level at voice release. enge

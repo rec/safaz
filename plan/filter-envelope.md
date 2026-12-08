@@ -10,15 +10,37 @@ Scope richer modifiers and nested/repeated stage
 traversal separately. They remain diagnosed or rejected rather than
 approximated by the bounded profile.
 
-Portable stage-entry controls on modulation envelopes require changes in
-uFor and enge. uFor currently validates stage controls only on the sampler
-amplitude envelope. enge uses a separate stage-entry state for that path.
-Modulation generators need per-voice stage-entry state and access to the
-same part controls before their signals are mapped to destinations. The
-contract must preserve independent EG and voice release timing, a shared
-generator across destinations, and sample-exact replay after snapshot
-restore. Pinned sfizz's callback-start capture and dynamic refresh retain
-their separate host-timing requirements.
+### Stage-entry controls on modulation envelopes
+
+Extend the existing portable stage-entry profile to an ordinary note-on
+voice's named envelope. Read the bounded, unipolar part controls at each
+stage entrance, including the first stage entered on release. Use the same
+event ordering, duration rounding, and zero-duration stage traversal as the
+voice amplitude envelope. Later control values affect later stages. Advance
+the envelope once per voice and frame. Apply each destination's depth to the
+shared output, so depth controls do not change the stored envelope level.
+Release starts from the generator's own current level, and the voice's
+amplitude envelope still determines when the voice ends.
+
+1. uFor should validate the controls on named voice envelopes in the sampler
+   and preserve the existing profile bounds. Validate resolved generators as
+   well as inline definitions. Keep controls in the part declaration.
+2. enge should reuse stage-entry evaluation and prepare its control indices
+   outside the audio callback. Store the entered stage, elapsed time,
+   captured endpoints, and release state for each controlled generator.
+   Verify independently advancing voices, a generator shared by several
+   destinations, and snapshot replay with different render partitions.
+3. safaz should import and export the same stage controls under
+   `portable_stage_entry` for named destinations. Test a filter and an EQ
+   destination sharing an envelope, with a CC at stage entry, a CC during
+   that stage, and release during attack. Verify both offline backends and
+   native live playback, including the callback allocation audit.
+
+Pinned sfizz's callback-start capture and `egN_dynamic` refresh retain their
+separate host-timing requirements. In a dynamic stage sfizz refreshes values
+every 16 frames while retaining elapsed stage time. An exact profile needs a
+declared callback schedule and a separate state transition for a refreshed
+duration that has already elapsed.
 
 ## Additional work beyond the prompt
 
