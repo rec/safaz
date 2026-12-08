@@ -1847,7 +1847,10 @@ recovered trajectories agree with the expected signal to within `2e-5`.
 - Step quantization operates on the mapped endpoints. In the tested
   transitions, sfizz divides each transition into equal integer frame spans
   for the intervening levels. Leftover frames can move the start of the
-  following transition earlier than the authored CC offset.
+  following transition earlier than the authored CC offset. Volume depths
+  of 6 dB and 12 dB produce the same normalized trajectory with steps of
+  1.5 dB and 3 dB, respectively. A depth of -12 dB with a 3 dB step
+  produces the same continuous waveform as -12 dB with no step.
 - Smoothing follows interpolation. From the start of each callback, sfizz
   processes groups of up to 16 frames and uses the last input in each group
   as its target. A changed target sets a linear slope over the greater of
@@ -1856,9 +1859,10 @@ recovered trajectories agree with the expected signal to within `2e-5`.
   groups and callbacks.
 - A voice joining during a transition observes the same running signal as
   an existing voice with the same controller settings. Changing only the
-  second voice's smoothing duration produces a distinct signal. In both
-  cases the existing voice's output matches its solo render sample for
-  sample.
+  second voice's smoothing duration produces a distinct signal. Both
+  configurations advance the smoother through an entire callback with no
+  voices. From onset, the joining voice matches its render with an existing
+  voice sample for sample. The existing voice also matches its solo render.
 
 These results cover destination-depth CCs. Stage duration and level controls
 use separate callback timing.

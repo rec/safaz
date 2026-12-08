@@ -368,10 +368,16 @@ need separate rules for the effective end when the voice exits the loop.
   Pinned amplitude renders qualify destination-depth timing with curved CCs,
   stepped and continuous interpolation, and smoothing during sustain and
   release. They also show that a joining voice inherits the running smoother
-  for a matching controller configuration. A callback-timed profile still
-  needs import and export, matching offline and native live rendering, and
-  snapshot tests for in-flight smoothing. Moving pitch and pan with live
-  depth remain open.
+  for a matching controller configuration, including after a silent callback.
+  For the callback profile, prepare one controller trajectory per part,
+  controller, curve, normalized step, and smoothing duration. Apply the
+  signed destination depth through the route after the trajectory has been
+  sampled. Step normalization divides by positive authored depth, and a
+  negative depth uses continuous interpolation. Advance each trajectory
+  through callbacks without voices and retain its state across snapshots.
+  Import and export, both offline backends and native live rendering, and
+  snapshot tests for in-flight smoothing remain open. Moving pitch and pan
+  with live depth remain open.
   Pinned sfizz captures controller-derived stage duration and level from
   the callback start, including for stages entered later in that callback.
   `egN_dynamic` refreshes values every 16 frames while retaining elapsed

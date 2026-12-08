@@ -122,7 +122,7 @@ def test_pinned_flex_depth_interpolates_shaped_cc_before_smoothing(
         assert rendered[1] > 0
 
 
-@pytest.mark.parametrize('right_smooth', [1, 5], ids=['independent', 'shared'])
+@pytest.mark.parametrize('right_smooth', [1, 10], ids=['independent', 'shared'])
 def test_pinned_depth_smoothing_retains_controller_state_when_a_voice_joins(
     right_smooth: int,
     reference_paths: tuple[Path, Path, Path, Path],
@@ -138,22 +138,23 @@ def test_pinned_depth_smoothing_retains_controller_state_when_a_voice_joins(
     left = _REGION + _flex(1, 1, 100, 0)
     right = left.replace('key=60', 'key=61').replace('pan=-100', 'pan=100')
     with_depth = ' eg1_amplitude_oncc1=100 eg1_amplitude_smoothcc1='
-    note = 1693
-    timeline = '512 n 60 127\n1600 c 1 127\n'
+    note = 1837
+    onset = '512 n 60 127\n'
+    change = '1600 c 1 127\n'
+    join = f'{note} n 61 127\n'
+    controlled_left = left + with_depth + '10'
+    controlled_right = right + with_depth + str(right_smooth)
     audio = {}
-    for label, regions, join in (
-        ('neutral', [left, right], True),
-        ('solo', [left + with_depth + '5'], False),
-        (
-            'overlap',
-            [left + with_depth + '5', right + with_depth + str(right_smooth)],
-            True,
-        ),
+    for label, regions, timeline in (
+        ('neutral', [left, right], onset + change + join),
+        ('solo', [controlled_left], onset + change),
+        ('overlap', [controlled_left, controlled_right], onset + change + join),
+        ('initially-silent', [controlled_left, controlled_right], change + join),
     ):
         sfz = folder / f'{label}.sfz'
         sfz.write_text('<control> set_cc7=127 set_cc1=0\n' + '\n'.join(regions) + '\n')
         events = sfz.with_suffix('.txt')
-        events.write_text(timeline + (f'{note} n 61 127\n' if join else ''))
+        events.write_text(timeline)
         raw = sfz.with_suffix('.f32')
         subprocess.run(
             [probe, str(sfz), str(events), str(raw)], check=True, timeout=120
@@ -161,15 +162,71 @@ def test_pinned_depth_smoothing_retains_controller_state_when_a_voice_joins(
         audio[label] = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
         soundfile.write(raw.with_suffix('.wav'), audio[label], rate, subtype='FLOAT')
     np.testing.assert_array_equal(audio['overlap'][:, 0], audio['solo'][:, 0])
+    np.testing.assert_array_equal(
+        audio['overlap'][note:, 1], audio['initially-silent'][note:, 1]
+    )
     window = slice(note + 8, note + 64)
     neutral = audio['neutral'][window]
     assert np.min(neutral) > 8 * harness.PCM_ERROR
     depths = audio['overlap'][window] / neutral
     assert np.all((0 < depths[:, 0]) & (depths[:, 0] < 0.9))
-    if right_smooth == 5:
+    if right_smooth == 10:
         np.testing.assert_allclose(depths[:, 0], depths[:, 1], rtol=0, atol=2e-5)
     else:
         assert np.all(depths[:, 1] > depths[:, 0] + 0.1)
+
+
+def test_pinned_depth_step_uses_positive_authored_depth_only(
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Flexible envelope depth needs the pinned sfizz MIDI probe')
+    folder = reference_paths[3] / 'flex-depth-signed-step'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    events = folder / 'events.txt'
+    events.write_text('512 n 60 127\n1696 c 1 127\n4096 f 60 0\n')
+    audio = {}
+    for depth, step in ((0, 0), (12, 3), (6, 1.5), (-12, 3), (-12, 0)):
+        sfz = folder / f'depth-{depth}-step-{step}.sfz'
+        sfz.write_text(
+            '<control> set_cc7=127 set_cc1=0\n'
+            + _REGION
+            + _flex(1, 1, 100, 0)
+            + ' eg2_sustain=1 eg2_time0=0 eg2_level0=1 '
+            'eg2_time1=0.125 eg2_level1=1 eg2_time2=0.0625 eg2_level2=0 '
+            f'eg2_volume_oncc1={depth} eg2_volume_stepcc1={step}\n'
+        )
+        raw = sfz.with_suffix('.f32')
+        subprocess.run(
+            [probe, str(sfz), str(events), str(raw), '2', '256'],
+            check=True,
+            timeout=120,
+        )
+        audio[depth, step] = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+        soundfile.write(
+            raw.with_suffix('.wav'), audio[depth, step], rate, subtype='FLOAT'
+        )
+
+    window = slice(1536, 1792)
+    neutral = audio[0, 0][window, 0]
+    assert np.min(neutral) > 8 * harness.PCM_ERROR
+    frame = np.arange(256)
+    continuous = np.minimum(frame / 160, 1)
+    stepped = np.minimum(frame // 40 / 4, 1)
+    for depth, step, expected in (
+        (12, 3, stepped),
+        (6, 1.5, stepped),
+        (-12, 3, continuous),
+    ):
+        ratio = audio[depth, step][window, 0] / neutral
+        np.testing.assert_allclose(
+            20 * np.log10(ratio) / depth, expected, rtol=0, atol=2e-5
+        )
+    np.testing.assert_array_equal(audio[-12, 3], audio[-12, 0])
 
 
 @pytest.mark.parametrize(
