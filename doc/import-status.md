@@ -188,7 +188,8 @@ the active stage every 16 frames from voice onset. `sfizz_callback` uses
 the callback start and queued CC events for bounded stage and 7-bit
 destination-depth controls in both enge offline backends and native live.
 The pinned amplitude fixtures cover curved, stepped, and smoothed depth CCs
-through sustain and release. `portable_grid` schedules
+through sustain and release. They also cover callback-timed channel-pressure
+depth with stepped and smoothed raw pressure. `portable_grid` schedules
 file-backed note-ons against a predeclared host tempo map, retaining notes
 until playback resumes and cancelling queued starts on seek or note-off.
 Both enge offline backends and native live verify the generated, stage-entry,

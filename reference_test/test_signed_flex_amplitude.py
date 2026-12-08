@@ -9,7 +9,7 @@ import soundfile
 from enge import sample_instrument
 from enge.live import NativeLiveEngine
 from enge.performance import MidiConverter
-from middy.messages import ControlChange, NoteOff, NoteOn
+from middy.messages import ChannelPressure, ControlChange, NoteOff, NoteOn
 from ufor.events import Release, Trigger
 from ufor.interface import ScoreReference
 
@@ -21,11 +21,13 @@ from safaz.reader import read
 @pytest.mark.parametrize('block_size', [256, 257])
 @pytest.mark.parametrize('step', [0, 25])
 @pytest.mark.parametrize('smooth', [0, 1])
+@pytest.mark.parametrize('pressure', [False, True], ids=['cc', 'pressure'])
 @pytest.mark.parametrize('note_off', [4096, 1400], ids=['sustain', 'release'])
 def test_pinned_flex_depth_interpolates_shaped_cc_before_smoothing(
     block_size: int,
     step: int,
     smooth: int,
+    pressure: bool,
     note_off: int,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
@@ -42,18 +44,23 @@ def test_pinned_flex_depth_interpolates_shaped_cc_before_smoothing(
     events = [
         (512, 'n 60 127'),
         (note_off, 'f 60 0'),
-        *((frame, f'c 1 {value}') for frame, value in cc_events),
+        *(
+            (frame, f'p {value} 0' if pressure else f'c 1 {value}')
+            for frame, value in cc_events
+        ),
     ]
     timeline.write_text(
         ''.join(f'{frame} {event}\n' for frame, event in sorted(events))
     )
     audio = {}
+    controller = 129 if pressure else 1
     for label, lane in (
         ('neutral', ''),
         (
             'controlled',
-            'eg1_amplitude_oncc1=100 eg1_amplitude_curvecc1=4 '
-            f'eg1_amplitude_stepcc1={step} eg1_amplitude_smoothcc1={smooth}',
+            f'eg1_amplitude_oncc{controller}=100 eg1_amplitude_curvecc{controller}=4 '
+            f'eg1_amplitude_stepcc{controller}={step} '
+            f'eg1_amplitude_smoothcc{controller}={smooth}',
         ),
     ):
         sfz = folder / f'{label}.sfz'
@@ -74,7 +81,10 @@ def test_pinned_flex_depth_interpolates_shaped_cc_before_smoothing(
 
     start = cc_events[0][0] // block_size * block_size
     stop = start + 3 * block_size
-    knots = [(0, 0.0), *((t - start, (v / 127) ** 2) for t, v in cc_events)]
+    knots = [
+        (0, 0.0),
+        *((t - start, (v / 127) ** (1 if pressure else 2)) for t, v in cc_events),
+    ]
     target = np.empty(stop - start)
     if step:
         # A quarter-depth step divides each transition into equal integer
@@ -148,12 +158,33 @@ def test_pinned_flex_depth_interpolates_shaped_cc_before_smoothing(
             )
             assert restored.complete and restored.instrument, restored.unimplemented
             assert restored.instrument.body.slots == score.body.slots
+            if pressure:
+                raw = canonical.with_suffix('.f32')
+                subprocess.run(
+                    [
+                        probe,
+                        str(canonical),
+                        str(timeline),
+                        str(raw),
+                        '2',
+                        str(block_size),
+                    ],
+                    check=True,
+                    timeout=120,
+                )
+                canonical_audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+                np.testing.assert_array_equal(canonical_audio, audio[label])
         midi = MidiConverter(source='keys', binding=authored.binding, instrument=score)
         messages = [
             (512, NoteOn(channel=1, note=60, velocity=127)),
             (note_off, NoteOff(channel=1, note=60, velocity=0)),
             *(
-                (t, ControlChange(channel=1, controller=1, value=v))
+                (
+                    t,
+                    ChannelPressure(channel=1, pressure=v)
+                    if pressure
+                    else ControlChange(channel=1, controller=1, value=v),
+                )
                 for t, v in cc_events
             ),
         ]
@@ -191,6 +222,55 @@ def test_pinned_flex_depth_interpolates_shaped_cc_before_smoothing(
         assert np.min(dry) > 8 * harness.PCM_ERROR
         actual = signals['controlled'][backend][start:stop, 0] / dry
         np.testing.assert_allclose(actual, rendered, rtol=0, atol=2e-5, err_msg=backend)
+
+
+def test_pinned_depth_pressure_curve_can_seed_the_first_smoother(
+    reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Flexible envelope depth needs the pinned sfizz MIDI probe')
+    folder = reference_paths[3] / 'flex-depth-pressure-initial-curve'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    events = folder / 'events.txt'
+    events.write_text('64 n 60 127\n')
+    audio = []
+    for curve in (0, 2):
+        sfz = folder / f'curve-{curve}.sfz'
+        sfz.write_text(
+            '<control> set_cc7=127\n'
+            + _REGION
+            + _flex(1, 1, 100, 0)
+            + f' eg1_amplitude_oncc129=100 eg1_amplitude_smoothcc129=10 '
+            f'eg1_amplitude_curvecc129={curve}\n'
+        )
+        raw = sfz.with_suffix('.f32')
+        subprocess.run(
+            [probe, str(sfz), str(events), str(raw)], check=True, timeout=120
+        )
+        waveform = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+        soundfile.write(raw.with_suffix('.wav'), waveform, rate, subtype='FLOAT')
+        audio.append(waveform[:, 0])
+    assert np.max(np.abs(audio[0][96:512])) <= harness.PCM_ERROR
+    assert np.min(audio[1][96:160]) > 8 * harness.PCM_ERROR
+    assert np.max(np.abs(audio[1][640:])) <= harness.PCM_ERROR
+    imported = read(
+        folder / 'curve-2.sfz',
+        flex_envelope_response='sfizz_callback',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert not imported.complete
+    assert any(
+        d.location.opcode == 'eg1_amplitude_curvecc129'
+        and 'zero curve start' in d.reason
+        for d in imported.unimplemented
+    )
 
 
 @pytest.mark.parametrize('right_smooth', [1, 10], ids=['independent', 'shared'])

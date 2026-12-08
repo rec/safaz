@@ -788,6 +788,13 @@ Export writes the effective curve, step, and smoothing opcodes. Reimport
 with `sfizz_callback` for the same timing. The portable profiles apply
 event-time input ramps before mapping the depth.
 
+With `sfizz_callback`, envelope depth `oncc129` applies the same interpolation,
+stepping, and smoothing to raw channel pressure. sfizz bypasses the authored
+curve for pressure events but uses its zero-pressure value to initialize the
+smoother. If smoothing is enabled and that value is nonzero, safaz diagnoses
+the curve. Export emits a linear pressure mapping with the effective step and
+smoothing. Plain polyphonic pressure retains key-local timing.
+
 Combined amplitude replacement and modulation on one stage-controlled
 envelope, and stage bindings outside ordinary 7-bit CCs, retain diagnostics.
 

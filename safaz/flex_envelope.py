@@ -334,6 +334,7 @@ def _flex_depths(
     for (option, cc), authored in controls.items():
         controller = pressure_cc_control(cc)
         pressure = not isinstance(controller, int)
+        callback_pressure = callback_timing and controller == 'chanaft'
         _, _, low, high = _destination(option)
         amplitude = option == 'amplitude'
         values = {k: v.value for k, v in authored.items()}
@@ -345,10 +346,14 @@ def _flex_depths(
             step = float(values.get('stepcc', '0'))
         except ValueError:
             depth, curve, smooth, step = float('nan'), -1, -1, -1
-        levels = None if pressure else custom_curves.get(curve)
-        if pressure and (
-            authored.keys() != {'oncc'}
-            or (controller == 'polyaft' and 0 in custom_curves)
+        levels = custom_curves.get(curve) if not pressure or callback_pressure else None
+        if (
+            pressure
+            and not callback_pressure
+            and (
+                authored.keys() != {'oncc'}
+                or (controller == 'polyaft' and 0 in custom_curves)
+            )
         ):
             for item in authored.values():
                 _add_unimplemented(
@@ -360,7 +365,11 @@ def _flex_depths(
             or (not pressure and cc > 127)
             or not (0 if amplitude else low) <= depth <= high
             or not 0 <= curve <= 255
-            or (not pressure and curve in custom_curves and levels is None)
+            or (
+                (not pressure or callback_pressure)
+                and curve in custom_curves
+                and levels is None
+            )
             or not 0 <= smooth <= 65535
             or not (isfinite(step) and step >= 0)
             or 'oncc' not in authored
@@ -375,7 +384,18 @@ def _flex_depths(
             return None
         curve = curve if curve <= 6 else 0
         callback = None
-        if callback_timing and not pressure:
+        if callback_pressure:
+            # sfizz bypasses the curve for pressure events but uses it to
+            # initialize a smoother from the zero pressure at file load.
+            if smooth and controller_points(1, curve, levels)[0].amount:
+                _add_unimplemented(
+                    unimplemented,
+                    authored.get('curvecc', declaration),
+                    'Callback channel pressure smoothing requires a zero curve start',
+                )
+                return None
+            curve, levels = 0, None
+        if callback_timing and (not pressure or callback_pressure):
             step = step / depth if depth > 0 else 0.0
             if not 0 <= step <= 3.4028234663852886e38:
                 _add_unimplemented(
@@ -700,7 +720,7 @@ def _flex_depth_export(
         bounds = (0 if amplitude else low, high)
         step = 0.0
         if binding.callback is not None:
-            if not isinstance(control, int):
+            if control == 'polyaft':
                 return None
             callback = binding.callback
             conversion = _export_callback_depth(
@@ -709,13 +729,19 @@ def _flex_depth_export(
             if conversion is None:
                 return None
             amount, curve, step = conversion
+            if control == 'chanaft' and curve:
+                return None
             callbacks[route.source] = callback
         else:
             conversion = _flex_depth_curve(points, bounds, amplitude, pending)
             if conversion is None:
                 return None
             amount, curve = conversion
-        if not isinstance(control, int) and (curve or milliseconds):
+        if (
+            not isinstance(control, int)
+            and binding.callback is None
+            and (curve or milliseconds)
+        ):
             return None
         cc = control if isinstance(control, int) else PRESSURE_CCS[control]
         values[f'{opcode}_oncc{cc}'] = repr(amount)

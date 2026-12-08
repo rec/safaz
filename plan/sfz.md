@@ -251,8 +251,11 @@ need separate rules for the effective end when the voice exits the loop.
   references in a single voice. Both enge offline backends verify pressure
   changes that hold and resume numbered LFO phase, including isolation from
   an update on another key. Portable depth playback also matches the held
-  references in native live. Multi-voice pinned pressure sharing and
-  interpolation still require a player-specific contract.
+  references in native live. Callback-timed envelope CC129 now interpolates
+  raw pressure with optional steps and smoothing, including through release.
+  A nonzero curve value used to initialize the smoother remains diagnosed.
+  Multi-voice pinned CC130 sharing and callback interpolation for the other
+  pressure destinations still require a player-specific contract.
   Legacy sign crossings, CC curves, and player-specific step timing remain
   open.
   Up to eight deterministic subwaves combine with per-wave frequency ratios,

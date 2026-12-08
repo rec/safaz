@@ -1872,6 +1872,16 @@ the supported SFZ restores the same sampler slots. Both enge offline
 backends and native live match the pinned normalized amplitude trajectories
 within `2e-5` in all 16 cases above.
 
+The 16 corresponding CC129 cases send channel pressure in place of CC1.
+Pinned sfizz bypasses the authored square curve for these events. It still
+steps and smooths the interpolated pressure, and all three enge renderers
+match within `2e-5` through sustain and release. Export retains step and
+smoothing and reimports to the same sampler slots. An additional fixture
+sends no pressure and triggers during the first callback. A reverse curve
+with 10 ms smoothing produces an audible tail from its initial value of
+one, while the linear curve with the same smoothing stays silent. The
+converter diagnoses this nonzero smoother initialization.
+
 ## Moving pitch and pan with envelope depth CCs
 
 The callback-profile fixtures change a curved, smoothed depth CC while
