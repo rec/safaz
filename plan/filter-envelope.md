@@ -28,11 +28,17 @@ Python tests cover inline definitions and library resolution. The shared
 fixture covers note-on eligibility and declared unipolar controls in Python
 and Rust. Control values remain in the part declaration.
 
-1. enge should reuse stage-entry evaluation and prepare its control indices
-   outside the audio callback. Store the entered stage, elapsed time,
-   captured endpoints, and release state for each controlled generator.
-   Verify independently advancing voices, a generator shared by several
-   destinations, and snapshot replay with different render partitions.
+enge `b86803a11470baa6c44f6ecab6110e1199ca7c7a` runs the shared stage-entry
+evaluator in both offline sampler backends. Its regression fixture verifies
+distinct part controls on overlapping voices, one envelope shared by two
+bindings, and snapshot replay across a release. Native live preparation
+diagnoses controlled named envelopes.
+
+1. enge should add native live playback. Prepare part control indices outside
+   the callback and reuse the per-frame stage-entry evaluator. Store captured
+   stages and pending releases with the voice's generator state. Verify
+   snapshot replay and allocation auditing on the same overlapping-voice
+   fixture.
 2. safaz should import and export the same stage controls under
    `portable_stage_entry` for named destinations. Test a filter and an EQ
    destination sharing an envelope, with a CC at stage entry, a CC during
