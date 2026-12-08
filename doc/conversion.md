@@ -461,9 +461,9 @@ Export preserves the oscillator and its amplitude depth. Other bipolar
 waveforms and timed or composite bipolar amplitude retain diagnostics.
 
 `lfo_beat_response="portable_transport"` uses fixed positive `lfoN_beats`
-periods for numbered pitch, volume, pan, cutoff, resonance, and EQ frequency,
-gain and bandwidth on an untimed triangle or pulse with the matching waveform
-profile. A host tempo map supplies
+periods for numbered pitch, volume, pan, output position, cutoff, resonance,
+and EQ frequency, gain and bandwidth on an untimed triangle or pulse with
+the matching waveform profile. A host tempo map supplies
 the playing phase. The voice advances its separate `lfoN_freq` phase while
 transport is stopped and resumes it after subsequent stops. The stopped rate
 defaults to zero. Pass the same predeclared `TempoMap` to enge's offline
@@ -937,6 +937,11 @@ The portable ramp applies to the selected pair and saturates at ±100 percent.
 This mapping requires identity width and centered, fixed input pan so the
 existing stereo balance stage can represent the output position. Export
 retains the `position` spelling and the effective controller curve.
+Under the same stereo layout constraints, `lfoN_position` and
+`egN_position` add numbered LFO and flexible-envelope contributions to
+that output position. Their existing waveform and envelope profiles apply.
+Position depth CCs follow the same rules as pan depth CCs. The beat-LFO
+profile also supports a fixed numbered position depth.
 
 `pan_lfo_response="sfizz_waveforms"` maps numbered `lfoN_pan` to the same
 mono pan or stereo balance. The LFO can share its waveform and timing with

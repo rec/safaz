@@ -150,6 +150,36 @@ def test_position_cc_reports_unrepresentable_stereo_stages(
         assert any(r.source == 'pan-cc-2' for r in slot.modulation.routes)
 
 
+@pytest.mark.parametrize(
+    ('generator', 'opcode'),
+    [
+        ('lfo1_freq=8 lfo1_position=30 lfo1_pan=10', 'lfo1_position'),
+        (
+            'eg1_time0=0 eg1_level0=1 eg1_time1=0.0625 eg1_level1=0 eg1_position=30',
+            'eg1_position',
+        ),
+    ],
+)
+def test_position_generators_cannot_share_the_input_pan_stage(
+    generator: str, opcode: str
+) -> None:
+    compiled = _compile(
+        f'<region> sample=sample.wav output=1 pan_oncc1=20 {generator}',
+        sample_channels=2,
+        midi_binding=MIDI,
+    )
+    assert compiled.instrument and not compiled.complete
+    assert any(
+        isinstance(i.location, SfzLocation)
+        and i.location.opcode == opcode
+        and 'cannot combine with live input pan' in i.reason
+        for i in compiled.unimplemented
+    )
+    slot = compiled.instrument.body.slots[0]
+    assert any(r.source == 'pan-cc-1' for r in slot.modulation.routes)
+    assert all(not r.name.endswith('-position') for r in slot.modulation.routes)
+
+
 @pytest.mark.parametrize('output', [0, 1], ids=['main', 'auxiliary'])
 @pytest.mark.parametrize('stereo', [False, True], ids=['mono', 'stereo'])
 def test_pan_cc_round_trips_on_the_selected_pair(output: int, stereo: bool) -> None:

@@ -74,9 +74,9 @@ from .modulators import (
     numbered_lfo_depth_bounds,
     numbered_lfo_depth_limit,
     numbered_lfo_route,
-    numbered_pan_route,
     numbered_signal_minimum,
     numbered_source_extent,
+    numbered_spatial_route,
     route_depth_control,
     route_depth_scale,
     signed_numbered_amplitude,
@@ -109,6 +109,7 @@ from .release import (
 )
 from .spatial import (
     OutputResponse,
+    is_position_route,
     stereo_opcodes,
     stereo_pair_opcodes,
     valid_stereo_pairs,
@@ -2196,7 +2197,7 @@ def _processing_opcodes(
     elif pan or balance:
         result.append(
             Opcode(
-                name='position' if _has_position_cc(slot) else 'pan',
+                name='position' if _uses_output_position(slot) else 'pan',
                 value=_number_text(100 * (pan or balance)),
             )
         )
@@ -3130,7 +3131,7 @@ def _lfo_export(
             if amplitude
             else 'volume'
             if volume
-            else 'pan'
+            else ('position' if is_position_route(route) else 'pan')
             if pan
             else 'pitch'
             if numbered
@@ -3480,7 +3481,7 @@ def _numbered_audio_lfo_export(
     field = filter_destination or (
         'pitch'
         if carrier.target.parameter == 'tuning_cents'
-        else 'pan'
+        else ('position' if is_position_route(carrier) else 'pan')
         if carrier.target.parameter in ('pan', 'stereo_balance')
         else 'amplitude'
         if linear_amplitude
@@ -3499,7 +3500,7 @@ def _numbered_audio_lfo_export(
         else 1200 * math.log2(endpoint)
         if filter_destination
         else endpoint * 100
-        if depth_field in ('amplitude', 'pan')
+        if depth_field in ('amplitude', 'pan', 'position')
         else endpoint
     )
     if not 0 < estimate <= numbered_lfo_depth_limit(depth_field) * 2:
@@ -3508,8 +3509,8 @@ def _numbered_audio_lfo_export(
     basis = (
         numbered_eq_route(carrier.source, eq_destination, scale)
         if eq_destination is not None
-        else numbered_pan_route(carrier.source, carrier.target, scale)
-        if field == 'pan'
+        else numbered_spatial_route(carrier.source, field, carrier.target, scale)
+        if field in ('pan', 'position')
         else numbered_lfo_route(
             carrier.source, field, scale, signed_amplitude=linear_amplitude
         )
@@ -3551,8 +3552,8 @@ def _numbered_audio_lfo_export(
         slot,
         numbered_eq_route(carrier.source, eq_destination, 1)
         if eq_destination is not None
-        else numbered_pan_route(carrier.source, carrier.target, 1)
-        if field == 'pan'
+        else numbered_spatial_route(carrier.source, field, carrier.target, 1)
+        if field in ('pan', 'position')
         else numbered_lfo_route(
             carrier.source, field, 1, signed_amplitude=linear_amplitude
         ),
@@ -4186,13 +4187,8 @@ def _amplitude_lfo_export(
     return values, supported, generators
 
 
-def _has_position_cc(slot: Slot) -> bool:
-    return any(
-        r.target.name == 'processing'
-        and r.target.parameter == 'stereo_balance'
-        and r.source.startswith('position-cc-')
-        for r in slot.modulation.routes
-    )
+def _uses_output_position(slot: Slot) -> bool:
+    return any(is_position_route(r) for r in slot.modulation.routes)
 
 
 def _pan_modulation_export(
@@ -4215,7 +4211,8 @@ def _pan_modulation_export(
     if not routes:
         return {}, [], set()
     target = routes[0].target
-    position = _has_position_cc(slot)
+    position = _uses_output_position(slot)
+    destination = 'position' if position else 'pan'
     outputs = next(
         p.stream.channels for p in document.outputs if isinstance(p.stream, AudioType)
     )
@@ -4241,7 +4238,7 @@ def _pan_modulation_export(
                 or slot.processing.pan
                 or document.body.settings.processing.pan
                 or document.body.settings.processing.stereo_balance
-                or any(not r.source.startswith('position-cc-') for r in routes)
+                or any(not is_position_route(r) for r in routes)
             )
         )
     ):
@@ -4261,7 +4258,9 @@ def _pan_modulation_export(
             depth_routes.extend(consumed)
             generators.add(reference)
         elif route.source.startswith('flex-envelope-'):
-            flex = flex_envelope_export(slot, route, 'pan', lfo_inputs, pending_curves)
+            flex = flex_envelope_export(
+                slot, route, destination, lfo_inputs, pending_curves
+            )
             if flex is None:
                 return {}, [], set()
             opcodes, reference, consumed = flex
@@ -4273,7 +4272,7 @@ def _pan_modulation_export(
                 route,
                 controllers,
                 pending_curves,
-                'position' if position else 'pan',
+                destination,
                 pressure_control=pressure_control,
                 key_pressure_control=key_pressure_control,
             )

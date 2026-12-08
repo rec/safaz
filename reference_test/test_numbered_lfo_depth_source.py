@@ -166,17 +166,22 @@ def test_numbered_generators_have_independent_pitch_and_volume_depths(
 
 
 @pytest.mark.parametrize('prefix', ['lfo1', 'eg1'])
-@pytest.mark.parametrize('channels', [1, 2], ids=['mono-pan', 'stereo-balance'])
+@pytest.mark.parametrize(
+    ('channels', 'target'),
+    [(1, 'pan'), (2, 'pan'), (2, 'position')],
+    ids=['mono-pan', 'stereo-balance', 'output-position'],
+)
 def test_generator_pan_depth_tracks_cc_and_preserves_shared_volume(
     prefix: str,
     channels: int,
+    target: str,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
         pytest.skip('Pan depth qualification requires the pinned sfizz probe')
-    folder = reference_paths[3] / f'{prefix}-pan-depth-{channels}'
+    folder = reference_paths[3] / f'{prefix}-{target}-depth-{channels}'
     folder.mkdir()
     rate = harness.RATE
     sample = folder / 'sample.wav'
@@ -190,7 +195,10 @@ def test_generator_pan_depth_tracks_cc_and_preserves_shared_volume(
         'loop_mode=loop_continuous loop_start=16 loop_end=4095 end=4095 '
     )
     generator = 'lfo1_wave=6 lfo1_freq_oncc20=12 ' if prefix == 'lfo1' else FLEX_HOLD
-    opcodes = f'{generator}{prefix}_pan=-60 {prefix}_pan_oncc21=120 {prefix}_volume=6'
+    opcodes = (
+        f'{generator}{prefix}_{target}=-60 {prefix}_{target}_oncc21=120 '
+        f'{prefix}_volume=6'
+    )
     onset, change = 512, 4608
     events = folder / 'events.txt'
     events.write_text(f'0 c 20 0\n0 c 21 0\n{onset} n 60 127\n{change} c 21 127\n')
@@ -209,7 +217,7 @@ def test_generator_pan_depth_tracks_cc_and_preserves_shared_volume(
     pinned = reference_render('lfo', opcodes)
     windows = (slice(onset + 768, onset + 1536), slice(change + 768, change + 1536))
     for window, pan in zip(windows, (60, -60), strict=True):
-        fixed = reference_render(f'pan-{pan}', f'pan={pan} volume=-6')
+        fixed = reference_render(f'{target}-{pan}', f'{target}={pan} volume=-6')
         assert np.max(np.abs(fixed[window])) > 100 * harness.PCM_ERROR
         np.testing.assert_allclose(
             pinned[window], fixed[window], rtol=0, atol=harness.PCM_ERROR
@@ -244,7 +252,7 @@ def test_generator_pan_depth_tracks_cc_and_preserves_shared_volume(
         lfo_depth_response='portable_step',
     )
     assert exported.complete, exported.unimplemented
-    assert f'{prefix}_pan_oncc21=120' in exported.contents
+    assert f'{prefix}_{target}_oncc21=120' in exported.contents
     canonical = folder / 'canonical.sfz'
     canonical.write_text(exported.contents)
     restored = import_instrument(canonical)

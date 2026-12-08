@@ -52,6 +52,7 @@ NUMBERED_DEPTH_FIELDS = (
     'volume',
     'amplitude',
     'pan',
+    'position',
     'cutoff',
     'cutoff2',
     'resonance',
@@ -195,6 +196,7 @@ def numbered_lfos(
             ('volume', volume_response, 'amplitude_lfo_response', -144, 48),
             ('amplitude', volume_response, 'amplitude_lfo_response', 0, 10000),
             ('pan', pan_response, 'pan_lfo_response', -200, 200),
+            ('position', pan_response, 'pan_lfo_response', -200, 200),
             ('cutoff', filter_response, 'filter_lfo_response', -12000, 12000),
             ('cutoff2', filter_response, 'filter_lfo_response', -12000, 12000),
             ('resonance', filter_response, 'filter_lfo_response', 0, 96),
@@ -299,7 +301,7 @@ def numbered_lfos(
                     else volume_response
                     if field in ('volume', 'amplitude')
                     else pan_response
-                    if field == 'pan'
+                    if field in ('pan', 'position')
                     else eq_response
                     if field in NUMBERED_EQ_FIELDS
                     else filter_response
@@ -415,6 +417,7 @@ def _fixed_beat_rate(
             'pitch',
             'volume',
             'pan',
+            'position',
             'cutoff',
             'cutoff2',
             'resonance',
@@ -434,8 +437,8 @@ def _fixed_beat_rate(
             _add_unimplemented(
                 unimplemented,
                 declaration,
-                'SFZ beat LFO supports fixed pitch, volume, pan, filter and EQ depths '
-                'on one untimed wave',
+                'SFZ beat LFO supports fixed pitch, volume, pan, position, filter and '
+                'EQ depths on one untimed wave',
             )
         return None
     wave = group.get('wave')
@@ -534,12 +537,16 @@ def route_depth_control(
     )
 
 
-def numbered_pan_route(
-    source: str, target: modulation.Target, depth: float, extent: float = 1.0
+def numbered_spatial_route(
+    source: str,
+    field: str,
+    target: modulation.Target,
+    depth: float,
+    extent: float = 1.0,
 ) -> modulation.Route:
     amount = (depth / 100) * extent
     return modulation.Route(
-        name=f'{source}-pan',
+        name=f'{source}-{field}',
         source=source,
         target=target,
         operation=modulation.Operation.add,
@@ -945,7 +952,7 @@ def numbered_lfo_depth_bounds(field: str) -> tuple[int, int]:
         return -limit, limit
     if field == 'volume':
         return -144, 48
-    if field == 'pan':
+    if field in ('pan', 'position'):
         return -200, 200
     if field == 'amplitude':
         return 0, 10000

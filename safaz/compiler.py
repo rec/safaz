@@ -99,9 +99,9 @@ from .modulators import (
     numbered_eq_route,
     numbered_lfo_route,
     numbered_lfos,
-    numbered_pan_route,
     numbered_signal_minimum,
     numbered_source_extent,
+    numbered_spatial_route,
     selected_wave,
     stepped_bend_points,
     waveform_lfo,
@@ -150,6 +150,7 @@ from .release import (
 from .spatial import (
     OutputResponse,
     canonical_pan_routes,
+    is_position_route,
     stereo_pair_routes,
     stereo_routes,
     valid_stereo_pairs,
@@ -1620,6 +1621,12 @@ def _slot(
     ordinary_attack = (
         control_trigger is None and values.get('trigger', 'attack') == 'attack'
     )
+    position_available = (
+        source_channels == 2
+        and width == 1
+        and not authored_pan
+        and (output_channels == ['left', 'right'] or baked_pair is not None)
+    )
     controller_routes = _continuous_cc(
         region.opcodes,
         midi_available,
@@ -1630,12 +1637,7 @@ def _slot(
         unimplemented,
         key_pressure_enabled=direct_key_pressure_response == 'portable_step',
         ordinary_attack=ordinary_attack,
-        position_available=(
-            source_channels == 2
-            and width == 1
-            and not authored_pan
-            and (output_channels == ['left', 'right'] or baked_pair is not None)
-        ),
+        position_available=position_available,
     )
     for number, suffix, control in (
         (1, 'chanaft', 'channel-pressure'),
@@ -1727,6 +1729,7 @@ def _slot(
         unimplemented,
         custom_curves,
         midi_available=midi_available,
+        position_available=position_available,
     )
     eq_modulators.extend(
         (d, r) for d, r in flex_routes if r.target.name.startswith('eq-')
@@ -1775,57 +1778,77 @@ def _slot(
     routes: list[modulation.Route] = []
     bindings: list[processing.Binding] = []
     generators: dict[str, envelfo.EnveLFO] = {}
-    pan_lfos: dict[int, tuple[ParsedOpcode, modulation.Route]] = {}
+    spatial_lfos: dict[int, tuple[ParsedOpcode, modulation.Route]] = {}
+    position_lfos: dict[int, tuple[ParsedOpcode, modulation.Route]] = {}
     for number, extent, depths, _ in numbered:
-        if (pan := depths.get('pan')) is None:
-            continue
-        declaration, depth = pan
-        if pan_target is None:
-            _add_unimplemented(
-                unimplemented,
-                declaration,
-                'SFZ pan LFO requires left/right output and mono, or stereo '
-                'with identity width and zero output position',
-            )
-            continue
-        source = f'numbered-lfo-{number}'
-        if live := numbered_depths.get(f'{source}-pan'):
-            depth = live[0]
-        pan_lfos[number] = (
-            declaration,
-            numbered_pan_route(
-                source,
-                modulation.Target(name='processing', parameter=pan_target),
-                depth,
-                extent,
+        for field, target, admitted in (
+            ('pan', pan_target, spatial_lfos),
+            (
+                'position',
+                'stereo_balance' if position_available else None,
+                position_lfos,
             ),
-        )
-    position_routes = [
-        r for _, r, _ in controller_routes if r.source.startswith('position-cc-')
-    ]
+        ):
+            if (authored := depths.get(field)) is None:
+                continue
+            declaration, depth = authored
+            if target is None:
+                _add_unimplemented(
+                    unimplemented,
+                    declaration,
+                    'SFZ pan LFO requires left/right output and mono, or stereo '
+                    'with identity width and zero output position'
+                    if field == 'pan'
+                    else 'SFZ position LFO requires stereo routed to one pair with '
+                    'identity width and centered input pan',
+                )
+                continue
+            source = f'numbered-lfo-{number}'
+            if live := numbered_depths.get(f'{source}-{field}'):
+                depth = live[0]
+            admitted[number] = (
+                declaration,
+                numbered_spatial_route(
+                    source,
+                    field,
+                    modulation.Target(name='processing', parameter=target),
+                    depth,
+                    extent,
+                ),
+            )
+    position_routes = (
+        [(d, r) for d, r, _ in controller_routes if is_position_route(r)]
+        + list(position_lfos.values())
+        + [(d, r) for d, r in flex_routes if is_position_route(r)]
+    )
     pan_routes = (
         [
             r
             for _, r, _ in controller_routes
-            if r.target.parameter == pan_target
-            and not r.source.startswith('position-cc-')
+            if r.target.parameter == pan_target and not is_position_route(r)
         ]
-        + [r for _, r in pan_lfos.values()]
-        + [r for _, r in flex_routes if r.target.parameter == pan_target]
+        + [r for _, r in spatial_lfos.values()]
+        + [
+            r
+            for _, r in flex_routes
+            if r.target.parameter == pan_target and not is_position_route(r)
+        ]
     )
     if pan_routes and position_routes:
-        for declaration, route, _ in controller_routes:
-            if route in position_routes:
-                _add_unimplemented(
-                    unimplemented,
-                    declaration,
-                    'SFZ position CC cannot combine with live input pan',
-                )
+        for declaration, _ in position_routes:
+            _add_unimplemented(
+                unimplemented,
+                declaration,
+                'SFZ output position cannot combine with live input pan',
+            )
         controller_routes = [
-            entry for entry in controller_routes if entry[1] not in position_routes
+            entry for entry in controller_routes if not is_position_route(entry[1])
         ]
+        flex_routes = [(d, r) for d, r in flex_routes if not is_position_route(r)]
         position_routes = []
-    if spatial_routes := pan_routes or position_routes:
+    else:
+        spatial_lfos.update(position_lfos)
+    if spatial_routes := pan_routes or [r for _, r in position_routes]:
         target = spatial_routes[0].target.parameter
         base = position if position_routes else authored_pan
         parameters.append(additive_parameter(spatial_routes, base))
@@ -2214,7 +2237,7 @@ def _slot(
         if (
             source not in eq_sources
             and source not in filter_sources
-            and number not in pan_lfos
+            and number not in spatial_lfos
             and not depths.keys() & {'pitch', 'volume', 'amplitude'}
         ):
             continue
@@ -2235,8 +2258,8 @@ def _slot(
                 output='signal' if isinstance(oscillator, envelfo.Patch) else None,
             )
         )
-        if number in pan_lfos:
-            carrier = pan_lfos[number][1]
+        if number in spatial_lfos:
+            carrier = spatial_lfos[number][1]
             routes.append(carrier)
             if live := numbered_depths.get(carrier.name):
                 _, definition, control_bindings = live

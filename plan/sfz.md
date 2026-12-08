@@ -282,9 +282,13 @@ need separate rules for the effective end when the voice exits the loop.
   round-trip under the same portable ramp profile for stereo with identity
   width and centered, fixed input pan. Custom and stepped curves match pinned
   held levels, including on an auxiliary pair. Both offline backends and
-  native live verify the portable ramp and replay during the ramp. Dynamic
-  width, combined input pan and output position modulation, position LFOs
-  and envelopes, and filter gain remain open. The combined spatial case
+  native live verify the portable ramp and replay during the ramp. Numbered
+  LFOs and flexible envelopes can drive the same output position, including
+  independent depth CCs and simultaneous direct position CCs. The fixtures
+  cover moving LFOs, envelope release, and shared generators with other
+  destinations. Beat-synchronized position also follows the verified
+  transport and stopped-rate rules. Dynamic width, combined input pan and
+  output position modulation, and filter gain remain open. The combined spatial case
   needs separate sampler stages for input pan, width, and output position.
   Unscheduled host transport changes and modulation of beat periods remain open.
   Smoothed and stepped bend have a portable wheel-position profile with

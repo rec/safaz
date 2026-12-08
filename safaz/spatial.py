@@ -3,9 +3,21 @@
 from math import acos, asin, atan2, cos, isclose, pi, sin, sqrt
 from typing import Literal
 
+from ufor.modulation import Route
 from ufor.samples.processing import ChannelRoute, PanLaw, pan_gains
 
 OutputResponse = Literal['diagnose', 'stereo_pairs', 'sfizz_static_buses']
+
+
+def is_position_route(route: Route) -> bool:
+    return (
+        route.target.name == 'processing'
+        and route.target.parameter == 'stereo_balance'
+        and (
+            route.source.startswith('position-cc-')
+            or route.name == f'{route.source}-position'
+        )
+    )
 
 
 def valid_stereo_pairs(outputs: list[str]) -> bool:

@@ -53,6 +53,7 @@ def flex_envelopes(
     custom_curves: dict[int, list[float] | None],
     *,
     midi_available: bool,
+    position_available: bool,
 ) -> tuple[
     envelfo.Envelope | None,
     dict[str, envelfo.Envelope],
@@ -225,6 +226,14 @@ def flex_envelopes(
                     )
                     continue
                 target = modulation.Target(name='processing', parameter=pan_target)
+            elif option == 'position' and not position_available:
+                _add_unimplemented(
+                    unimplemented,
+                    declaration,
+                    'SFZ position envelope requires stereo routed to one pair with '
+                    'identity width and centered input pan',
+                )
+                continue
             ratio = option in CONTROLLER_RATIOS
             points = _points(option, minimum, depth)
             if ratio and all(p.amount == 1 for p in points):
@@ -505,7 +514,7 @@ def flex_envelope_export(
                 )
             )
         candidates = (d for estimate in estimates for d in nearby_values(estimate))
-    elif destination in ('amplitude', 'pan'):
+    elif destination in ('amplitude', 'pan', 'position'):
         candidates = nearby_values(end * 100)
     else:
         candidates = iter((end,))
@@ -542,7 +551,7 @@ def _flex_depth_export(
         logarithm = log10 if ratio[0] == 10 else log2
         estimate = logarithm(end) * ratio[1]
     else:
-        estimate = end * 100 if destination in ('amplitude', 'pan') else end
+        estimate = end * 100 if destination in ('amplitude', 'pan', 'position') else end
     if not 0 < estimate <= 2 * numbered_lfo_depth_limit(destination):
         return None
     scale = 2.0 ** round(log2(estimate))
@@ -727,9 +736,12 @@ def _destination(option: str) -> tuple[modulation.Target, modulation.Unit, int, 
             low,
             high,
         )
-    if option == 'pan':
+    if option in ('pan', 'position'):
         return (
-            modulation.Target(name='processing', parameter='pan'),
+            modulation.Target(
+                name='processing',
+                parameter='pan' if option == 'pan' else 'stereo_balance',
+            ),
             modulation.Unit.normalized,
             low,
             high,
@@ -747,7 +759,7 @@ def _destination(option: str) -> tuple[modulation.Target, modulation.Unit, int, 
 
 def _points(option: str, minimum: int, depth: float) -> list[modulation.Point]:
     ratio = CONTROLLER_RATIOS.get(option)
-    if option in ('amplitude', 'pan'):
+    if option in ('amplitude', 'pan', 'position'):
         depth /= 100
     return [
         modulation.Point(

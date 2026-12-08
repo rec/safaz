@@ -34,6 +34,15 @@ from safaz.reader import read
         ),
         pytest.param(True, False, 'cc', False, 'position', id='position-custom-curve'),
         pytest.param(True, True, 'cc', True, 'position', id='auxiliary-position-step'),
+        pytest.param(True, False, 'cc-and-lfo', False, 'position', id='position-lfo'),
+        pytest.param(
+            True,
+            True,
+            'cc-and-envelope',
+            True,
+            'position',
+            id='auxiliary-position-envelope',
+        ),
     ],
 )
 def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
@@ -71,14 +80,14 @@ def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
         f'{target}=-25 {target}_oncc1={depth} {target}_smoothcc1=8 '
         + ('output=1 ' if auxiliary else '')
         + (
-            'lfo1_freq=8 lfo1_wave=0 lfo1_phase=0.25 lfo1_pan=20 '
+            f'lfo1_freq=8 lfo1_wave=0 lfo1_phase=0.25 lfo1_{target}=20 '
             'lfo1_delay=0.015625 lfo1_fade=0.0625 '
             if modulator == 'cc-and-lfo'
             else ''
         )
         + (
-            f'eg1_pan=20 eg1_time0=0.03125 eg1_level0={sustain_level} eg1_sustain=0 '
-            'eg1_time1=0.03125 eg1_level1=0 ampeg_release=0.4 '
+            f'eg1_{target}=20 eg1_time0=0.03125 eg1_level0={sustain_level} '
+            'eg1_sustain=0 eg1_time1=0.03125 eg1_level1=0 ampeg_release=0.4 '
             if envelope
             else ''
         )

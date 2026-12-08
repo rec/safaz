@@ -139,6 +139,7 @@ def lfo_parameter_control(name: str) -> tuple[str, str, str, LfoControlInput] | 
             'volume',
             'amplitude',
             'pan',
+            'position',
             'cutoff',
             'cutoff2',
             'resonance',
@@ -414,12 +415,12 @@ def support_table() -> str:
         'CCs with nonnegative gains, including explicit zero depth.',
         '`pan_cc_response="portable_ramp"` maps pan CCs to mono pan or stereo '
         'balance. Position CCs use stereo output position with identity width '
-        'and fixed, centered input pan. Both profiles saturate the summed '
+        'and fixed, centered input pan. Both controls saturate the summed '
         'position at the pan endpoints.',
         '`pan_lfo_response="sfizz_waveforms"` maps numbered pan LFOs to '
         'the same targets and checks their combined range with pan CCs. '
-        'Numbered pan LFOs and fixed linear pan envelopes can use a selected '
-        'stereo pair.',
+        'Numbered pan and position LFOs and fixed pan and position envelopes '
+        'can use a selected stereo pair under the same layout constraints.',
         '`filter_cc_response="portable_ramp"` maps live CCs to cutoff and Q '
         'on both supported filters, subject to the combined modulation bounds.',
         '`filter_pressure_response="portable_step"` maps the sfizz opcodes '
@@ -804,7 +805,7 @@ INITIAL_CONTROLLER = re.compile(r'set_cc(\d+)')
 FLEX_ENVELOPE = re.compile(r'eg(\d+)_(\w+)')
 FLEX_STAGE_CC = re.compile(r'(time|level)(\d)_oncc(\d+)')
 FLEX_DEPTH_CC = re.compile(
-    r'(pitch|pan|volume|amplitude|cutoff[12]?|resonance[12]?|eq[123](?:freq|gain|bw))_'
+    r'(pitch|pan|position|volume|amplitude|cutoff[12]?|resonance[12]?|eq[123](?:freq|gain|bw))_'
     r'(oncc|cc|curvecc|stepcc|smoothcc)(\d+)'
 )
 EQUALIZER_BAND = re.compile(r'eq(\d+|N)_(freq|bw|gain|type|vel(?:2|to)(?:freq|gain))')
@@ -1276,7 +1277,7 @@ TEMPLATES = {
 }
 LFO_PARAMETER_CC = re.compile(
     r'(lfo\d+|amplfo|pitchlfo|fillfo)_'
-    r'(freq|depth|pitch|volume|amplitude|pan|cutoff[12]?|resonance[12]?|'
+    r'(freq|depth|pitch|volume|amplitude|pan|position|cutoff[12]?|resonance[12]?|'
     r'eq[123](?:freq|gain|bw))_'
     r'(oncc|curvecc|stepcc|smoothcc)(\d+)'
 )
@@ -1286,7 +1287,7 @@ LEGACY_LFO_PRESSURE = re.compile(
 )
 NUMBERED_LFO = re.compile(
     r'lfo(\d+)_(freq\w*|phase\w*|delay\w*|fade\w*|wave\d*|pitch\w*|volume\w*|pan\w*|'
-    r'cutoff\w*|resonance\w*|amplitude\w*|'
+    r'cutoff\w*|resonance\w*|amplitude\w*|position\w*|'
     r'eq[123](?:freq|gain|bw)(?:_\w+)?|'
     r'beats\w*|steps|step\d+\w*|count|offset\d*|ratio\d*|scale\d*)'
 )
@@ -1299,6 +1300,7 @@ FLEX_ENVELOPE_DESTINATIONS = (
     'volume',
     'amplitude',
     'pan',
+    'position',
     'cutoff',
     'cutoff2',
     'resonance',
@@ -1329,6 +1331,7 @@ NUMBERED_LFO_FIELDS = {
     'volume',
     'amplitude',
     'pan',
+    'position',
     'steps',
     *(f'step{index}' for index in range(1, 129)),
     *(

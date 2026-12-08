@@ -33,9 +33,9 @@ ONSET, PLAY, SEEK_PLAYING, STOP, SEEK_STOPPED, RESUME = (
 )
 
 
-@pytest.mark.parametrize('destination', ['volume', 'pan', 'pulse'])
+@pytest.mark.parametrize('destination', ['volume', 'pan', 'pulse', 'position'])
 def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
-    destination: Literal['volume', 'pan', 'pulse'],
+    destination: Literal['volume', 'pan', 'pulse', 'position'],
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -48,7 +48,10 @@ def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
     rate = harness.RATE
     amplitude = 1 / 32
     soundfile.write(
-        folder / 'source.wav', np.full(rate, amplitude), rate, subtype='PCM_16'
+        folder / 'source.wav',
+        np.full((rate, 2 if destination == 'position' else 1), amplitude),
+        rate,
+        subtype='PCM_16',
     )
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
@@ -59,6 +62,7 @@ def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
         + {
             'volume': 'lfo1_wave=0 pan=-100 lfo1_volume=6\n',
             'pan': 'lfo1_wave=0 lfo1_pan=50\n',
+            'position': 'lfo1_wave=0 lfo1_position=50\n',
             'pulse': 'lfo1_wave=3 pan=-100 lfo1_volume=6\n',
         }[destination]
     )
@@ -75,8 +79,11 @@ def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
     soundfile.write(raw.with_suffix('.wav'), audio, rate, subtype='FLOAT')
 
     frames = np.arange(ONSET + 256, RESUME + 8192)
-    level = amplitude * 10 ** (3 / 20) * harness.MASTER_GAIN
-    if destination != 'pan':
+    compensation = (
+        10 ** (6 / 20) / 2**0.5 if destination == 'position' else 10 ** (3 / 20)
+    )
+    level = amplitude * compensation * harness.MASTER_GAIN
+    if destination in ('volume', 'pulse'):
         shape = _seek_triangle(frames)
         if destination == 'pulse':
             pulse = _seek_pulse(frames)
@@ -112,11 +119,13 @@ def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
 
 
 @pytest.mark.parametrize('wave', [0, 3], ids=['triangle', 'square'])
+@pytest.mark.parametrize('target', ['pan', 'position'])
 def test_fixed_beat_lfo_shares_seeks_across_pitch_volume_and_pan(
     reference_output: Path,
     wave: int,
+    target: str,
 ) -> None:
-    folder = reference_output / f'portable-beat-lfo-seeks-{wave}'
+    folder = reference_output / f'portable-beat-lfo-seeks-{target}-{wave}'
     folder.mkdir()
     rate = harness.RATE
     sample = folder / 'stereo.wav'
@@ -130,7 +139,7 @@ def test_fixed_beat_lfo_shares_seeks_across_pitch_volume_and_pan(
     sfz.write_text(
         '<region> sample=stereo.wav key=60 amp_veltrack=0 pitch_keytrack=0 '
         f'lfo1_freq=3 lfo1_beats=2 lfo1_wave={wave} '
-        'lfo1_pitch=75 lfo1_volume=6 lfo1_pan=50\n'
+        f'lfo1_pitch=75 lfo1_volume=6 lfo1_{target}=50\n'
     )
     compiled = read(
         sfz,
@@ -144,7 +153,7 @@ def test_fixed_beat_lfo_shares_seeks_across_pitch_volume_and_pan(
     exported = write(document, lfo_beat_response='portable_transport')
     assert exported.complete, exported.unimplemented
     assert 'lfo1_beats=2' in exported.contents
-    assert 'lfo1_pan=50' in exported.contents
+    assert f'lfo1_{target}=50' in exported.contents
     onset = Trigger(
         tick=ONSET, ordinal=0, part='main', trigger_id='note', key=60, velocity=1
     )
