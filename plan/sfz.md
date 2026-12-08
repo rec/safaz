@@ -292,8 +292,11 @@ need separate rules for the effective end when the voice exits the loop.
   `2b8261794a8ffaab98d5e64f48c16141d0fcac12` defines independent input balance,
   width and output position, with a shared channel-matrix contract and
   canonical pair validation in Python and Rust.
-  The combined spatial case still needs enge per-frame routing and safaz
-  conversion against that model.
+  enge revision `aea83469afd81c73dd645f6727badbd630628674` applies all three
+  stages per frame on the selected pair. Both offline backends and native
+  live verify the result and snapshot replay with callback allocation
+  auditing. safaz still needs to import and export the combined stages
+  against those dependency revisions.
   Unscheduled host transport changes and modulation of beat periods remain open.
   Smoothed and stepped bend have a portable wheel-position profile with
   per-part state and snapshot coverage. Stepped held levels match pinned
