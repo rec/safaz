@@ -413,7 +413,9 @@ def support_table() -> str:
         '`amplitude_cc_response="portable_ramp"` maps sfizz linear amplitude '
         'CCs with nonnegative gains, including explicit zero depth.',
         '`pan_cc_response="portable_ramp"` maps pan CCs to mono pan or stereo '
-        'balance where the combined position stays in range.',
+        'balance. Position CCs use stereo output position with identity width '
+        'and fixed, centered input pan. Both profiles saturate the summed '
+        'position at the pan endpoints.',
         '`pan_lfo_response="sfizz_waveforms"` maps numbered pan LFOs to '
         'the same targets and checks their combined range with pan CCs. '
         'Numbered pan LFOs and fixed linear pan envelopes can use a selected '
@@ -787,7 +789,7 @@ CONTROLLER_CONDITION = re.compile(r'(lo|hi)cc(\d+)')
 CONTROLLER_TRIGGER = re.compile(r'(on_lo|on_hi)cc(\d+)')
 CONTROLLER_CROSSFADE = re.compile(r'(xf(?:in|out)_(?:lo|hi))cc(\d+)')
 CONTINUOUS_CC = re.compile(
-    r'(pitch|tune|pan|volume|gain|amplitude|cutoff[12]?|resonance[12]?|eq[123]_(?:freq|gain|bw))_'
+    r'(pitch|tune|pan|position|volume|gain|amplitude|cutoff[12]?|resonance[12]?|eq[123]_(?:freq|gain|bw))_'
     r'(oncc|cc|curvecc|smoothcc|stepcc)(\d+)'
 )
 SAMPLE_WINDOW_CC = re.compile(r'(offset|end)_(?:oncc|cc)(\d+)')

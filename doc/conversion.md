@@ -138,6 +138,8 @@ With `pan_cc_response="portable_ramp"`, mono CC pan and stereo CC balance run
 within the selected pair. Numbered pan LFOs and fixed linear pan envelopes
 also use that pair. Dynamic stereo balance requires identity width and zero
 output position. Export retains the base pan, smoothing and modulation.
+Stereo output position CCs use the selected pair with identity width and
+centered, fixed input pan.
 The dry stereo-pair profile diagnoses effect sends and routes spanning pairs.
 Pinned sfizz folds pairs onto available stereo outputs.
 The portable profile reports an index outside the configured pairs at its
@@ -927,6 +929,14 @@ The sfizz pan law saturates the sum at −100 and 100 percent.
 CC curves, steps in percent, and per-part smoothing use the same portable
 rules. Held levels agree with pinned sfizz. Export preserves the effective
 curve and smoothing with the MIDI binding.
+
+The same profile maps `position_onccN` and `position_ccN` to stereo
+output position. It accepts a static `position` base, depths from −200 to
+200 percent, and the same predefined or custom curves, steps and smoothing.
+The portable ramp applies to the selected pair and saturates at ±100 percent.
+This mapping requires identity width and centered, fixed input pan so the
+existing stereo balance stage can represent the output position. Export
+retains the `position` spelling and the effective controller curve.
 
 `pan_lfo_response="sfizz_waveforms"` maps numbered `lfoN_pan` to the same
 mono pan or stereo balance. The LFO can share its waveform and timing with

@@ -2047,6 +2047,7 @@ EQ_FIELDS = {
 CONTROLLER_DEPTHS = {
     'pitch': (-12000, 12000, 'cents', 120000),
     'pan': (-200, 200, 'percent', 200),
+    'position': (-200, 200, 'percent', 200),
     'volume': (-144, 48, 'dB', 6000),
     'amplitude': (-10000, 10000, 'percent', 10000),
     'cutoff': (-12000, 12000, 'cents', 1_000_000),

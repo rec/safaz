@@ -2196,7 +2196,7 @@ def _processing_opcodes(
     elif pan or balance:
         result.append(
             Opcode(
-                name='pan',
+                name='position' if _has_position_cc(slot) else 'pan',
                 value=_number_text(100 * (pan or balance)),
             )
         )
@@ -3781,13 +3781,14 @@ def _continuous_cc_export(
 ) -> dict[str, str] | None:
     ratio = CONTROLLER_RATIOS.get(target)
     amplitude = target == 'amplitude'
-    percent = amplitude or target == 'pan'
+    spatial = target in ('pan', 'position')
+    percent = amplitude or spatial
     eq = EQ_FIELDS.get(target.partition('_')[2])
     if eq is None:
         low, high, _, limit = CONTROLLER_DEPTHS[target]
         unit = (
             modulation.Unit.normalized
-            if target == 'pan'
+            if spatial
             else modulation.Unit.ratio
             if ratio or amplitude
             else modulation.Unit.cents
@@ -4185,6 +4186,15 @@ def _amplitude_lfo_export(
     return values, supported, generators
 
 
+def _has_position_cc(slot: Slot) -> bool:
+    return any(
+        r.target.name == 'processing'
+        and r.target.parameter == 'stereo_balance'
+        and r.source.startswith('position-cc-')
+        for r in slot.modulation.routes
+    )
+
+
 def _pan_modulation_export(
     document: SampleInstrumentScore,
     slot: Slot,
@@ -4205,6 +4215,7 @@ def _pan_modulation_export(
     if not routes:
         return {}, [], set()
     target = routes[0].target
+    position = _has_position_cc(slot)
     outputs = next(
         p.stream.channels for p in document.outputs if isinstance(p.stream, AudioType)
     )
@@ -4214,13 +4225,23 @@ def _pan_modulation_export(
         or additive_parameter(routes, getattr(slot.processing, target.parameter))
         not in slot.modulation.parameters
         or (
-            paired
+            (paired or position)
             and (
                 document.body.pan_law != processing.PanLaw.sfizz
                 or processing.spatial_pair_start(
                     outputs, slot.channels, stereo=target.parameter == 'stereo_balance'
                 )
                 is None
+            )
+        )
+        or (
+            position
+            and (
+                target.parameter != 'stereo_balance'
+                or slot.processing.pan
+                or document.body.settings.processing.pan
+                or document.body.settings.processing.stereo_balance
+                or any(not r.source.startswith('position-cc-') for r in routes)
             )
         )
     ):
@@ -4252,7 +4273,7 @@ def _pan_modulation_export(
                 route,
                 controllers,
                 pending_curves,
-                'pan',
+                'position' if position else 'pan',
                 pressure_control=pressure_control,
                 key_pressure_control=key_pressure_control,
             )

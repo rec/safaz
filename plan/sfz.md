@@ -278,8 +278,14 @@ need separate rules for the effective end when the voice exits the loop.
   CC values with a moving LFO and linear pan envelope release.
   A pinned sfizz fixture confirms saturation after summing two held pan
   controllers at both endpoints for mono and stereo sources. The portable
-  sfizz pan law also saturates the combined position. Dynamic width and
-  output position, other spatial modulators, and filter gain remain open.
+  sfizz pan law also saturates the combined position. Output position CCs
+  round-trip under the same portable ramp profile for stereo with identity
+  width and centered, fixed input pan. Custom and stepped curves match pinned
+  held levels, including on an auxiliary pair. Both offline backends and
+  native live verify the portable ramp and replay during the ramp. Dynamic
+  width, combined input pan and output position modulation, position LFOs
+  and envelopes, and filter gain remain open. The combined spatial case
+  needs separate sampler stages for input pan, width, and output position.
   Unscheduled host transport changes and modulation of beat periods remain open.
   Smoothed and stepped bend have a portable wheel-position profile with
   per-part state and snapshot coverage. Stepped held levels match pinned

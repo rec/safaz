@@ -119,6 +119,37 @@ def test_stereo_pairs_diagnose_incompatible_pan_cc_and_effect_sends(
     )
 
 
+@pytest.mark.parametrize(
+    ('channels', 'spatial', 'reason'),
+    [
+        (1, '', 'requires stereo'),
+        (2, 'width=50', 'identity width'),
+        (2, 'pan=-25', 'centered input pan'),
+        (2, 'pan_oncc2=20', 'cannot combine with live input pan'),
+        (2, 'lfo1_freq=8 lfo1_pan=10', 'cannot combine with live input pan'),
+    ],
+)
+def test_position_cc_reports_unrepresentable_stereo_stages(
+    channels: int, spatial: str, reason: str
+) -> None:
+    compiled = _compile(
+        f'<region> sample=sample.wav output=1 {spatial} position_oncc1=30',
+        sample_channels=channels,
+        midi_binding=MIDI,
+    )
+    assert compiled.instrument and not compiled.complete
+    assert any(
+        isinstance(i.location, SfzLocation)
+        and i.location.opcode == 'position_oncc1'
+        and reason in i.reason
+        for i in compiled.unimplemented
+    )
+    slot = compiled.instrument.body.slots[0]
+    assert all(not r.source.startswith('position-cc-') for r in slot.modulation.routes)
+    if spatial == 'pan_oncc2=20':
+        assert any(r.source == 'pan-cc-2' for r in slot.modulation.routes)
+
+
 @pytest.mark.parametrize('output', [0, 1], ids=['main', 'auxiliary'])
 @pytest.mark.parametrize('stereo', [False, True], ids=['mono', 'stereo'])
 def test_pan_cc_round_trips_on_the_selected_pair(output: int, stereo: bool) -> None:

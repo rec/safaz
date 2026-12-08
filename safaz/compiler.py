@@ -387,6 +387,7 @@ def compile_instrument(
         'volume': volume_cc_response,
         'amplitude': amplitude_cc_response,
         'pan': pan_cc_response,
+        'position': pan_cc_response,
         'cutoff': filter_cc_response,
         'cutoff2': filter_cc_response,
         'resonance': filter_cc_response,
@@ -1629,6 +1630,12 @@ def _slot(
         unimplemented,
         key_pressure_enabled=direct_key_pressure_response == 'portable_step',
         ordinary_attack=ordinary_attack,
+        position_available=(
+            source_channels == 2
+            and width == 1
+            and not authored_pan
+            and (output_channels == ['left', 'right'] or baked_pair is not None)
+        ),
     )
     for number, suffix, control in (
         (1, 'chanaft', 'channel-pressure'),
@@ -1793,20 +1800,41 @@ def _slot(
                 extent,
             ),
         )
-    if pan_target is not None and (
-        pan_routes := [
-            r for _, r, _ in controller_routes if r.target.parameter == pan_target
+    position_routes = [
+        r for _, r, _ in controller_routes if r.source.startswith('position-cc-')
+    ]
+    pan_routes = (
+        [
+            r
+            for _, r, _ in controller_routes
+            if r.target.parameter == pan_target
+            and not r.source.startswith('position-cc-')
         ]
         + [r for _, r in pan_lfos.values()]
         + [r for _, r in flex_routes if r.target.parameter == pan_target]
-    ):
-        parameters.append(additive_parameter(pan_routes, authored_pan))
+    )
+    if pan_routes and position_routes:
+        for declaration, route, _ in controller_routes:
+            if route in position_routes:
+                _add_unimplemented(
+                    unimplemented,
+                    declaration,
+                    'SFZ position CC cannot combine with live input pan',
+                )
+        controller_routes = [
+            entry for entry in controller_routes if entry[1] not in position_routes
+        ]
+        position_routes = []
+    if spatial_routes := pan_routes or position_routes:
+        target = spatial_routes[0].target.parameter
+        base = position if position_routes else authored_pan
+        parameters.append(additive_parameter(spatial_routes, base))
         if baked_pair is not None:
             kwargs['channels'] = canonical_pan_routes(
                 baked_pair, stereo=source_channels == 2
             )
-            if 'pan' in values:
-                processing_values[pan_target] = authored_pan
+        if base:
+            processing_values[target] = base
     slot_processing = processing.Processing.model_validate(processing_values)
     if processing_values:
         kwargs['processing'] = slot_processing
@@ -3754,6 +3782,7 @@ def _continuous_cc(
     *,
     key_pressure_enabled: bool,
     ordinary_attack: bool,
+    position_available: bool,
 ) -> list[tuple[ParsedOpcode, modulation.Route, processing.ControlBinding]]:
     groups: dict[tuple[str, int], dict[str, ParsedOpcode]] = {}
     for declaration in declarations:
@@ -3771,6 +3800,7 @@ def _continuous_cc(
         ratio = CONTROLLER_RATIOS.get(target)
         amplitude = target == 'amplitude'
         pan = target == 'pan'
+        position = target == 'position'
         eq_band, _, eq_field = target.partition('_')
         eq = EQ_FIELDS.get(eq_field)
         if eq is None:
@@ -3800,7 +3830,15 @@ def _continuous_cc(
                 'key pressure'
             )
         elif responses[target] == 'diagnose':
-            profile = 'eq' if eq else 'filter' if filter_name else target
+            profile = (
+                'eq'
+                if eq
+                else 'filter'
+                if filter_name
+                else 'pan'
+                if position
+                else target
+            )
             reason = f'SFZ {target} CC requires {profile}_cc_response="portable_ramp"'
         elif not midi_available and channel_pressure:
             reason = (
@@ -3821,6 +3859,11 @@ def _continuous_cc(
             reason = (
                 'SFZ pan CC requires mono or canonical left/right stereo to one '
                 'stereo pair, with identity width and zero output position for stereo'
+            )
+        elif position and not position_available:
+            reason = (
+                'SFZ position CC requires stereo routed to one pair with '
+                'identity width and centered input pan'
             )
         elif filter_name is not None and filter_name not in filters:
             reason = f'SFZ {target} CC requires a supported static filter'
@@ -3851,13 +3894,15 @@ def _continuous_cc(
             custom_curves.get(curve),
             ratio=ratio,
             step=step,
-            percent=amplitude or pan,
+            percent=amplitude or pan or position,
         )
         name = f'{target}-cc-{number}'
         if eq is not None:
             address = modulation.Target(
                 name=f'eq-sfz-eq-{eq_band[2:]}', parameter=eq[0]
             )
+        elif position:
+            address = modulation.Target(name='processing', parameter='stereo_balance')
         elif pan and pan_target is not None:
             address = modulation.Target(name='processing', parameter=pan_target)
         elif filter_name is None:
@@ -3883,7 +3928,7 @@ def _continuous_cc(
                     unit=eq[1]
                     if eq is not None
                     else modulation.Unit.normalized
-                    if pan
+                    if pan or position
                     else modulation.Unit.ratio
                     if ratio or amplitude
                     else modulation.Unit.cents,

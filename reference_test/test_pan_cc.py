@@ -18,17 +18,22 @@ from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
 
 
-@pytest.mark.parametrize('stereo', [False, True], ids=['mono', 'stereo'])
 @pytest.mark.parametrize(
-    ('stepped', 'modulator', 'auxiliary'),
+    ('stereo', 'stepped', 'modulator', 'auxiliary', 'target'),
     [
         *(
-            (s, m, False)
+            (stereo, s, m, False, 'pan')
+            for stereo in (False, True)
             for s in (False, True)
             for m in ('cc', 'cc-and-lfo', 'cc-and-envelope')
         ),
-        pytest.param(False, 'cc-and-lfo', True, id='auxiliary-lfo'),
-        pytest.param(True, 'cc-and-envelope', True, id='auxiliary-envelope'),
+        *(
+            (stereo, s, m, True, 'pan')
+            for stereo in (False, True)
+            for s, m in ((False, 'cc-and-lfo'), (True, 'cc-and-envelope'))
+        ),
+        pytest.param(True, False, 'cc', False, 'position', id='position-custom-curve'),
+        pytest.param(True, True, 'cc', True, 'position', id='auxiliary-position-step'),
     ],
 )
 def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
@@ -36,6 +41,7 @@ def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
     stepped: bool,
     modulator: Literal['cc', 'cc-and-lfo', 'cc-and-envelope'],
     auxiliary: bool,
+    target: Literal['pan', 'position'],
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -43,7 +49,7 @@ def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
         pytest.skip('Exact note timing requires the pinned sfizz MIDI probe')
-    folder = output / f'pan-cc-{stereo}-{stepped}-{modulator}-{auxiliary}'
+    folder = output / f'{target}-cc-{stereo}-{stepped}-{modulator}-{auxiliary}'
     folder.mkdir()
     rate = harness.RATE
     source = np.zeros((rate, 2 if stereo else 1))
@@ -61,8 +67,8 @@ def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
     pair = slice(2, 4) if auxiliary else slice(0, 2)
     path.write_text(
         '<control> set_cc7=127 set_cc1=20\n'
-        '<region> sample=a.wav key=60 pitch_keytrack=0 amp_veltrack=0 pan=-25 '
-        f'pan_oncc1={depth} pan_smoothcc1=8 '
+        '<region> sample=a.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
+        f'{target}=-25 {target}_oncc1={depth} {target}_smoothcc1=8 '
         + ('output=1 ' if auxiliary else '')
         + (
             'lfo1_freq=8 lfo1_wave=0 lfo1_phase=0.25 lfo1_pan=20 '
@@ -77,9 +83,10 @@ def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
             else ''
         )
         + (
-            'pan_curvecc1=4 pan_stepcc1=12.5\n'
+            f'{target}_curvecc1=4 {target}_stepcc1=12.5\n'
             if stepped
-            else 'pan_curvecc1=7\n<curve> curve_index=7 v000=-0.3 v064=0.5 v127=0.1\n'
+            else f'{target}_curvecc1=7\n'
+            '<curve> curve_index=7 v000=-0.3 v064=0.5 v127=0.1\n'
         )
     )
     binding = SfzMidiBindingRequest(
@@ -152,6 +159,8 @@ def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
         output_response='stereo_pairs' if auxiliary else 'diagnose',
     )
     assert exported.complete, exported.unimplemented
+    assert f'{target}=-25\n' in exported.contents
+    assert f'{target}_oncc1=' in exported.contents
     event_path = folder / 'events.txt'
     event_path.write_text(
         f'{onset} n 60 127\n{change} c 1 96\n'
@@ -219,7 +228,7 @@ def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
                 rtol=0,
                 atol=1e-10,
             )
-    if auxiliary:
+    if auxiliary or target == 'position':
         engine = NativeLiveEngine({'pan': PersistentSampler(prepared, voices=1)}, rate)
         live = np.empty((rate, len(channels)))
         engine.advance_into({'pan': actions}, [], 0, split, live[:split])
