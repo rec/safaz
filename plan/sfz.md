@@ -197,11 +197,12 @@ need separate rules for the effective end when the voice exits the loop.
   controller curves, stepped mappings on the MIDI pressure grid, and linear
   input smoothing. Both
   offline backends and native live verify keyed behavior through release,
-  and snapshot replay covers an in-progress ramp. Pinned playback still needs
-  callback-level selection of the first requesting voice across slots, with
-  one shared smoother per source configuration and zero raw pressure on
-  callbacks with no requester. Verify release handover and snapshot replay
-  against the pinned fixture in both offline backends and native live.
+  and snapshot replay covers an in-progress ramp. uFor defines callback
+  key-pressure groups. Both enge offline backends render their shared
+  smoothers in enge's voice order and replay a snapshot after the requesting
+  voice ends within a callback. Native live support, sfizz's reusable
+  voice-slot order, and safaz import and export remain open. Qualify the
+  integrated profile with the pinned fixture, including release handover.
   Held sfizz probes verify additive rate and volume depth from MIDI CCs for
   legacy amplitude LFOs and numbered volume LFOs. Matching sfizz's
   within-block pressure interpolation remains open. Numbered depth
