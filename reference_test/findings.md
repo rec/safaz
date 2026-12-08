@@ -1872,6 +1872,24 @@ the supported SFZ restores the same sampler slots. Both enge offline
 backends and native live match the pinned normalized amplitude trajectories
 within `2e-5` in all 16 cases above.
 
+## Moving pitch and pan with envelope depth CCs
+
+The callback-profile fixtures change a curved, smoothed depth CC while
+the envelope is rising and again during release. They cover pitch, mono
+pan, and stereo balance with 256- and 257-frame callbacks. Export followed
+by reimport preserves the sampler slots. Both enge offline backends and
+native live replay the release callback sample for sample after a restore.
+
+An affine PCM source and a dry render recover fractional source position
+independently of the voice gain. All enge renders agree with pinned sfizz
+within one source frame in the attack and release windows. sfizz integrates
+the current pitch increment before reading the frame, except at onset.
+enge reads the frame before advancing. Gain-normalized pan angle matches
+within two cosine-table intervals for mono and three for stereo. The
+pinned stereo path applies both pan and position table lookups. These
+bounds leave source traversal order and pan-table rounding visible in the
+comparison.
+
 ## Additional work beyond the prompt
 
 None for this follow-up. The preceding three-platform rerun separately

@@ -13,11 +13,10 @@ spans uFor, enveLFO, enge and safaz. See [the design](../doc/filter-envelope-des
 
 ## Remaining feature priorities
 
-1. Qualify moving pitch and pan with live envelope depth against pinned sfizz.
-2. Scope live aftertouch modulation, additional LFO and CC destinations, and
+1. Scope live aftertouch modulation, additional LFO and CC destinations, and
    live modifiers. Player-specific gain smoothing and within-block
    controller step timing still need verified mappings.
-3. Remaining articulation rules: richer controller-trigger combinations,
+2. Remaining articulation rules: richer controller-trigger combinations,
    repeated-note masking and release-tail termination. Specify portable rules
    before importing them.
 
@@ -31,7 +30,9 @@ See [reference qualification](reference-test.md). Native/authored agreement is
 established for the tested profiles; full sfizz waveform equivalence and
 repeatability are not. The parabolic filter-LFO profile matches the pinned
 player's waveform equation. Its remaining rendered residual is tracked
-alongside the existing triangle profile's different waveform.
+alongside the existing triangle profile's different waveform. Exact pitch
+traversal order and sfizz cosine-table rounding remain open beyond the
+bounded moving envelope-depth comparisons.
 
 ## Designs that need a separate contract
 
@@ -381,8 +382,11 @@ need separate rules for the effective end when the voice exits the loop.
   callbacks. SFZ import and export preserve the controller curve, normalized
   step, and smoothing under the callback profile. All three enge renderers
   match the [pinned amplitude depth trajectories](../reference_test/findings.md#flexible-envelope-destination-depth-timing)
-  through sustain and release. Moving pitch and pan with live depth remain
-  open.
+  through sustain and release. Moving pitch, mono pan, and stereo balance
+  also round-trip under this profile. The attack and release fixtures
+  compare fractional source position to within one frame and stereo angle
+  to within two mono or three stereo cosine-table intervals. All three
+  enge renderers replay the release callback sample for sample.
   Pinned sfizz captures controller-derived stage duration and level from
   the callback start, including for stages entered later in that callback.
   `egN_dynamic` refreshes values every 16 frames while retaining elapsed
