@@ -2068,3 +2068,20 @@ The dynamic filter realization accounts for the parabolic profile's remaining
 error in this window. The triangle profile also has the deliberate waveform
 difference measured above. The full signed comparisons retain their original
 clocks, inputs and limits.
+
+## Direct CC130 callback sharing
+
+The [two-key pressure fixture](test_direct_pressure_source.py) isolates
+volume on opposite stereo channels. Depths of 6 and 12 dB share a source
+when their steps are 1.5 and 3 dB. Raising the second step to 6 dB gives
+it a separate source that reads its own requesting voice. Both cases use
+the same custom curve and are verified without smoothing and with a 2 ms
+ramp. The last pressure event queued for the selected key supplies the
+whole callback, including frames before the event. The player applies
+the curve and normalized quantization before smoothing. A silent callback
+advances the smoother toward the quantized value of zero raw pressure.
+
+In the shared case, note-off at frame 1024 leaves the first voice in control
+through its terminal fade. The surviving voice supplies pressure beginning
+at frame 3840 in the 256-frame fixture. The smoother continues from the
+previous source value when ownership changes.

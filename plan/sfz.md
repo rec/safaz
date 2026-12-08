@@ -186,13 +186,22 @@ need separate rules for the effective end when the voice exits the loop.
   the direct `pitch_chanaft`, `volume_chanaft`, `pitch_polyaft`, and
   `volume_polyaft` spellings. Its generic CC130 route shares the first
   requesting voice's key pressure across the render block, including
-  voices playing other keys. The explicit direct key-pressure step profile
-  uses pressure from the matching part and key at the event frame for
-  pitch, volume, amplitude, and pan. It supports controller curves, stepped
-  mappings on the MIDI pressure grid, and linear input smoothing. Both
+  voices playing other keys. The
+  [pinned callback fixture](../reference_test/test_direct_pressure_source.py)
+  verifies that equal normalized steps share the source across different
+  depths. Each source reads the selected key's final queued pressure for the
+  callback, maps the curve, quantizes, then smooths. The releasing voice keeps
+  supplying its key through the terminal fade. The explicit direct
+  key-pressure step profile uses pressure from the matching part and key at
+  the event frame for pitch, volume, amplitude, and pan. It supports
+  controller curves, stepped mappings on the MIDI pressure grid, and linear
+  input smoothing. Both
   offline backends and native live verify keyed behavior through release,
-  and snapshot replay covers an in-progress ramp. Pinned sfizz's block-shared
-  CC130 timing and post-mapping smoothing remain open.
+  and snapshot replay covers an in-progress ramp. Pinned playback still needs
+  callback-level selection of the first requesting voice across slots, with
+  one shared smoother per source configuration and zero raw pressure on
+  callbacks with no requester. Verify release handover and snapshot replay
+  against the pinned fixture in both offline backends and native live.
   Held sfizz probes verify additive rate and volume depth from MIDI CCs for
   legacy amplitude LFOs and numbered volume LFOs. Matching sfizz's
   within-block pressure interpolation remains open. Numbered depth
