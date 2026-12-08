@@ -775,6 +775,19 @@ For native live, supply the same control map to enge's `PersistentSampler`.
 Each call to `NativeLiveEngine.advance_into` defines one callback. A live
 snapshot preserves the envelope and carried controls at callback boundaries.
 
+The callback profile also maps ordinary 7-bit destination-depth CCs through
+their built-in or custom curves before interpolating within the callback.
+Steps divide the interpolation into held levels. A positive authored depth
+normalizes the step, and negative depths use continuous interpolation.
+Smoothing follows interpolation on groups of up to 16 frames from the
+callback start. Shared controller trajectories advance through callbacks
+without sounding voices. Depth CCs use the same callback bounds and
+snapshot rules as stage controls. They carry their curves in the score and
+need a controller-number map only when the instrument also uses stage controls.
+Export writes the effective curve, step, and smoothing opcodes. Reimport
+with `sfizz_callback` for the same timing. The portable profiles apply
+event-time input ramps before mapping the depth.
+
 Combined amplitude replacement and modulation on one stage-controlled
 envelope, and stage bindings outside ordinary 7-bit CCs, retain diagnostics.
 

@@ -1867,6 +1867,11 @@ recovered trajectories agree with the expected signal to within `2e-5`.
 These results cover destination-depth CCs. Stage duration and level controls
 use separate callback timing.
 
+Reimporting with `flex_envelope_response="sfizz_callback"` after exporting
+the supported SFZ restores the same sampler slots. Both enge offline
+backends and native live match the pinned normalized amplitude trajectories
+within `2e-5` in all 16 cases above.
+
 ## Additional work beyond the prompt
 
 None for this follow-up. The preceding three-platform rerun separately

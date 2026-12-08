@@ -121,6 +121,77 @@ def test_pinned_flex_depth_interpolates_shaped_cc_before_smoothing(
     else:
         assert rendered[1] > 0
 
+    binding = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+    samples = soundfile.read(folder / 'sample.wav', always_2d=True)[0]
+    signals = {}
+    for label in ('neutral', 'controlled'):
+        authored = read(
+            folder / f'{label}.sfz',
+            flex_envelope_response='sfizz_callback',
+            midi_binding=binding,
+        )
+        assert authored.complete and authored.instrument and authored.binding, (
+            authored.unimplemented
+        )
+        score = authored.instrument
+        if label == 'controlled':
+            exported = write(score, midi_binding=authored.binding)
+            assert exported.complete, exported.unimplemented
+            canonical = folder / 'canonical.sfz'
+            canonical.write_text(exported.contents)
+            restored = read(
+                canonical, flex_envelope_response='sfizz_callback', midi_binding=binding
+            )
+            assert restored.complete and restored.instrument, restored.unimplemented
+            assert restored.instrument.body.slots == score.body.slots
+        midi = MidiConverter(source='keys', binding=authored.binding, instrument=score)
+        messages = [
+            (512, NoteOn(channel=1, note=60, velocity=127)),
+            (note_off, NoteOff(channel=1, note=60, velocity=0)),
+            *(
+                (t, ControlChange(channel=1, controller=1, value=v))
+                for t, v in cc_events
+            ),
+        ]
+        performance = [
+            e
+            for i, (t, m) in enumerate(sorted(messages, key=lambda x: x[0]))
+            for e in midi.feed(m, tick=t, ordinal=i)
+        ]
+        prepared = sample_instrument.prepare(score, {score.assets[0].name: samples})
+        actions = sample_instrument.prepare_trace(prepared, performance, seed=0).actions
+        live = NativeLiveEngine(
+            {'sampler': sample_instrument.PersistentSampler(prepared)}, block_size
+        )
+        offline = {
+            b: sample_instrument.OfflineSampler(prepared, b)
+            for b in ('numpy', 'native')
+        }
+        output = {b: np.empty((stop, 2)) for b in (*offline, 'live')}
+        for first in range(0, stop, block_size):
+            last = first + block_size
+            queued = [a for a in actions if first <= a.tick < last]
+            live.advance_into(
+                {'sampler': queued}, [], first, last, output['live'][first:last]
+            )
+            for backend, sampler in offline.items():
+                output[backend][first:last] = sampler.advance(
+                    queued,
+                    first,
+                    last,
+                    callback_end=last if label == 'controlled' else None,
+                )
+        signals[label] = output
+    for backend in signals['controlled']:
+        dry = signals['neutral'][backend][start:stop, 0]
+        assert np.min(dry) > 8 * harness.PCM_ERROR
+        actual = signals['controlled'][backend][start:stop, 0] / dry
+        np.testing.assert_allclose(actual, rendered, rtol=0, atol=2e-5, err_msg=backend)
+
 
 @pytest.mark.parametrize('right_smooth', [1, 10], ids=['independent', 'shared'])
 def test_pinned_depth_smoothing_retains_controller_state_when_a_voice_joins(

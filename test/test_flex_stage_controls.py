@@ -5,6 +5,7 @@ import pytest
 from ufor.envelfo import EnvelopeStageControls
 from ufor.interface import ScoreReference
 from ufor.samples.metadata import AudioMetadata
+from ufor.samples.processing import ControlBinding
 from ufor.time import Rate, Timebase
 
 from safaz.compiler import compile_instrument
@@ -14,6 +15,7 @@ from safaz.model import SfzCompileResult, SfzLocation, SfzMidiBindingRequest
 from safaz.parser import parse
 
 
+@pytest.mark.parametrize('profile', ['portable_linear', 'sfizz_callback'])
 @pytest.mark.parametrize(
     'depths',
     [
@@ -34,12 +36,14 @@ from safaz.parser import parse
         'eg1_eq1gain_oncc1=0.25 eg1_eq1bw_oncc1=0.125',
     ],
 )
-def test_fixed_envelope_destination_depth_round_trips(depths: str) -> None:
+def test_fixed_envelope_destination_depth_round_trips(
+    depths: str, profile: Literal['portable_linear', 'sfizz_callback']
+) -> None:
     result = _compile(
         '<control> set_cc1=64\n'
         '<region> sample=a.wav loop_mode=no_loop eg1_time0=0.1 '
         f'eg1_level0=0.75 eg1_time1=0.1 {depths}',
-        profile='portable_linear',
+        profile=profile,
         filter_response='sfizz_rbj',
         eq_response='sfizz_rbj',
     )
@@ -53,7 +57,7 @@ def test_fixed_envelope_destination_depth_round_trips(depths: str) -> None:
     assert '_oncc' in exported.contents
     restored = _compile(
         exported.contents,
-        profile='portable_linear',
+        profile=profile,
         filter_response='sfizz_rbj',
         eq_response='sfizz_rbj',
     )
@@ -61,27 +65,36 @@ def test_fixed_envelope_destination_depth_round_trips(depths: str) -> None:
     assert restored.instrument.body.slots == body.slots
 
 
-def test_fixed_envelope_depth_custom_curve_overrides_built_in_curve() -> None:
+@pytest.mark.parametrize('profile', ['portable_sampled', 'sfizz_callback'])
+def test_fixed_envelope_depth_custom_curve_overrides_built_in_curve(
+    profile: Literal['portable_sampled', 'sfizz_callback'],
+) -> None:
     result = _compile(
         '<curve> curve_index=0 v000=-0.5 v064=0.25 v127=0.75\n'
         '<region> sample=a.wav loop_mode=no_loop '
         'eg1_time0=0.1 eg1_level0=0.75 eg1_time1=0.1 eg1_pitch_oncc1=240',
-        profile='portable_sampled',
+        profile=profile,
     )
     assert result.complete and result.instrument and result.binding, (
         result.unimplemented
     )
     slot = result.instrument.body.slots[0]
     route = next(r for r in slot.modulation.routes if r.target.parameter == 'depth')
-    assert [route.points[i].amount for i in (0, 64, 127)] == [
-        -120 / 256,
-        60 / 256,
-        180 / 256,
-    ]
+    if profile == 'sfizz_callback':
+        binding = next(b for b in slot.bindings if b.name == route.source)
+        assert isinstance(binding, ControlBinding) and binding.callback is not None
+        assert [binding.callback.points[i] for i in (0, 64, 127)] == [-0.5, 0.25, 0.75]
+        assert [p.amount for p in route.points] == [-120 / 256, 180 / 256]
+    else:
+        assert [route.points[i].amount for i in (0, 64, 127)] == [
+            -120 / 256,
+            60 / 256,
+            180 / 256,
+        ]
     exported = write(result.instrument, midi_binding=result.binding)
     assert exported.complete, exported.unimplemented
     assert '<curve>' in exported.contents
-    restored = _compile(exported.contents, profile='portable_sampled')
+    restored = _compile(exported.contents, profile=profile)
     assert restored.complete and restored.instrument, restored.unimplemented
     assert restored.instrument.body.slots[0] == slot
 

@@ -13,9 +13,7 @@ spans uFor, enveLFO, enge and safaz. See [the design](../doc/filter-envelope-des
 
 ## Remaining feature priorities
 
-1. Complete SFZ import and export for callback-timed envelope
-   destination-depth CCs, then compare the rendered trajectory
-   with [pinned sfizz](../reference_test/findings.md#flexible-envelope-destination-depth-timing).
+1. Qualify moving pitch and pan with live envelope depth against pinned sfizz.
 2. Scope live aftertouch modulation, additional LFO and CC destinations, and
    live modifiers. Player-specific gain smoothing and within-block
    controller step timing still need verified mappings.
@@ -380,8 +378,11 @@ need separate rules for the effective end when the voice exits the loop.
   enge offline backends and native live render continuous and stepped
   trajectories and replay an in-flight smoother sample for sample. Native
   live preallocates its trajectory storage and advances it during silent
-  callbacks. SFZ import and export, direct waveform comparison with pinned
-  sfizz, and moving pitch and pan with live depth remain open.
+  callbacks. SFZ import and export preserve the controller curve, normalized
+  step, and smoothing under the callback profile. All three enge renderers
+  match the [pinned amplitude depth trajectories](../reference_test/findings.md#flexible-envelope-destination-depth-timing)
+  through sustain and release. Moving pitch and pan with live depth remain
+  open.
   Pinned sfizz captures controller-derived stage duration and level from
   the callback start, including for stages entered later in that callback.
   `egN_dynamic` refreshes values every 16 frames while retaining elapsed

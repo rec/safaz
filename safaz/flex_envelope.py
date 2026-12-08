@@ -215,7 +215,13 @@ def flex_envelopes(
         assert body is not None
         source = f'flex-envelope-{number}'
         live = _flex_depths(
-            source, group, depth_ccs, midi_available, custom_curves, unimplemented
+            source,
+            group,
+            depth_ccs,
+            midi_available,
+            custom_curves,
+            unimplemented,
+            callback_timing=response == 'sfizz_callback',
         )
         if live is None:
             continue
@@ -302,6 +308,8 @@ def _flex_depths(
     midi_available: bool,
     custom_curves: dict[int, list[float] | None],
     unimplemented: list[UnimplementedFeature],
+    *,
+    callback_timing: bool,
 ) -> dict[str, tuple[ParsedOpcode, RouteDepthModulation]] | None:
     controls: dict[tuple[str, int], dict[str, ParsedOpcode]] = {}
     for name, declaration in declarations.items():
@@ -313,7 +321,15 @@ def _flex_depths(
         )
     grouped: dict[
         str,
-        list[tuple[LfoControlInput, list[modulation.Point], Fraction, ParsedOpcode]],
+        list[
+            tuple[
+                LfoControlInput,
+                list[modulation.Point],
+                Fraction,
+                ParsedOpcode,
+                processing.CallbackControlResponse | None,
+            ]
+        ],
     ] = {}
     for (option, cc), authored in controls.items():
         controller = pressure_cc_control(cc)
@@ -357,9 +373,26 @@ def _flex_depths(
             for item in authored.values():
                 _add_unimplemented(unimplemented, item, reason)
             return None
-        points = controller_points(
-            depth, curve if curve <= 6 else 0, levels, percent=amplitude, step=step
-        )
+        curve = curve if curve <= 6 else 0
+        callback = None
+        if callback_timing and not pressure:
+            step = step / depth if depth > 0 else 0.0
+            if not 0 <= step <= 3.4028234663852886e38:
+                _add_unimplemented(
+                    unimplemented,
+                    declaration,
+                    'Callback depth step cannot be represented in binary32',
+                )
+                return None
+            callback = processing.CallbackControlResponse(
+                points=[p.amount for p in controller_points(1, curve, levels)],
+                step=step,
+            )
+            points = _callback_depth_points(callback, depth, amplitude)
+        else:
+            points = controller_points(
+                depth, curve, levels, percent=amplitude, step=step
+            )
         limit = high / 100 if amplitude else numbered_lfo_depth_limit(option)
         if any(
             not (-limit if not amplitude else 0) <= p.amount <= limit for p in points
@@ -372,14 +405,14 @@ def _flex_depths(
             return None
         if amplitude or any(p.amount for p in points):
             grouped.setdefault(option, []).append(
-                (controller, points, Fraction(smooth, 1000), declaration)
+                (controller, points, Fraction(smooth, 1000), declaration, callback)
             )
     result: dict[str, tuple[ParsedOpcode, RouteDepthModulation]] = {}
     for option, entries in grouped.items():
         base = float(group[option].value) if option in group else 0.0
         _, _, low, high = _destination(option)
         scale = route_depth_range_scale(
-            option, base, [_depth_range(p) for _, p, _, _ in entries]
+            option, base, [_depth_range(p) for _, p, _, _, _ in entries]
         )
         declaration = entries[0][3]
         amplitude = option == 'amplitude'
@@ -391,7 +424,7 @@ def _flex_depths(
                 not amplitude
                 and any(
                     (p.amount / scale) * scale != p.amount
-                    for _, ps, _, _ in entries
+                    for _, ps, _, _, _ in entries
                     for p in ps
                 )
             )
@@ -402,17 +435,35 @@ def _flex_depths(
                 'Combined SFZ envelope depth exceeds its finite basis',
             )
             return None
+        routes = [
+            (c, _flex_depth_route(f'{source}-{option}', c, p, scale, amplitude), s)
+            for c, p, s, _, _ in entries
+        ]
         graph = route_depth_definition(
             option,
             base,
             scale,
-            [
-                (c, _flex_depth_route(f'{source}-{option}', c, p, scale, amplitude), s)
-                for c, p, s, _ in entries
-            ],
+            routes,
+            {
+                r.source: callback
+                for (_, r, _), e in zip(routes, entries, strict=True)
+                if (callback := e[4]) is not None
+            },
         )
         result[option] = declaration, graph
     return result
+
+
+def _callback_depth_points(
+    callback: processing.CallbackControlResponse, amount: float, amplitude: bool
+) -> list[modulation.Point]:
+    low, high = min(callback.points), max(callback.points)
+    if callback.step:
+        low, high = min(0.0, low), max(0.0, high)
+    depth = amount / 100 if amplitude else amount
+    return [
+        modulation.Point(input=v, amount=v * depth) for v in dict.fromkeys((low, high))
+    ]
 
 
 def _depth_range(points: list[modulation.Point]) -> tuple[float, float]:
@@ -622,6 +673,7 @@ def _flex_depth_export(
     ranges: list[tuple[float, float]] = []
     values = {opcode: repr(base)}
     seen: set[LfoControlInput] = set()
+    callbacks: dict[str, processing.CallbackControlResponse] = {}
     pending = curves.copy()
     for route in routes:
         binding = next((b for b in slot.bindings if b.name == route.source), None)
@@ -645,12 +697,24 @@ def _flex_depth_export(
         ]
         if route != _flex_depth_route(carrier.name, control, points, scale, amplitude):
             return None
-        conversion = _flex_depth_curve(
-            points, (0 if amplitude else low, high), amplitude, pending
-        )
-        if conversion is None:
-            return None
-        amount, curve = conversion
+        bounds = (0 if amplitude else low, high)
+        step = 0.0
+        if binding.callback is not None:
+            if not isinstance(control, int):
+                return None
+            callback = binding.callback
+            conversion = _export_callback_depth(
+                points, callback, bounds, amplitude, pending
+            )
+            if conversion is None:
+                return None
+            amount, curve, step = conversion
+            callbacks[route.source] = callback
+        else:
+            conversion = _flex_depth_curve(points, bounds, amplitude, pending)
+            if conversion is None:
+                return None
+            amount, curve = conversion
         if not isinstance(control, int) and (curve or milliseconds):
             return None
         cc = control if isinstance(control, int) else PRESSURE_CCS[control]
@@ -659,12 +723,16 @@ def _flex_depth_export(
             values[f'{opcode}_curvecc{cc}'] = str(curve)
         if milliseconds:
             values[f'{opcode}_smoothcc{cc}'] = str(milliseconds.numerator)
+        if step:
+            values[f'{opcode}_stepcc{cc}'] = repr(step)
         ranges.append(_depth_range(points))
         controls.append((control, route, binding.smoothing))
         seen.add(control)
     if not ranges or route_depth_range_scale(destination, base, ranges) != scale:
         return None
-    _, definition, bindings = route_depth_definition(destination, base, scale, controls)
+    _, definition, bindings = route_depth_definition(
+        destination, base, scale, controls, callbacks
+    )
     if (
         definition.parameters != [parameter]
         or minimum == 0
@@ -675,6 +743,55 @@ def _flex_depth_export(
         return None
     curves.update(pending)
     return values, routes
+
+
+def _export_callback_depth(
+    points: list[modulation.Point],
+    callback: processing.CallbackControlResponse,
+    bounds: tuple[int, int],
+    amplitude: bool,
+    curves: dict[tuple[float, ...], int],
+) -> tuple[float, int, float] | None:
+    endpoint = max(points, key=lambda p: abs(p.input))
+    estimate = endpoint.amount / endpoint.input if endpoint.input else 0.0
+    amount = next(
+        (
+            a
+            for a in nearby_values(estimate * (100 if amplitude else 1))
+            if bounds[0] <= a <= bounds[1]
+            and (a or amplitude)
+            and points == _callback_depth_points(callback, a, amplitude)
+        ),
+        None,
+    )
+    if amount is None:
+        return None
+    step = 0.0
+    if callback.step:
+        if amount <= 0:
+            return None
+        restored = next(
+            (
+                s
+                for s in nearby_values(callback.step * amount)
+                if isfinite(s) and s / amount == callback.step
+            ),
+            None,
+        )
+        if restored is None:
+            return None
+        step = restored
+    for curve in range(7):
+        if callback.points == [p.amount for p in controller_points(1, curve)]:
+            return amount, curve, step
+    levels = tuple(callback.points)
+    if len(levels) != 128 or any(abs(v) > 1e16 for v in levels):
+        return None
+    curve = curves.get(levels, len(curves) + 7)
+    if curve > 255:
+        return None
+    curves[levels] = curve
+    return amount, curve, step
 
 
 def _flex_depth_curve(

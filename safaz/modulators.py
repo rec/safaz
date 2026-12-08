@@ -1,6 +1,6 @@
 """SFZ modulation signals expressed using portable generator composition."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from fractions import Fraction
 from math import (
     ceil,
@@ -21,7 +21,7 @@ from ufor import envelfo, modulation, oscillator, segments
 from ufor.control import Clock
 from ufor.lfo import Reset
 from ufor.number import bounded_number
-from ufor.samples.processing import ControlBinding
+from ufor.samples.processing import CallbackControlResponse, ControlBinding
 
 from .model import ParsedOpcode, UnimplementedFeature
 from .parser import _add_unimplemented
@@ -1071,9 +1071,18 @@ def route_depth_definition(
     base: float,
     scale: float,
     controls: Sequence[tuple[LfoControlInput, modulation.Route, Fraction]],
+    callbacks: Mapping[str, CallbackControlResponse] | None = None,
 ) -> RouteDepthModulation:
     sources, bindings = zip(
-        *(_lfo_control_source(r, c, smoothing=s) for c, r, s in controls),
+        *(
+            _lfo_control_source(
+                r,
+                c,
+                smoothing=s,
+                callback=callbacks.get(r.source) if callbacks else None,
+            )
+            for c, r, s in controls
+        ),
         strict=True,
     )
     routes = [r for _, r, _ in controls]
@@ -1099,6 +1108,7 @@ def _lfo_control_source(
     controller: LfoControlInput,
     *,
     smoothing: Fraction = Fraction(0),
+    callback: CallbackControlResponse | None = None,
 ) -> tuple[modulation.Source, ControlBinding]:
     if isinstance(controller, int):
         control = 'sustain' if controller == 64 else f'cc-{controller}'
@@ -1108,13 +1118,14 @@ def _lfo_control_source(
         modulation.Source(
             name=route.source,
             scope='trigger' if controller == 'polyaft' else 'part',
-            minimum=0,
-            maximum=1,
+            minimum=route.points[0].input if callback is not None else 0,
+            maximum=route.points[-1].input if callback is not None else 1,
         ),
         ControlBinding(
             name=route.source,
             control=control,
             smoothing=smoothing,
+            callback=callback,
         ),
     )
 
