@@ -748,10 +748,21 @@ amplitude envelope governs the voice's lifetime.
 
 The portable clock reads controls at the exact stage boundary. Pinned
 sfizz's fixed stage-entry path can read the callback-start value when a
-CC changes earlier in the same callback. Dynamic refresh
-(`egN_dynamic=1`), combined amplitude replacement and modulation on one
-stage-controlled envelope, and stage bindings outside ordinary 7-bit CCs
-retain diagnostics.
+CC changes earlier in the same callback.
+
+With `flex_envelope_response="portable_dynamic"` and `egN_dynamic=1`, the
+active stage also refreshes on a 16-frame grid measured from voice onset,
+including during release. The envelope retains the stage entry level and
+elapsed time. A shortened positive duration that has elapsed advances
+from the last emitted level. A duration of zero applies the refreshed
+target before advancing. Note-off captures the last emitted level before
+refreshing the stage it leaves. The grid survives render partitioning and
+snapshot restore. Pinned sfizz restarts the grid with each callback.
+Export writes `egN_dynamic=1` on dynamic controlled envelopes. With no
+stage control depths, safaz can use fixed stages and omit the flag.
+
+Combined amplitude replacement and modulation on one stage-controlled
+envelope, and stage bindings outside ordinary 7-bit CCs, retain diagnostics.
 
 ## Timed chokes
 

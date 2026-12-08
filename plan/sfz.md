@@ -13,7 +13,7 @@ spans uFor, enveLFO, enge and safaz. See [the design](../doc/filter-envelope-des
 
 ## Remaining feature priorities
 
-1. Define dynamic envelope refresh and pinned callback-start capture.
+1. Define the callback schedule for exact pinned envelope capture and refresh.
    Qualify pinned timing for envelope-depth CC interpolation and smoothing.
 2. Scope live aftertouch modulation, additional LFO and CC destinations, and
    live modifiers. Player-specific gain smoothing and within-block
@@ -383,8 +383,10 @@ need separate rules for the effective end when the voice exits the loop.
   depth follows the portable captured values through release during attack.
   The pinned comparison qualifies RMS windows when the controller arrives
   before the callback containing entry. Exact pinned capture and refresh
-  need a host block schedule. The portable dynamic profile is still open.
-  See [the remaining envelope work](filter-envelope.md).
+  need a host block schedule. `portable_dynamic` imports and exports
+  `egN_dynamic=1` for bounded stage controls, with a voice-relative
+  16-frame refresh grid through sustain and release. See
+  [the remaining envelope work](filter-envelope.md).
 - **Articulation history and retirement.** The pinned repeated-note fixture
   verifies that `note_polyphony=1` counts matching voices by group and key.
   With default masking or `note_selfmask=on`, a louder voice survives a

@@ -61,13 +61,12 @@ shortens attack to zero.
 
 ### Portable dynamic controls
 
-The portable dynamic profile is pending implementation. Use the existing
-bounded stage-control model for ordinary note-on voice amplitude and named
-envelopes. Apply the same control bounds and duration rounding as stage
-entry. Read stage controls at each stage entrance and every 16 rendered
-frames from voice onset. Continue that grid through release. Read the part
-control values visible at the frame being evaluated, including same-frame
-CC events. The cadence is independent of host render partitions.
+The portable dynamic profile uses the bounded stage-control model for
+ordinary note-on voice amplitude and named envelopes. It applies the same
+control bounds and duration rounding as stage entry. It reads part controls
+at each stage entrance and every 16 rendered frames from voice onset,
+continuing that grid through release. It sees same-frame CC events at
+stage entry and refresh. The cadence is independent of host render partitions.
 
 On the note-off frame, skip the remaining held stages and start the release
 from the last emitted level, or from the initial level if the envelope has
@@ -82,13 +81,16 @@ elapsed time, evaluate it from its original entry using the revised
 duration. Use the existing portable envelope convention of evaluating a
 positive stage at zero progress on its entry frame.
 
-Preserve the voice-relative refresh phase, stage index, elapsed frames,
-entry level, sampled duration and target, and last emitted level across
-snapshot restore. Verify the transition cases, control changes during
-sustain and release, and different render splits across both offline
-backends and native live before enabling SFZ import and export. Exact pinned
-sfizz playback still requires a callback schedule and uses sfizz's
-first-sample interpolation convention.
+uFor `1a5879c` declares the mode and enveLFO `8bc3e9b` implements it in
+Python and Rust. enge `f9a2214` renders amplitude and named envelopes in
+both offline backends and native live. The evaluator preserves refresh
+phase, stage entry, sampled duration and target, and the previous level
+across snapshots. safaz imports and exports those envelopes under
+`portable_dynamic`. The SFZ render fixture verifies that an off-grid stage
+entry keeps the voice refresh grid, a held sustain target follows CC changes,
+and release timing stays stable across snapshot restore. Exact pinned sfizz
+playback still requires a callback schedule and uses sfizz's first-sample
+interpolation convention.
 
 ## Additional work beyond the prompt
 

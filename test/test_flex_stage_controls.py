@@ -110,15 +110,20 @@ def test_fixed_envelope_reports_unrepresentable_depth_controls(
     )
 
 
-def test_stage_entry_amplitude_round_trips_signed_cc_depths_and_shapes() -> None:
+@pytest.mark.parametrize('dynamic', [False, True], ids=['stage-entry', 'dynamic'])
+def test_controlled_amplitude_round_trips_signed_cc_depths_and_shapes(
+    dynamic: bool,
+) -> None:
+    profile = 'portable_dynamic' if dynamic else 'portable_stage_entry'
     result = _compile(
         '<control> set_cc1=64\n'
         '<region> sample=a.wav loop_mode=no_loop '
-        'eg2_ampeg=1 eg2_sustain=1 eg2_dynamic=0 '
+        f'eg2_ampeg=1 eg2_sustain=1 eg2_dynamic={int(dynamic)} '
         'eg2_time0=0.0625 eg2_shape0=4 eg2_level0=0.25 eg2_level0_oncc1=0.25 '
         'eg2_time0_oncc2=0.0625 eg2_time0_oncc5=-0.03125 '
         'eg2_level1=0.75 eg2_level1_oncc3=-0.25 '
-        'eg2_time2=0.0625 eg2_level2=0 eg2_shape2=-4 eg2_time2_oncc4=0.0625'
+        'eg2_time2=0.0625 eg2_level2=0 eg2_shape2=-4 eg2_time2_oncc4=0.0625',
+        profile=profile,
     )
     assert result.complete and result.instrument is not None, result.unimplemented
     assert result.binding is not None
@@ -126,6 +131,7 @@ def test_stage_entry_amplitude_round_trips_signed_cc_depths_and_shapes() -> None
     assert body.settings.controls['cc-1'].default == 64 / 127
     envelope = body.slots[0].envelope
     assert envelope is not None
+    assert envelope.dynamic_stage_controls is dynamic
     assert envelope.stage_controls == [
         EnvelopeStageControls(
             phase='on',
@@ -147,7 +153,8 @@ def test_stage_entry_amplitude_round_trips_signed_cc_depths_and_shapes() -> None
     assert 'eg1_time2_oncc4=625e-4' in exported.contents
     assert 'eg1_shape0=4.0' in exported.contents
     assert 'eg1_shape2=-4.0' in exported.contents
-    restored = _compile(exported.contents)
+    assert ('eg1_dynamic=1' in exported.contents) is dynamic
+    restored = _compile(exported.contents, profile=profile)
     assert restored.complete and restored.instrument is not None, restored.unimplemented
     assert restored.instrument.body.slots[0].envelope == envelope
     assert restored.instrument.body.settings.controls == body.settings.controls
@@ -176,6 +183,13 @@ def test_stage_entry_amplitude_round_trips_signed_cc_depths_and_shapes() -> None
             True,
             'portable_stage_entry',
             'egN_dynamic=0',
+        ),
+        (
+            'eg1_ampeg=1 eg1_dynamic=sometimes',
+            'eg1_time0_oncc1=0.1',
+            True,
+            'portable_dynamic',
+            'egN_dynamic requires a boolean',
         ),
         (
             'eg1_ampeg=1 eg1_pitch=50',
@@ -242,13 +256,19 @@ def test_stage_entry_diagnostics_keep_the_authored_controller_location(
     assert envelope is not None and not envelope.stage_controls
 
 
-def test_named_stage_controls_and_live_depth_share_one_filter_and_eq_envelope() -> None:
+@pytest.mark.parametrize('dynamic', [False, True], ids=['stage-entry', 'dynamic'])
+def test_named_stage_controls_and_live_depth_share_one_filter_and_eq_envelope(
+    dynamic: bool,
+) -> None:
+    profile = 'portable_dynamic' if dynamic else 'portable_stage_entry'
     result = _compile(
         '<region> sample=a.wav loop_mode=no_loop amp_veltrack=0 '
+        f'eg1_dynamic={int(dynamic)} '
         'cutoff=2000 eq1_freq=2400 '
         'eq1_gain=2 eq1_bw=1 eg1_time0=0.125 eg1_level0=0.25 '
         'eg1_level0_oncc20=0.5 eg1_time1=0.125 eg1_time1_oncc21=-0.0625 '
         'eg1_cutoff=-500 eg1_eq1gain=4 eg1_eq1gain_oncc22=3',
+        profile=profile,
         filter_response='sfizz_rbj',
         eq_response='sfizz_rbj',
     )
@@ -266,11 +286,30 @@ def test_named_stage_controls_and_live_depth_share_one_filter_and_eq_envelope() 
     exported = write(result.instrument, midi_binding=result.binding)
     assert exported.complete, exported.unimplemented
     assert exported.contents.count('eg1_level0_oncc20=0.5') == 1
+    assert ('eg1_dynamic=1' in exported.contents) is dynamic
     recovered = _compile(
-        exported.contents, filter_response='sfizz_rbj', eq_response='sfizz_rbj'
+        exported.contents,
+        profile=profile,
+        filter_response='sfizz_rbj',
+        eq_response='sfizz_rbj',
     )
     assert recovered.complete and recovered.instrument, recovered.unimplemented
     assert recovered.instrument.body == result.instrument.body
+
+
+def test_dynamic_envelope_without_stage_depths_uses_fixed_segments() -> None:
+    result = _compile(
+        '<region> sample=a.wav loop_mode=no_loop eg1_ampeg=1 eg1_dynamic=1 '
+        'eg1_time0=0.0625 eg1_level0=1 eg1_time1=0.0625 eg1_level1=0',
+        profile='portable_dynamic',
+        midi=False,
+    )
+    assert result.complete and result.instrument is not None, result.unimplemented
+    envelope = result.instrument.body.slots[0].envelope
+    assert envelope is not None and not envelope.dynamic_stage_controls
+    exported = write(result.instrument)
+    assert exported.complete, exported.unimplemented
+    assert 'eg1_dynamic' not in exported.contents
 
 
 def test_stage_controls_round_trip_a_signed_live_depth() -> None:

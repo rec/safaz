@@ -41,7 +41,11 @@ from .registry import (
 from .spatial import STEREO_TARGETS
 
 FlexEnvelopeResponse = Literal[
-    'diagnose', 'portable_linear', 'portable_sampled', 'portable_stage_entry'
+    'diagnose',
+    'portable_linear',
+    'portable_sampled',
+    'portable_stage_entry',
+    'portable_dynamic',
 ]
 
 
@@ -92,16 +96,29 @@ def flex_envelopes(
         body = None
         if stage_ccs:
             dynamic = group.get('dynamic')
+            dynamic_enabled = _flag(dynamic.value) if dynamic is not None else False
             has_destinations = bool(
                 depth_ccs or group.keys() & set(FLEX_ENVELOPE_DESTINATIONS)
             )
-            if response != 'portable_stage_entry':
+            if response not in ('portable_stage_entry', 'portable_dynamic'):
                 reason = (
                     'SFZ stage controls require '
-                    'flex_envelope_response="portable_stage_entry"'
+                    'flex_envelope_response="portable_stage_entry" '
+                    'or "portable_dynamic"'
                 )
-            elif dynamic is not None and _flag(dynamic.value) is not False:
-                reason = 'SFZ stage-entry controls require egN_dynamic=0'
+            elif dynamic is not None and dynamic_enabled is None:
+                reason = 'SFZ egN_dynamic requires a boolean'
+                _add_unimplemented(unimplemented, dynamic, reason)
+            elif (
+                dynamic is not None
+                and dynamic_enabled
+                and response != 'portable_dynamic'
+            ):
+                reason = (
+                    'SFZ stage-entry controls require egN_dynamic=0. '
+                    'Choose flex_envelope_response="portable_dynamic" '
+                    'for dynamic refresh'
+                )
                 _add_unimplemented(unimplemented, dynamic, reason)
             elif not ordinary_attack or not 1 <= number <= 4:
                 reason = (
@@ -169,6 +186,7 @@ def flex_envelopes(
                 body := _fixed_envelope(
                     {n: d.value for n, d in group.items()},
                     sampled=response != 'portable_linear',
+                    allow_dynamic=response == 'portable_dynamic',
                 )
             )
             is None
@@ -718,6 +736,8 @@ def flex_envelope_values(
     if body.stage_controls:
         if controllers is None:
             return None
+        if body.dynamic_stage_controls:
+            values[f'{prefix}_dynamic'] = '1'
         for control in body.stage_controls:
             point = control.segment_index
             if control.phase == 'release':
@@ -801,11 +821,13 @@ def _points(option: str, minimum: int, depth: float) -> list[modulation.Point]:
 
 
 def _fixed_envelope(
-    values: dict[str, str], *, sampled: bool
+    values: dict[str, str], *, sampled: bool, allow_dynamic: bool = False
 ) -> envelfo.Envelope | None:
+    dynamic = _flag(values.get('dynamic', '0'))
     if (
         values.keys() - FLEX_ENVELOPE_FIELDS
-        or _flag(values.get('dynamic', '0')) is not False
+        or dynamic is None
+        or (dynamic and not allow_dynamic)
     ):
         return None
     points = [int(n[-1]) for n in values if n.startswith(('time', 'level', 'shape'))]
@@ -877,8 +899,13 @@ def _stage_entry_envelope(
                 if not -1 <= target <= 1:
                     return None
                 targets.setdefault(point, {})[control] = target
+        dynamic = _flag(fixed.pop('dynamic', '0'))
         fixed_body = _fixed_envelope(fixed, sampled=True)
-        if fixed_body is None or fixed_body.polarity != Polarity.unipolar:
+        if (
+            dynamic is None
+            or fixed_body is None
+            or fixed_body.polarity != Polarity.unipolar
+        ):
             return None
         onset_count = len(fixed_body.segments)
         captured = [
@@ -891,7 +918,8 @@ def _stage_entry_envelope(
             for p in sorted(durations.keys() | targets.keys())
         ]
         return envelfo.Envelope.model_validate(
-            fixed_body.model_dump() | {'stage_controls': captured}
+            fixed_body.model_dump()
+            | {'stage_controls': captured, 'dynamic_stage_controls': dynamic}
         )
     except (ValueError, ZeroDivisionError, OverflowError):
         return None

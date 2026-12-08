@@ -206,8 +206,9 @@ def test_sfizz_dynamic_stage_shortening_at_note_off(
     )
 
 
-def test_portable_flexible_envelope_captures_same_frame_stage_controls(
-    backend: Literal['numpy', 'native'], tmp_path: Path
+@pytest.mark.parametrize('dynamic', [False, True], ids=['stage-entry', 'dynamic'])
+def test_portable_flexible_envelope_controls_render_and_restore(
+    backend: Literal['numpy', 'native'], dynamic: bool, tmp_path: Path
 ) -> None:
     rate = harness.RATE
     amplitude = 1 / 8
@@ -217,6 +218,7 @@ def test_portable_flexible_envelope_captures_same_frame_stage_controls(
     sfz.write_text(
         '<region> sample=constant.wav loop_mode=no_loop key=60 pitch_keytrack=0 '
         'amp_veltrack=0 pan=-100 eg1_ampeg=1 eg1_sustain=1 '
+        f'eg1_dynamic={int(dynamic)} '
         'eg1_time0=0.0625 eg1_level0=0.25 '
         'eg1_time1=0.03125 eg1_time1_oncc2=0.03125 '
         'eg1_level1=0.5 eg1_level1_oncc1=0.25 '
@@ -224,7 +226,9 @@ def test_portable_flexible_envelope_captures_same_frame_stage_controls(
     )
     compiled = read(
         sfz,
-        flex_envelope_response='portable_stage_entry',
+        flex_envelope_response='portable_dynamic'
+        if dynamic
+        else 'portable_stage_entry',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -264,15 +268,28 @@ def test_portable_flexible_envelope_captures_same_frame_stage_controls(
     events.sort(key=lambda e: (e.tick, e.ordinal))
     actions = sample_instrument.prepare_trace(document.body, events, seed=0).actions
     expected = np.zeros((rate, 2))
-    # Portable playback sees controls on the entry frame, including release.
-    # Subsequent controls affect future stages and leave the captured stage intact.
     levels = expected[:, 0]
     levels[onset:entry] = 0.25 * np.arange(first_duration) / first_duration
-    levels[entry:held] = 0.25 + 0.5 * np.arange(held - entry) / (held - entry)
-    levels[held:release] = 0.75
-    levels[release : release + release_duration] = 0.75 * (
-        1 - np.arange(release_duration) / release_duration
-    )
+    if dynamic:
+        # Stage entry is off-grid. Refresh is still measured from voice onset.
+        refresh = entry + 328
+        levels[entry:refresh] = 0.25 + 0.5 * np.arange(328) / 3000
+        levels[refresh : entry + 1500] = 0.25 + 0.25 * np.arange(328, 1500) / 1500
+        sustain_refresh = held + 704
+        levels[entry + 1500 : sustain_refresh] = 0.5
+        sustained = 0.5 + 0.25 * (64 / 127)
+        levels[sustain_refresh:release] = sustained
+        release_refresh = release + 335
+        levels[release:release_refresh] = sustained * (1 - np.arange(335) / 6000)
+        levels[release_refresh : release + 3000] = sustained * (
+            1 - np.arange(335, 3000) / 3000
+        )
+    else:
+        levels[entry:held] = 0.25 + 0.5 * np.arange(held - entry) / (held - entry)
+        levels[held:release] = 0.75
+        levels[release : release + release_duration] = 0.75 * (
+            1 - np.arange(release_duration) / release_duration
+        )
     expected *= amplitude * 10 ** (3 / 20)
     soundfile.write(tmp_path / 'expected.wav', expected, rate, subtype='FLOAT')
 
