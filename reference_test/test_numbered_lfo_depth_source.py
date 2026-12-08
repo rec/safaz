@@ -22,13 +22,17 @@ from safaz.exporter import write
 from safaz.model import SfzCompileResult, SfzMidiBindingRequest
 from safaz.reader import read
 
+FLEX_HOLD = 'eg1_time0=0 eg1_level0=-1 eg1_time1=0.0625 eg1_level1=0 '
 
+
+@pytest.mark.parametrize('prefix', ['lfo1', 'eg1'])
 @pytest.mark.parametrize(
     ('pitch_cc', 'volume_cc'),
     [(0, 0), (127, 0), (127, 127), (0, 127)],
     ids=['base', 'pitch', 'pitch-and-volume', 'volume'],
 )
-def test_numbered_lfo_has_independent_pitch_and_volume_depths(
+def test_numbered_generators_have_independent_pitch_and_volume_depths(
+    prefix: str,
     pitch_cc: int,
     volume_cc: int,
     reference_paths: tuple[Path, Path, Path, Path],
@@ -36,9 +40,9 @@ def test_numbered_lfo_has_independent_pitch_and_volume_depths(
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
-        pytest.skip('Numbered LFO depth qualification requires the pinned sfizz probe')
+        pytest.skip('Generator depth qualification requires the pinned sfizz probe')
     _, _, _, output = reference_paths
-    folder = output / f'numbered-lfo-depth-{pitch_cc}-{volume_cc}'
+    folder = output / f'{prefix}-pitch-volume-depth-{pitch_cc}-{volume_cc}'
     folder.mkdir()
     rate = harness.RATE
     source = np.zeros((rate, 2))
@@ -50,23 +54,24 @@ def test_numbered_lfo_has_independent_pitch_and_volume_depths(
     events.write_text(
         f'0 c 20 0\n0 c 21 {pitch_cc}\n0 c 22 {volume_cc}\n{onset} n 60 127\n'
     )
-    # With rate zero, wave 6 sits at -1. Pitch depth crosses zero while
+    # Both generators hold at -1. Pitch depth crosses zero while
     # the omitted volume base contributes zero at its own CC's low endpoint.
     pitch = 75 - 150 * pitch_cc / 127
     volume = -6 * volume_cc / 127
     waveforms = []
     window = slice(onset + 1024, onset + 6144)
+    generator = 'lfo1_wave=6 lfo1_freq_oncc20=12 ' if prefix == 'lfo1' else FLEX_HOLD
     for variant, opcodes in (
         (
-            'lfo',
-            'lfo1_wave=6 lfo1_freq_oncc20=12 lfo1_pitch=-75 '
-            'lfo1_pitch_oncc21=150 lfo1_volume_oncc22=6',
+            'controlled',
+            f'{generator}{prefix}_pitch=-75 {prefix}_pitch_oncc21=150 '
+            f'{prefix}_volume_oncc22=6',
         ),
         ('static', f'tune={pitch:g} volume={volume:g}'),
     ):
         sfz = folder / f'{variant}.sfz'
         sfz.write_text(
-            '<control> set_cc7=127\n'
+            '<control> set_cc7=127 hint_ram_based=1\n'
             '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
             f'{opcodes}\n'
         )
@@ -81,12 +86,17 @@ def test_numbered_lfo_has_independent_pitch_and_volume_depths(
     assert np.min(expected[:, 0]) > 100 * harness.PCM_ERROR
     np.testing.assert_allclose(actual, expected, rtol=0, atol=harness.PCM_ERROR)
 
+    instrument = folder / 'portable.sfz'
+    instrument.write_text(
+        (folder / 'controlled.sfz').read_text().replace(' hint_ram_based=1', '')
+    )
     result = read(
-        folder / 'lfo.sfz',
+        instrument,
         pitch_lfo_response='sfizz_waveforms',
         amplitude_lfo_response='sfizz_waveforms',
         lfo_rate_response='portable_step',
         lfo_depth_response='portable_step',
+        flex_envelope_response='portable_linear',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -98,11 +108,10 @@ def test_numbered_lfo_has_independent_pitch_and_volume_depths(
     )
     document = result.instrument
     slot = document.body.slots[0]
-    assert list(slot.envelfos) == ['numbered-lfo-1']
+    source_name = 'numbered-lfo-1' if prefix == 'lfo1' else 'flex-envelope-1'
+    assert list(slot.envelfos) == [source_name]
     assert {
-        r.target.parameter
-        for r in slot.modulation.routes
-        if r.source == 'numbered-lfo-1'
+        r.target.parameter for r in slot.modulation.routes if r.source == source_name
     } == {'amplitude', 'tuning_cents'}
 
     converter = MidiConverter(
@@ -147,18 +156,27 @@ def test_numbered_lfo_has_independent_pitch_and_volume_depths(
         )
         compared.append(rendered)
     np.testing.assert_allclose(*compared, rtol=0, atol=harness.FLOAT_ERROR)
+    engine = NativeLiveEngine({'sampler': PersistentSampler(prepared, voices=1)}, rate)
+    live = np.empty_like(compared[1])
+    engine.advance_into({'sampler': actions}, [], 0, rate, live)
+    np.testing.assert_allclose(
+        live * harness.MASTER_GAIN, compared[1], rtol=0, atol=harness.FLOAT_ERROR
+    )
+    soundfile.write(folder / 'native-live.wav', live, rate, subtype='FLOAT')
 
 
+@pytest.mark.parametrize('prefix', ['lfo1', 'eg1'])
 @pytest.mark.parametrize('channels', [1, 2], ids=['mono-pan', 'stereo-balance'])
-def test_numbered_pan_depth_tracks_cc_and_preserves_shared_volume(
+def test_generator_pan_depth_tracks_cc_and_preserves_shared_volume(
+    prefix: str,
     channels: int,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
-        pytest.skip('Numbered pan depth qualification requires the pinned sfizz probe')
-    folder = reference_paths[3] / f'numbered-pan-depth-{channels}'
+        pytest.skip('Pan depth qualification requires the pinned sfizz probe')
+    folder = reference_paths[3] / f'{prefix}-pan-depth-{channels}'
     folder.mkdir()
     rate = harness.RATE
     sample = folder / 'sample.wav'
@@ -171,9 +189,8 @@ def test_numbered_pan_depth_tracks_cc_and_preserves_shared_volume(
         '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
         'loop_mode=loop_continuous loop_start=16 loop_end=4095 end=4095 '
     )
-    opcodes = (
-        'lfo1_wave=6 lfo1_freq_oncc20=12 lfo1_pan=-60 lfo1_pan_oncc21=120 lfo1_volume=6'
-    )
+    generator = 'lfo1_wave=6 lfo1_freq_oncc20=12 ' if prefix == 'lfo1' else FLEX_HOLD
+    opcodes = f'{generator}{prefix}_pan=-60 {prefix}_pan_oncc21=120 {prefix}_volume=6'
     onset, change = 512, 4608
     events = folder / 'events.txt'
     events.write_text(f'0 c 20 0\n0 c 21 0\n{onset} n 60 127\n{change} c 21 127\n')
@@ -211,6 +228,7 @@ def test_numbered_pan_depth_tracks_cc_and_preserves_shared_volume(
             amplitude_lfo_response='sfizz_waveforms',
             lfo_rate_response='portable_step',
             lfo_depth_response='portable_step',
+            flex_envelope_response='portable_linear',
             midi_binding=binding,
         )
 
@@ -226,7 +244,7 @@ def test_numbered_pan_depth_tracks_cc_and_preserves_shared_volume(
         lfo_depth_response='portable_step',
     )
     assert exported.complete, exported.unimplemented
-    assert 'lfo1_pan_oncc21=120' in exported.contents
+    assert f'{prefix}_pan_oncc21=120' in exported.contents
     canonical = folder / 'canonical.sfz'
     canonical.write_text(exported.contents)
     restored = import_instrument(canonical)
@@ -329,17 +347,19 @@ def test_sfizz_numbered_cutoff_depth_matches_held_static_cutoff(
     np.testing.assert_allclose(actual, expected, rtol=0, atol=harness.PCM_ERROR)
 
 
+@pytest.mark.parametrize('prefix', ['lfo1', 'eg1'])
 @pytest.mark.parametrize('destination', ['cutoff', 'both-resonances', 'equalizer'])
 def test_filter_depth_cc_steps_preserve_shared_pitch_volume_and_filter_state(
+    prefix: str,
     destination: str,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
-        pytest.skip('Numbered filter LFO depth requires the pinned sfizz probe')
+        pytest.skip('Generator filter depth requires the pinned sfizz probe')
     _, _, _, output = reference_paths
-    folder = output / f'numbered-depth-step-{destination}'
+    folder = output / f'{prefix}-depth-step-{destination}'
     folder.mkdir()
     rate = harness.RATE
     source = np.zeros((rate, 2))
@@ -359,17 +379,25 @@ def test_filter_depth_cc_steps_preserve_shared_pitch_volume_and_filter_state(
         region += 'fil_type=lpf_2p cutoff=2000 fil2_type=lpf_2p cutoff2=4500 '
         filter_depths = (
             'resonance=18 resonance2=12 '
-            'lfo1_resonance1_oncc23=12 lfo1_resonance2_oncc23=6'
+            f'{prefix}_resonance1_oncc23=12 {prefix}_resonance2_oncc23=6'
         )
     elif destination == 'equalizer':
         filter_depths = (
-            'eq1_freq=2200 eq1_gain=8 eq1_bw=0.5 lfo1_eq1freq=-120 '
-            'lfo1_eq1freq_oncc23=240 lfo1_eq1gain_oncc23=-6 lfo1_eq1bw_oncc23=0.125'
+            f'eq1_freq=2200 eq1_gain=8 eq1_bw=0.5 {prefix}_eq1freq=-120 '
+            f'{prefix}_eq1freq_oncc23=240 {prefix}_eq1gain_oncc23=-6 '
+            f'{prefix}_eq1bw_oncc23=0.125'
         )
     else:
         region += 'fil_type=lpf_2p '
-        filter_depths = 'cutoff=2000 lfo1_cutoff=-1200 lfo1_cutoff_oncc23=2400'
-    depths = f'lfo1_wave=6 lfo1_pitch_oncc21=-1200 lfo1_volume_oncc22=6 {filter_depths}'
+        filter_depths = f'cutoff=2000 {prefix}_cutoff=-1200 {prefix}_cutoff_oncc23=2400'
+        if prefix == 'eg1':
+            region += 'fil2_type=lpf_2p '
+            filter_depths += ' cutoff2=4500 eg1_cutoff2_oncc23=-600'
+    generator = 'lfo1_wave=6 ' if prefix == 'lfo1' else FLEX_HOLD
+    depths = (
+        f'{generator}{prefix}_pitch_oncc21=-1200 {prefix}_volume_oncc22=6 '
+        f'{filter_depths}'
+    )
 
     def reference_render(name: str, opcodes: str) -> np.ndarray:
         # The probe has no wall-clock pacing for sfizz's sample streaming thread.
@@ -384,7 +412,7 @@ def test_filter_depth_cc_steps_preserve_shared_pitch_volume_and_filter_state(
         return audio
 
     reference = reference_render('depths', depths)
-    # Wave 6 holds at -1. Pitch and volume stay fixed throughout the filter steps.
+    # Both generators hold at -1. Pitch and volume stay fixed throughout the steps.
     windows = [slice(t + 768, t + 1518) for t in (onset, middle, end)]
     for (_, cc), window in zip(steps, windows, strict=True):
         if destination == 'both-resonances':
@@ -399,6 +427,8 @@ def test_filter_depth_cc_steps_preserve_shared_pitch_volume_and_filter_state(
             )
         else:
             held = f'cutoff={2000 * 2 ** (1 - 2 * cc / 127):.15g}'
+            if prefix == 'eg1':
+                held += f' cutoff2={4500 * 2 ** (cc / (2 * 127)):.15g}'
         static = reference_render(f'static-{cc}', f'{held} transpose=12 volume=-6')
         assert np.max(np.abs(static[window])) > 100 * harness.PCM_ERROR
         np.testing.assert_allclose(
@@ -423,6 +453,7 @@ def test_filter_depth_cc_steps_preserve_shared_pitch_volume_and_filter_state(
             pitch_lfo_response='sfizz_waveforms',
             amplitude_lfo_response='sfizz_waveforms',
             lfo_depth_response='portable_step',
+            flex_envelope_response='portable_linear',
             midi_binding=midi_binding,
         )
 
@@ -432,32 +463,29 @@ def test_filter_depth_cc_steps_preserve_shared_pitch_volume_and_filter_state(
     )
     document = result.instrument
     slot = document.body.slots[0]
-    assert list(slot.envelfos) == ['numbered-lfo-1']
+    source_name = 'numbered-lfo-1' if prefix == 'lfo1' else 'flex-envelope-1'
+    assert list(slot.envelfos) == [source_name]
     filter_targets = {
         'cutoff': {'cutoff_hz'},
         'both-resonances': {'q'},
         'equalizer': {'frequency_hz', 'gain_db', 'bandwidth_octaves'},
     }
     assert {
-        r.target.parameter
-        for r in slot.modulation.routes
-        if r.source == 'numbered-lfo-1'
+        r.target.parameter for r in slot.modulation.routes if r.source == source_name
     } == {'tuning_cents', 'amplitude'} | filter_targets[destination]
-    if destination != 'cutoff':
+    if destination != 'cutoff' or prefix == 'eg1':
         exported = write(
             document, midi_binding=result.binding, lfo_depth_response='portable_step'
         )
         assert exported.complete, exported.unimplemented
-        expected = (
-            {'lfo1_resonance_oncc23=12', 'lfo1_resonance2_oncc23=6'}
-            if destination == 'both-resonances'
-            else {
-                'lfo1_eq1freq_oncc23=240',
-                'lfo1_eq1gain_oncc23=-6',
-                'lfo1_eq1bw_oncc23=0.125',
-            }
-        )
-        assert expected <= set(exported.contents.splitlines())
+        expected = {
+            'cutoff': {'cutoff_oncc23', 'cutoff2_oncc23'},
+            'both-resonances': {'resonance_oncc23', 'resonance2_oncc23'},
+            'equalizer': {'eq1freq_oncc23', 'eq1gain_oncc23', 'eq1bw_oncc23'},
+        }
+        assert {f'{prefix}_{n}' for n in expected[destination]} <= {
+            line.partition('=')[0] for line in exported.contents.splitlines()
+        }
         canonical = folder / 'canonical.sfz'
         canonical.write_text(exported.contents)
         restored = import_profile(canonical)
@@ -489,6 +517,9 @@ def test_filter_depth_cc_steps_preserve_shared_pitch_volume_and_filter_state(
     before = [a for a in tail_actions if a.tick < boundary]
     after = [a for a in tail_actions if a.tick >= boundary]
     compared = []
+    two_filters = destination == 'both-resonances' or (
+        destination == 'cutoff' and prefix == 'eg1'
+    )
     for backend in ('numpy', 'native'):
         renderer = OfflineSampler(prepared, backend)
         first = renderer.advance(head_actions, 0, split)
@@ -513,7 +544,7 @@ def test_filter_depth_cc_steps_preserve_shared_pitch_volume_and_filter_state(
                 reference[window],
                 rtol=0,
                 # The cascade needs twice the usual allowance across renderers.
-                atol=(2 if destination == 'both-resonances' else 1) * harness.PCM_ERROR,
+                atol=(2 if two_filters else 1) * harness.PCM_ERROR,
             )
         soundfile.write(folder / f'{backend}.wav', audio, rate, subtype='FLOAT')
         compared.append(audio)

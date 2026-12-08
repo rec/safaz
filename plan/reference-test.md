@@ -18,7 +18,9 @@ are implemented. Their contract and historical rollout are in
    near-zero release gain at note-off, where the fixture expects about 0.75
    normalized gain. The identical test passed on a focused rerun. This probe
    renders the authored SFZ directly, so the discrepancy remains open as
-   a pinned-render repeatability issue.
+   a pinned-render repeatability issue. The stage-control fixtures now preload
+   the whole sample using the pinned player's RAM hint, removing dependence
+   on background sample loading during the unpaced probe.
 2. Wait for the user's human review before reporting the packaged intermittent
    sfizz cutoff upstream. The reproducer is committed under
    `reference_test/reproducers/sfizz-preload-cutoff/`.

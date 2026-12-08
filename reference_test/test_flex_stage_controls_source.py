@@ -244,7 +244,8 @@ def _render(
     )
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
-        '<control> set_cc7=127 set_cc1=0 set_cc2=0 set_cc3=0 set_cc4=0\n'
+        '<control> hint_ram_based=1 set_cc7=127 '
+        'set_cc1=0 set_cc2=0 set_cc3=0 set_cc4=0\n'
         '<region> sample=constant.wav key=60 pitch_keytrack=0 amp_veltrack=0 pan=-100 '
         f'eg1_ampeg=1 eg1_sustain=1 eg1_dynamic={int(dynamic)} {stages}\n'
     )

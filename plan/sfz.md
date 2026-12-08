@@ -325,8 +325,15 @@ need separate rules for the effective end when the voice exits the loop.
   stepped CC depths in sustain and release. Both offline backends and
   native live reproduce the portable ramp before applying the depth map.
   Native live restores a snapshot taken during the release ramp exactly.
-  Pinned render qualification for other destinations and exact within-block
-  interpolation and smoothing remain open.
+  At a held envelope level, pitch and volume match separate static
+  references for four independent CC combinations. Mono pan and stereo
+  balance match pinned settled audio after an in-note CC change. Held
+  changes on both cutoffs, both resonances, and EQ frequency, gain, and
+  bandwidth match the pinned renderer and static processing oracles.
+  Both offline backends and native live reproduce the qualified audio.
+  Native replay across the pan, filter, and EQ changes is sample-exact.
+  Moving-envelope reference coverage for those destinations and exact
+  within-block interpolation and smoothing remain open.
   Pinned sfizz captures controller-derived stage duration and level from
   the callback start, including for stages entered later in that callback.
   `egN_dynamic` refreshes values every 16 frames while retaining elapsed
@@ -405,8 +412,9 @@ need separate rules for the effective end when the voice exits the loop.
   power-curve directions. Release begins from the last emitted attack level.
   Moving EQ with those curves matches pinned RMS windows for release before
   sustain and from the held stage. Both offline backends retain state after
-  restore. EQ envelope depth CCs round-trip with the fixed-stage
-  profiles. Pinned EQ depth CC renders and EQ stage controls remain open. Pinned sfizz
+  restore. EQ envelope depth CCs round-trip with the fixed-stage profiles.
+  Held envelope levels with changing EQ depth CCs match pinned renders.
+  Moving envelopes with live depth and EQ stage controls remain open. Pinned sfizz
   advances its single-precision stage position before lookup, so exact
   render timing needs its own policy. Fixed linear EQ
   envelopes already capture the current level at voice release. enge
