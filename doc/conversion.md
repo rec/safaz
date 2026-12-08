@@ -712,8 +712,9 @@ milliseconds before mapping it to depth. Pinned sfizz smooths the mapped
 result with the player's block timing. Export writes an equivalent
 128-point curve for stepped depths and other shapes that need a table.
 Amplitude curve factors must stay nonnegative. A named stage-controlled
-envelope can use live destination depths whose combined factor stays
-nonnegative across all controller combinations. Plain
+envelope can use signed live depth on pitch, volume, spatial, filter, and
+EQ destinations. The depth scales the route input and leaves the captured
+stage levels unipolar. Plain
 `_oncc129` and `_oncc130` depth controls follow channel and key pressure
 under the fixed-stage profiles. The portable key-pressure control follows
 the triggering key at the event frame. Pinned sfizz can share the value

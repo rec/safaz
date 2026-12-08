@@ -238,7 +238,7 @@ def test_portable_named_stage_controls_share_filter_and_eq_through_release(
         'amp_veltrack=0 pan=-100 ampeg_release=0.4 cutoff=3200 '
         'eq1_freq=2200 eq1_gain=2 eq1_bw=1 eg1_sustain=1 '
         'eg1_time0=0.064 eg1_level0=0.25 eg1_level2=0 '
-        'eg1_cutoff=-500 eg1_eq1gain=4 eg1_eq1gain_oncc22=3 '
+        'eg1_cutoff=-500 eg1_eq1gain=-3 eg1_eq1gain_oncc22=6 '
     )
     controlled = tmp_path / 'controlled.sfz'
     controlled.write_text(

@@ -212,18 +212,11 @@ def flex_envelopes(
             declaration = group.get(option)
             if declaration is None and controlled is None:
                 continue
+            route_minimum = minimum
             if controlled is not None:
                 declaration, definition = controlled
                 if body.stage_controls and not _nonnegative_depth(definition[1]):
-                    for name, item in depth_ccs.items():
-                        if name.startswith(f'{option}_'):
-                            _add_unimplemented(
-                                unimplemented,
-                                item,
-                                'Stage-controlled envelopes require '
-                                'nonnegative live depth',
-                            )
-                    continue
+                    route_minimum = -1
                 depth = definition[0]
             else:
                 assert declaration is not None
@@ -249,7 +242,7 @@ def flex_envelopes(
                     name='processing', parameter=spatial_targets[option]
                 )
             ratio = option in CONTROLLER_RATIOS
-            points = _points(option, minimum, depth)
+            points = _points(option, route_minimum, depth)
             if ratio and all(p.amount == 1 for p in points):
                 continue
             bodies[source] = body
@@ -488,11 +481,16 @@ def flex_envelope_export(
     ):
         return None
     minimum = -1 if body.polarity == Polarity.bipolar else 0
-    if (
-        modulation.Source(name=route.source, scope='voice', minimum=minimum, maximum=1)
-        not in slot.modulation.sources
+    valid_minimums = (0, -1) if body.stage_controls else (minimum,)
+    source = next((s for s in slot.modulation.sources if s.name == route.source), None)
+    if source is None or (
+        source.scope != 'voice'
+        or source.minimum not in valid_minimums
+        or source.maximum != 1
     ):
         return None
+    if body.stage_controls and route.points[0].input == -1:
+        minimum = -1
     depth_targets = {
         modulation.Target(name=f'route-{r.name}', parameter='depth')
         for r in slot.modulation.routes

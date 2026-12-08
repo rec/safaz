@@ -38,16 +38,24 @@ safaz imports and exports those controls under `portable_stage_entry`.
 The shared filter and EQ fixture changes controls at entry and during the
 stage, then releases during attack. It verifies the portable result through
 release on all three playback paths. Pinned sfizz matches RMS windows
-when the control changes precede the callback containing entry. The
-converter diagnoses combined live depth that can drive a captured
-unipolar signal below zero, and an envelope with stage controls that combines
-amplitude replacement and named destinations.
+when the control changes precede the callback containing entry. The EQ
+depth fixture crosses zero while its captured stage levels stay unipolar.
+uFor `304063208c3128e416b80794178ca5e4272d3dd8` allows a signed source domain
+for this scaling. Routes whose depth stays nonnegative keep a unipolar curve.
+An envelope with stage controls that combines amplitude replacement and
+named destinations retains a diagnostic.
 
 Pinned sfizz's callback-start capture and `egN_dynamic` refresh retain their
 separate host-timing requirements. In a dynamic stage sfizz refreshes values
 every 16 frames while retaining elapsed stage time. An exact profile needs a
-declared callback schedule and a separate state transition for a refreshed
-duration that has already elapsed.
+declared callback schedule. The pinned implementation restarts the 16-frame
+grid at each render callback. Stage entry reads the callback-start control
+even when entry follows a refresh in that callback. The source also
+distinguishes a refreshed positive duration that has already elapsed from a
+zero duration. The positive case advances from the last emitted level. The
+zero case uses the refreshed target as the entry to the next stage.
+Qualify both transitions on attack and release before defining their portable
+counterparts.
 
 ## Additional work beyond the prompt
 

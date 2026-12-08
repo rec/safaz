@@ -273,18 +273,26 @@ def test_named_stage_controls_and_live_depth_share_one_filter_and_eq_envelope() 
     assert recovered.instrument.body == result.instrument.body
 
 
-def test_stage_controls_diagnose_a_negative_combined_live_depth() -> None:
+def test_stage_controls_round_trip_a_signed_live_depth() -> None:
     result = _compile(
         '<region> sample=a.wav loop_mode=no_loop eg1_time0=0.125 eg1_level0=0.25 '
-        'eg1_level0_oncc20=0.5 eg1_time1=0.125 eg1_pitch_oncc21=-100'
+        'eg1_level0_oncc20=0.5 eg1_time1=0.125 eg1_pitch=50 eg1_pitch_oncc21=-100'
     )
-    assert result.instrument and not result.complete
+    assert result.complete and result.instrument and result.binding, (
+        result.unimplemented
+    )
+    slot = result.instrument.body.slots[0]
+    envelope = slot.envelfos['flex-envelope-1']
+    assert envelope.polarity == 'unipolar'
     assert any(
-        isinstance(issue.location, SfzLocation)
-        and issue.location.opcode == 'eg1_pitch_oncc21'
-        and 'nonnegative live depth' in issue.reason
-        for issue in result.unimplemented
+        s.name == 'flex-envelope-1' and s.minimum == -1 for s in slot.modulation.sources
     )
+    exported = write(result.instrument, midi_binding=result.binding)
+    assert exported.complete, exported.unimplemented
+    assert 'eg1_pitch_oncc21=-100.0' in exported.contents
+    recovered = _compile(exported.contents)
+    assert recovered.complete and recovered.instrument, recovered.unimplemented
+    assert recovered.instrument.body == result.instrument.body
 
 
 def _compile(

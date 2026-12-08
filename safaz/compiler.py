@@ -2292,11 +2292,14 @@ def _slot(
         if name not in used_sources:
             continue
         generators[name] = body
+        signed = body.polarity == 'bipolar' or any(
+            r.source == name and r.points[0].input < 0 for r in routes
+        )
         sources.append(
             modulation.Source(
                 name=name,
                 scope='voice',
-                minimum=-1 if body.polarity == 'bipolar' else 0,
+                minimum=-1 if signed else 0,
                 maximum=1,
             )
         )
