@@ -384,16 +384,12 @@ def _flex_depths(
             return None
         curve = curve if curve <= 6 else 0
         callback = None
+        initial = None
         if callback_pressure:
             # sfizz bypasses the curve for pressure events but uses it to
             # initialize a smoother from the zero pressure at file load.
-            if smooth and controller_points(1, curve, levels)[0].amount:
-                _add_unimplemented(
-                    unimplemented,
-                    authored.get('curvecc', declaration),
-                    'Callback channel pressure smoothing requires a zero curve start',
-                )
-                return None
+            if smooth:
+                initial = controller_points(1, curve, levels)[0].amount or None
             curve, levels = 0, None
         if callback_timing and (not pressure or callback_pressure):
             step = step / depth if depth > 0 else 0.0
@@ -407,6 +403,7 @@ def _flex_depths(
             callback = processing.CallbackControlResponse(
                 points=[p.amount for p in controller_points(1, curve, levels)],
                 step=step,
+                initial=initial,
             )
             points = _callback_depth_points(callback, depth, amplitude)
         else:
@@ -480,6 +477,8 @@ def _callback_depth_points(
     low, high = min(callback.points), max(callback.points)
     if callback.step:
         low, high = min(0.0, low), max(0.0, high)
+    if callback.initial is not None:
+        low, high = min(callback.initial, low), max(callback.initial, high)
     depth = amount / 100 if amplitude else amount
     return [
         modulation.Point(input=v, amount=v * depth) for v in dict.fromkeys((low, high))
@@ -723,14 +722,19 @@ def _flex_depth_export(
             if control == 'polyaft':
                 return None
             callback = binding.callback
+            if callback.initial is not None and not milliseconds:
+                return None
             conversion = _export_callback_depth(
-                points, callback, bounds, amplitude, pending
+                points,
+                callback,
+                bounds,
+                amplitude,
+                pending,
+                pressure=control == 'chanaft',
             )
             if conversion is None:
                 return None
             amount, curve, step = conversion
-            if control == 'chanaft' and curve:
-                return None
             callbacks[route.source] = callback
         else:
             conversion = _flex_depth_curve(points, bounds, amplitude, pending)
@@ -777,6 +781,8 @@ def _export_callback_depth(
     bounds: tuple[int, int],
     amplitude: bool,
     curves: dict[tuple[float, ...], int],
+    *,
+    pressure: bool,
 ) -> tuple[float, int, float] | None:
     endpoint = max(points, key=lambda p: abs(p.input))
     estimate = endpoint.amount / endpoint.input if endpoint.input else 0.0
@@ -807,10 +813,25 @@ def _export_callback_depth(
         if restored is None:
             return None
         step = restored
-    for curve in range(7):
-        if callback.points == [p.amount for p in controller_points(1, curve)]:
-            return amount, curve, step
-    levels = tuple(callback.points)
+    if pressure:
+        if callback.points != [0.0, 1.0]:
+            return None
+        initial = callback.initial
+        if initial is None:
+            return amount, 0, step
+        if initial in (-1.0, 1.0):
+            return amount, 1 if initial < 0 else 2, step
+        if initial == 0:
+            return None
+        # Channel pressure ignores these knots once its smoother is running.
+        levels = (initial, *([1.0] * 127))
+    else:
+        if callback.initial is not None:
+            return None
+        for curve in range(7):
+            if callback.points == [p.amount for p in controller_points(1, curve)]:
+                return amount, curve, step
+        levels = tuple(callback.points)
     if len(levels) != 128 or any(abs(v) > 1e16 for v in levels):
         return None
     curve = curves.get(levels, len(curves) + 7)

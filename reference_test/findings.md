@@ -1879,8 +1879,9 @@ match within `2e-5` through sustain and release. Export retains step and
 smoothing and reimports to the same sampler slots. An additional fixture
 sends no pressure and triggers during the first callback. A reverse curve
 with 10 ms smoothing produces an audible tail from its initial value of
-one, while the linear curve with the same smoothing stays silent. The
-converter diagnoses this nonzero smoother initialization.
+one, while the linear curve with the same smoothing stays silent. Both enge
+offline backends and native live reproduce this tail, including when the
+first callback is silent. The reverse and custom startup curves round-trip.
 
 ## Moving pitch and pan with envelope depth CCs
 

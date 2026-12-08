@@ -791,8 +791,9 @@ event-time input ramps before mapping the depth.
 With `sfizz_callback`, envelope depth `oncc129` applies the same interpolation,
 stepping, and smoothing to raw channel pressure. sfizz bypasses the authored
 curve for pressure events but uses its zero-pressure value to initialize the
-smoother. If smoothing is enabled and that value is nonzero, safaz diagnoses
-the curve. Export emits a linear pressure mapping with the effective step and
+smoother. safaz stores that initial value separately from the pressure curve.
+The smoother advances through silent callbacks before the first note. Export
+writes a curve with the same initial value and retains the effective step and
 smoothing. Plain polyphonic pressure retains key-local timing.
 
 Combined amplitude replacement and modulation on one stage-controlled

@@ -11,6 +11,7 @@ from enge.live import NativeLiveEngine
 from enge.performance import MidiConverter
 from middy.messages import ChannelPressure, ControlChange, NoteOff, NoteOn
 from ufor.events import Release, Trigger
+from ufor.instrument_trace import TraceAction
 from ufor.interface import ScoreReference
 
 from safaz.exporter import write
@@ -195,28 +196,9 @@ def test_pinned_flex_depth_interpolates_shaped_cc_before_smoothing(
         ]
         prepared = sample_instrument.prepare(score, {score.assets[0].name: samples})
         actions = sample_instrument.prepare_trace(prepared, performance, seed=0).actions
-        live = NativeLiveEngine(
-            {'sampler': sample_instrument.PersistentSampler(prepared)}, block_size
+        signals[label] = _render_depth_callbacks(
+            prepared, actions, stop, block_size, callback=label == 'controlled'
         )
-        offline = {
-            b: sample_instrument.OfflineSampler(prepared, b)
-            for b in ('numpy', 'native')
-        }
-        output = {b: np.empty((stop, 2)) for b in (*offline, 'live')}
-        for first in range(0, stop, block_size):
-            last = first + block_size
-            queued = [a for a in actions if first <= a.tick < last]
-            live.advance_into(
-                {'sampler': queued}, [], first, last, output['live'][first:last]
-            )
-            for backend, sampler in offline.items():
-                output[backend][first:last] = sampler.advance(
-                    queued,
-                    first,
-                    last,
-                    callback_end=last if label == 'controlled' else None,
-                )
-        signals[label] = output
     for backend in signals['controlled']:
         dry = signals['neutral'][backend][start:stop, 0]
         assert np.min(dry) > 8 * harness.PCM_ERROR
@@ -224,27 +206,48 @@ def test_pinned_flex_depth_interpolates_shaped_cc_before_smoothing(
         np.testing.assert_allclose(actual, rendered, rtol=0, atol=2e-5, err_msg=backend)
 
 
+@pytest.mark.parametrize('onset', [64, 320])
 def test_pinned_depth_pressure_curve_can_seed_the_first_smoother(
-    reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
+    onset: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
         pytest.skip('Flexible envelope depth needs the pinned sfizz MIDI probe')
-    folder = reference_paths[3] / 'flex-depth-pressure-initial-curve'
+    folder = reference_paths[3] / f'flex-depth-pressure-initial-curve-{onset}'
     folder.mkdir()
     rate = harness.RATE
-    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    sample = np.full((rate, 1), 0.125)
+    soundfile.write(folder / 'sample.wav', sample, rate, subtype='PCM_16')
     events = folder / 'events.txt'
-    events.write_text('64 n 60 127\n')
-    audio = []
-    for curve in (0, 2):
-        sfz = folder / f'curve-{curve}.sfz'
+    events.write_text(f'{onset} n 60 127\n')
+    binding = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+    audio = {}
+    for label, curve, header in (
+        ('neutral', None, ''),
+        ('linear', 0, ''),
+        ('reverse', 2, ''),
+        ('custom', 7, '<curve> curve_index=7 v000=0.5 v127=0.125\n'),
+    ):
+        sfz = folder / f'{label}.sfz'
+        depth = (
+            ' eg1_amplitude_oncc129=100 eg1_amplitude_smoothcc129=10 '
+            f'eg1_amplitude_curvecc129={curve}'
+            if curve is not None
+            else ''
+        )
         sfz.write_text(
-            '<control> set_cc7=127\n'
+            header
+            + '<control> set_cc7=127\n'
             + _REGION
             + _flex(1, 1, 100, 0)
-            + f' eg1_amplitude_oncc129=100 eg1_amplitude_smoothcc129=10 '
-            f'eg1_amplitude_curvecc129={curve}\n'
+            + depth
+            + '\n'
         )
         raw = sfz.with_suffix('.f32')
         subprocess.run(
@@ -252,25 +255,88 @@ def test_pinned_depth_pressure_curve_can_seed_the_first_smoother(
         )
         waveform = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
         soundfile.write(raw.with_suffix('.wav'), waveform, rate, subtype='FLOAT')
-        audio.append(waveform[:, 0])
-    assert np.max(np.abs(audio[0][96:512])) <= harness.PCM_ERROR
-    assert np.min(audio[1][96:160]) > 8 * harness.PCM_ERROR
-    assert np.max(np.abs(audio[1][640:])) <= harness.PCM_ERROR
-    imported = read(
-        folder / 'curve-2.sfz',
-        flex_envelope_response='sfizz_callback',
-        midi_binding=SfzMidiBindingRequest(
-            instrument=ScoreReference(path='instrument.toml'),
-            part='main',
-            repeated_key_release='oldest',
-        ),
+        loaded = read(
+            sfz, flex_envelope_response='sfizz_callback', midi_binding=binding
+        )
+        assert loaded.complete and loaded.instrument and loaded.binding, (
+            loaded.unimplemented
+        )
+        score = loaded.instrument
+        if curve is not None:
+            exported = write(score, midi_binding=loaded.binding)
+            assert exported.complete, exported.unimplemented
+            canonical = folder / f'{label}-canonical.sfz'
+            canonical.write_text(exported.contents)
+            restored = read(
+                canonical, flex_envelope_response='sfizz_callback', midi_binding=binding
+            )
+            assert restored.complete and restored.instrument, restored.unimplemented
+            assert restored.instrument.body.slots == score.body.slots
+            canonical_raw = canonical.with_suffix('.f32')
+            subprocess.run(
+                [probe, str(canonical), str(events), str(canonical_raw)],
+                check=True,
+                timeout=120,
+            )
+            np.testing.assert_array_equal(
+                np.fromfile(canonical_raw, dtype=np.float32), waveform.ravel()
+            )
+        midi = MidiConverter(source='keys', binding=loaded.binding, instrument=score)
+        performance = midi.feed(
+            NoteOn(channel=1, note=60, velocity=127), tick=onset, ordinal=0
+        )
+        prepared = sample_instrument.prepare(score, {score.assets[0].name: sample})
+        actions = sample_instrument.prepare_trace(
+            prepared, list(performance), seed=0
+        ).actions
+        audio[label] = _render_depth_callbacks(
+            prepared, actions, 1024, 256, callback=curve is not None
+        ) | {'sfizz': waveform}
+    window = slice(onset + 32, 1024)
+    assert (
+        np.min(audio['reverse']['sfizz'][onset + 32 : onset + 64, 0])
+        > 8 * harness.PCM_ERROR
     )
-    assert not imported.complete
-    assert any(
-        d.location.opcode == 'eg1_amplitude_curvecc129'
-        and 'zero curve start' in d.reason
-        for d in imported.unimplemented
+    assert np.max(np.abs(audio['reverse']['sfizz'][640:, 0])) <= harness.PCM_ERROR
+    for label in ('linear', 'reverse', 'custom'):
+        reference = (
+            audio[label]['sfizz'][window, 0] / audio['neutral']['sfizz'][window, 0]
+        )
+        for backend in ('numpy', 'native', 'live'):
+            actual = (
+                audio[label][backend][window, 0] / audio['neutral'][backend][window, 0]
+            )
+            np.testing.assert_allclose(
+                actual, reference, rtol=0, atol=2e-5, err_msg=backend
+            )
+
+
+def _render_depth_callbacks(
+    prepared: sample_instrument.PreparedSampler,
+    actions: list[TraceAction],
+    stop: int,
+    block_size: int,
+    *,
+    callback: bool,
+) -> dict[str, np.ndarray]:
+    live = NativeLiveEngine(
+        {'sampler': sample_instrument.PersistentSampler(prepared)}, block_size
     )
+    offline = {
+        b: sample_instrument.OfflineSampler(prepared, b) for b in ('numpy', 'native')
+    }
+    output = {b: np.empty((stop, 2)) for b in (*offline, 'live')}
+    for first in range(0, stop, block_size):
+        last = min(stop, first + block_size)
+        queued = [a for a in actions if first <= a.tick < last]
+        live.advance_into(
+            {'sampler': queued}, [], first, last, output['live'][first:last]
+        )
+        for backend, sampler in offline.items():
+            output[backend][first:last] = sampler.advance(
+                queued, first, last, callback_end=last if callback else None
+            )
+    return output
 
 
 @pytest.mark.parametrize('right_smooth', [1, 10], ids=['independent', 'shared'])

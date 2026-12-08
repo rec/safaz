@@ -253,7 +253,9 @@ need separate rules for the effective end when the voice exits the loop.
   an update on another key. Portable depth playback also matches the held
   references in native live. Callback-timed envelope CC129 now interpolates
   raw pressure with optional steps and smoothing, including through release.
-  A nonzero curve value used to initialize the smoother remains diagnosed.
+  A nonzero curve value can initialize the smoother, which advances before
+  the first note even through silent callbacks. The verified startup curves
+  round-trip and match pinned sfizz in both offline backends and native live.
   Multi-voice pinned CC130 sharing and callback interpolation for the other
   pressure destinations still require a player-specific contract.
   Legacy sign crossings, CC curves, and player-specific step timing remain
