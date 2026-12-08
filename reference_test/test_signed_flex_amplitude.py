@@ -1,4 +1,5 @@
 import subprocess
+from itertools import pairwise
 from pathlib import Path
 
 import harness
@@ -15,6 +16,160 @@ from ufor.interface import ScoreReference
 from safaz.exporter import write
 from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
+
+
+@pytest.mark.parametrize('block_size', [256, 257])
+@pytest.mark.parametrize('step', [0, 25])
+@pytest.mark.parametrize('smooth', [0, 1])
+@pytest.mark.parametrize('note_off', [4096, 1400], ids=['sustain', 'release'])
+def test_pinned_flex_depth_interpolates_shaped_cc_before_smoothing(
+    block_size: int,
+    step: int,
+    smooth: int,
+    note_off: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Flexible envelope depth needs the pinned sfizz MIDI probe')
+    folder = reference_paths[3] / f'flex-depth-trajectory-{request.node.callspec.id}'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    cc_events = [(1581, 64), (1694, 127), (1751, 16)]
+    timeline = folder / 'events.txt'
+    events = [
+        (512, 'n 60 127'),
+        (note_off, 'f 60 0'),
+        *((frame, f'c 1 {value}') for frame, value in cc_events),
+    ]
+    timeline.write_text(
+        ''.join(f'{frame} {event}\n' for frame, event in sorted(events))
+    )
+    audio = {}
+    for label, lane in (
+        ('neutral', ''),
+        (
+            'controlled',
+            'eg1_amplitude_oncc1=100 eg1_amplitude_curvecc1=4 '
+            f'eg1_amplitude_stepcc1={step} eg1_amplitude_smoothcc1={smooth}',
+        ),
+    ):
+        sfz = folder / f'{label}.sfz'
+        sfz.write_text(
+            '<control> set_cc7=127 set_cc1=0\n'
+            + _REGION
+            + _flex(1, 1, 100, 0)
+            + f' {lane}\n'
+        )
+        raw = sfz.with_suffix('.f32')
+        subprocess.run(
+            [probe, str(sfz), str(timeline), str(raw), '2', str(block_size)],
+            check=True,
+            timeout=120,
+        )
+        audio[label] = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+        soundfile.write(raw.with_suffix('.wav'), audio[label], rate, subtype='FLOAT')
+
+    start = cc_events[0][0] // block_size * block_size
+    stop = start + 3 * block_size
+    knots = [(0, 0.0), *((t - start, (v / 127) ** 2) for t, v in cc_events)]
+    target = np.empty(stop - start)
+    if step:
+        # A quarter-depth step divides each transition into equal integer
+        # frame spans. Any remainder shifts the next span's start earlier.
+        cursor = 0
+        for (_, left), (right_frame, right) in pairwise(knots):
+            low, high = int(left * 4), int(right * 4)
+            levels = range(low, high, 1 if high > low else -1)
+            span = (right_frame - cursor) // len(levels)
+            for level in levels:
+                target[cursor : cursor + span] = level / 4
+                cursor += span
+        target[cursor:] = int(knots[-1][1] * 4) / 4
+    else:
+        target[:] = np.interp(np.arange(stop - start), *zip(*knots, strict=True))
+
+    if smooth:
+        expected = np.empty_like(target)
+        current = endpoint = speed = 0.0
+        for block in range(0, len(target), block_size):
+            for first in range(block, block + block_size, 16):
+                last = min(first + 16, block + block_size)
+                next_endpoint = target[last - 1]
+                if next_endpoint != endpoint:
+                    endpoint = next_endpoint
+                    speed = (endpoint - current) / max(
+                        last - first, rate * smooth // 1000
+                    )
+                for frame in range(first, last):
+                    current = (
+                        min(endpoint, current + speed)
+                        if speed > 0
+                        else max(endpoint, current + speed)
+                    )
+                    expected[frame] = current
+    else:
+        expected = target
+    neutral = audio['neutral'][start:stop, 0]
+    assert np.min(neutral) > 8 * harness.PCM_ERROR
+    rendered = audio['controlled'][start:stop, 0] / neutral
+    np.testing.assert_allclose(rendered, expected, rtol=0, atol=2e-5)
+    if step:
+        assert rendered[1] == 0
+    else:
+        assert rendered[1] > 0
+
+
+@pytest.mark.parametrize('right_smooth', [1, 5], ids=['independent', 'shared'])
+def test_pinned_depth_smoothing_retains_controller_state_when_a_voice_joins(
+    right_smooth: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Flexible envelope depth needs the pinned sfizz MIDI probe')
+    folder = reference_paths[3] / f'flex-depth-voice-join-{right_smooth}'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    left = _REGION + _flex(1, 1, 100, 0)
+    right = left.replace('key=60', 'key=61').replace('pan=-100', 'pan=100')
+    with_depth = ' eg1_amplitude_oncc1=100 eg1_amplitude_smoothcc1='
+    note = 1693
+    timeline = '512 n 60 127\n1600 c 1 127\n'
+    audio = {}
+    for label, regions, join in (
+        ('neutral', [left, right], True),
+        ('solo', [left + with_depth + '5'], False),
+        (
+            'overlap',
+            [left + with_depth + '5', right + with_depth + str(right_smooth)],
+            True,
+        ),
+    ):
+        sfz = folder / f'{label}.sfz'
+        sfz.write_text('<control> set_cc7=127 set_cc1=0\n' + '\n'.join(regions) + '\n')
+        events = sfz.with_suffix('.txt')
+        events.write_text(timeline + (f'{note} n 61 127\n' if join else ''))
+        raw = sfz.with_suffix('.f32')
+        subprocess.run(
+            [probe, str(sfz), str(events), str(raw)], check=True, timeout=120
+        )
+        audio[label] = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+        soundfile.write(raw.with_suffix('.wav'), audio[label], rate, subtype='FLOAT')
+    np.testing.assert_array_equal(audio['overlap'][:, 0], audio['solo'][:, 0])
+    window = slice(note + 8, note + 64)
+    neutral = audio['neutral'][window]
+    assert np.min(neutral) > 8 * harness.PCM_ERROR
+    depths = audio['overlap'][window] / neutral
+    assert np.all((0 < depths[:, 0]) & (depths[:, 0] < 0.9))
+    if right_smooth == 5:
+        np.testing.assert_allclose(depths[:, 0], depths[:, 1], rtol=0, atol=2e-5)
+    else:
+        assert np.all(depths[:, 1] > depths[:, 0] + 0.1)
 
 
 @pytest.mark.parametrize(

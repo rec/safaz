@@ -1833,6 +1833,36 @@ for human review. Any further waveform investigation should distinguish stable
 filter/transient differences from intermittent truncated reference renders;
 the successful authored native contracts do not prove that sfizz is wrong.
 
+## Flexible envelope destination-depth timing
+
+Pinned sfizz amplitude renders at 48 kHz recover the depth signal by
+dividing a controlled render by the corresponding neutral render. The
+fixtures cover 256- and 257-frame callbacks, continuous and 25% stepped
+depth, and zero and 1 ms smoothing during both sustain and release. The
+recovered trajectories agree with the expected signal to within `2e-5`.
+
+- The controller curve maps each CC value before linear interpolation. The
+  first point carries the previous callback's value. A later point within
+  the callback can affect frames before its MIDI timestamp.
+- Step quantization operates on the mapped endpoints. In the tested
+  transitions, sfizz divides each transition into equal integer frame spans
+  for the intervening levels. Leftover frames can move the start of the
+  following transition earlier than the authored CC offset.
+- Smoothing follows interpolation. From the start of each callback, sfizz
+  processes groups of up to 16 frames and uses the last input in each group
+  as its target. A changed target sets a linear slope over the greater of
+  the group length and the smoothing duration in frames. The first output
+  advances by one increment. An unchanged target preserves the slope across
+  groups and callbacks.
+- A voice joining during a transition observes the same running signal as
+  an existing voice with the same controller settings. Changing only the
+  second voice's smoothing duration produces a distinct signal. In both
+  cases the existing voice's output matches its solo render sample for
+  sample.
+
+These results cover destination-depth CCs. Stage duration and level controls
+use separate callback timing.
+
 ## Additional work beyond the prompt
 
 None for this follow-up. The preceding three-platform rerun separately

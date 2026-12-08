@@ -13,7 +13,8 @@ spans uFor, enveLFO, enge and safaz. See [the design](../doc/filter-envelope-des
 
 ## Remaining feature priorities
 
-1. Qualify pinned timing for envelope-depth CC interpolation and smoothing.
+1. Implement a callback-timed profile for envelope destination-depth CCs
+   using [the pinned timing results](../reference_test/findings.md#flexible-envelope-destination-depth-timing).
 2. Scope live aftertouch modulation, additional LFO and CC destinations, and
    live modifiers. Player-specific gain smoothing and within-block
    controller step timing still need verified mappings.
@@ -364,8 +365,13 @@ need separate rules for the effective end when the voice exits the loop.
   enge offline engines agree in RMS windows on both sides of CC changes
   during attack and release, with a 256-frame guard on each side of the
   change. Both offline backends and native live verify snapshot replay.
-  Moving pitch and pan with live depth and exact within-block interpolation
-  and smoothing remain open.
+  Pinned amplitude renders qualify destination-depth timing with curved CCs,
+  stepped and continuous interpolation, and smoothing during sustain and
+  release. They also show that a joining voice inherits the running smoother
+  for a matching controller configuration. A callback-timed profile still
+  needs import and export, matching offline and native live rendering, and
+  snapshot tests for in-flight smoothing. Moving pitch and pan with live
+  depth remain open.
   Pinned sfizz captures controller-derived stage duration and level from
   the callback start, including for stages entered later in that callback.
   `egN_dynamic` refreshes values every 16 frames while retaining elapsed
