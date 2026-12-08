@@ -2085,3 +2085,8 @@ In the shared case, note-off at frame 1024 leaves the first voice in control
 through its terminal fade. The surviving voice supplies pressure beginning
 at frame 3840 in the 256-frame fixture. The smoother continues from the
 previous source value when ownership changes.
+
+A new key-60 note at frame 4160 reuses the first render slot. Its shared
+route already controls the right channel at frame 4096, even though its
+own left-channel audio starts at 4160. With separate normalized steps,
+the right channel continues to read the surviving key-61 voice.

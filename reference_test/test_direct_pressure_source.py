@@ -116,6 +116,7 @@ def test_sfizz_poly_pressure_maps_the_last_event_before_shared_callback_smoothin
         '352 k 60 127\n384 k 60 64\n448 k 61 32\n'
         '640 k 60 16\n700 k 61 127\n'
         '900 k 60 127\n960 k 61 0\n1024 f 60 0\n'
+        '4160 n 60 127\n4224 k 60 127\n'
     )
     raw = folder / 'reference.f32'
     subprocess.run([probe, str(sfz), str(events), str(raw)], check=True, timeout=120)
@@ -155,6 +156,17 @@ def test_sfizz_poly_pressure_maps_the_last_event_before_shared_callback_smoothin
     np.testing.assert_allclose(
         audio[handover : handover + block, 0], 0, rtol=0, atol=3e-6
     )
+    # The new note reuses the first render slot. Its queued pressure controls
+    # the shared route from the callback boundary, before the note starts.
+    reuse = handover + block
+    right = right_at_zero * (1 - ramp) if right_step == 3 else right_at_zero
+    np.testing.assert_allclose(
+        audio[reuse : reuse + block, 1],
+        gain * 10 ** (right * 12 / 20),
+        rtol=0,
+        atol=3e-6,
+    )
+    np.testing.assert_allclose(audio[reuse:4160, 0], 0, rtol=0, atol=3e-6)
 
 
 def _render_portable_pressure(sfz: Path) -> dict[str, np.ndarray]:
