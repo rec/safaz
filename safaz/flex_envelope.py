@@ -46,6 +46,7 @@ FlexEnvelopeResponse = Literal[
     'portable_sampled',
     'portable_stage_entry',
     'portable_dynamic',
+    'sfizz_callback',
 ]
 
 
@@ -100,11 +101,15 @@ def flex_envelopes(
             has_destinations = bool(
                 depth_ccs or group.keys() & set(FLEX_ENVELOPE_DESTINATIONS)
             )
-            if response not in ('portable_stage_entry', 'portable_dynamic'):
+            if response not in (
+                'portable_stage_entry',
+                'portable_dynamic',
+                'sfizz_callback',
+            ):
                 reason = (
                     'SFZ stage controls require '
-                    'flex_envelope_response="portable_stage_entry" '
-                    'or "portable_dynamic"'
+                    'flex_envelope_response="portable_stage_entry"'
+                    ', "portable_dynamic", or "sfizz_callback"'
                 )
             elif dynamic is not None and dynamic_enabled is None:
                 reason = 'SFZ egN_dynamic requires a boolean'
@@ -112,12 +117,12 @@ def flex_envelopes(
             elif (
                 dynamic is not None
                 and dynamic_enabled
-                and response != 'portable_dynamic'
+                and response == 'portable_stage_entry'
             ):
                 reason = (
                     'SFZ stage-entry controls require egN_dynamic=0. '
                     'Choose flex_envelope_response="portable_dynamic" '
-                    'for dynamic refresh'
+                    'or "sfizz_callback" for dynamic refresh'
                 )
                 _add_unimplemented(unimplemented, dynamic, reason)
             elif not ordinary_attack or not 1 <= number <= 4:
@@ -135,7 +140,10 @@ def flex_envelopes(
                     'SFZ stage controls require a shared MIDI channel binding request'
                 )
             else:
-                body = _stage_entry_envelope({n: d.value for n, d in group.items()})
+                body = _controlled_envelope(
+                    {n: d.value for n, d in group.items()},
+                    timing='callback' if response == 'sfizz_callback' else 'portable',
+                )
                 reason = None
                 if body is None:
                     reason = (
@@ -186,7 +194,7 @@ def flex_envelopes(
                 body := _fixed_envelope(
                     {n: d.value for n, d in group.items()},
                     sampled=response != 'portable_linear',
-                    allow_dynamic=response == 'portable_dynamic',
+                    allow_dynamic=response in ('portable_dynamic', 'sfizz_callback'),
                 )
             )
             is None
@@ -758,7 +766,11 @@ def flex_envelope_values(
                     values[f'{prefix}_{lane}{point}_oncc{controllers[name]}'] = text
     canonical = {n.removeprefix(f'{prefix}_'): v for n, v in values.items()}
     rebuilt = (
-        _stage_entry_envelope(canonical, {v: k for k, v in controllers.items()})
+        _controlled_envelope(
+            canonical,
+            {v: k for k, v in controllers.items()},
+            timing=body.stage_control_timing,
+        )
         if body.stage_controls and controllers is not None
         else _fixed_envelope(canonical, sampled=True)
     )
@@ -869,8 +881,11 @@ def _fixed_envelope(
     )
 
 
-def _stage_entry_envelope(
-    values: dict[str, str], control_names: dict[int, str] | None = None
+def _controlled_envelope(
+    values: dict[str, str],
+    control_names: dict[int, str] | None = None,
+    *,
+    timing: Literal['portable', 'callback'],
 ) -> envelfo.Envelope | None:
     fixed: dict[str, str] = {}
     durations: dict[int, dict[str, Fraction]] = {}
@@ -919,7 +934,11 @@ def _stage_entry_envelope(
         ]
         return envelfo.Envelope.model_validate(
             fixed_body.model_dump()
-            | {'stage_controls': captured, 'dynamic_stage_controls': dynamic}
+            | {
+                'stage_controls': captured,
+                'dynamic_stage_controls': dynamic,
+                'stage_control_timing': timing,
+            }
         )
     except (ValueError, ZeroDivisionError, OverflowError):
         return None

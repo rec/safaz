@@ -110,11 +110,19 @@ def test_fixed_envelope_reports_unrepresentable_depth_controls(
     )
 
 
-@pytest.mark.parametrize('dynamic', [False, True], ids=['stage-entry', 'dynamic'])
+@pytest.mark.parametrize(
+    ('profile', 'dynamic'),
+    [
+        ('portable_stage_entry', False),
+        ('portable_dynamic', True),
+        ('sfizz_callback', False),
+        ('sfizz_callback', True),
+    ],
+)
 def test_controlled_amplitude_round_trips_signed_cc_depths_and_shapes(
+    profile: FlexEnvelopeResponse,
     dynamic: bool,
 ) -> None:
-    profile = 'portable_dynamic' if dynamic else 'portable_stage_entry'
     result = _compile(
         '<control> set_cc1=64\n'
         '<region> sample=a.wav loop_mode=no_loop '
@@ -132,6 +140,9 @@ def test_controlled_amplitude_round_trips_signed_cc_depths_and_shapes(
     envelope = body.slots[0].envelope
     assert envelope is not None
     assert envelope.dynamic_stage_controls is dynamic
+    assert envelope.stage_control_timing == (
+        'callback' if profile == 'sfizz_callback' else 'portable'
+    )
     assert envelope.stage_controls == [
         EnvelopeStageControls(
             phase='on',
@@ -256,11 +267,18 @@ def test_stage_entry_diagnostics_keep_the_authored_controller_location(
     assert envelope is not None and not envelope.stage_controls
 
 
-@pytest.mark.parametrize('dynamic', [False, True], ids=['stage-entry', 'dynamic'])
+@pytest.mark.parametrize(
+    ('profile', 'dynamic'),
+    [
+        ('portable_stage_entry', False),
+        ('portable_dynamic', True),
+        ('sfizz_callback', True),
+    ],
+)
 def test_named_stage_controls_and_live_depth_share_one_filter_and_eq_envelope(
+    profile: FlexEnvelopeResponse,
     dynamic: bool,
 ) -> None:
-    profile = 'portable_dynamic' if dynamic else 'portable_stage_entry'
     result = _compile(
         '<region> sample=a.wav loop_mode=no_loop amp_veltrack=0 '
         f'eg1_dynamic={int(dynamic)} '

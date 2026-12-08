@@ -138,6 +138,144 @@ def test_sfizz_dynamic_stage_refresh_restarts_at_actual_callback_boundaries(
     np.testing.assert_allclose(audio[frames], expected, rtol=0, atol=2e-5)
 
 
+@pytest.mark.parametrize('block_size', [256, 257])
+@pytest.mark.parametrize('dynamic', [False, True], ids=['stage-entry', 'dynamic'])
+@pytest.mark.parametrize('amplitude', [True, False], ids=['replacement', 'named'])
+@pytest.mark.parametrize('shaped', [False, True], ids=['linear', 'sampled-shape'])
+def test_sfizz_callback_profile_matches_pinned_audio_and_restores(
+    backend: Literal['numpy', 'native'],
+    block_size: int,
+    dynamic: bool,
+    amplitude: bool,
+    shaped: bool,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    onset = 512
+    release = 2400
+    rate = harness.RATE
+    controller_events = [(1283, 1, 32), (1301, 1, 127), (2449, 2, 127)]
+    event_lines = [
+        (onset, 'n 60 127'),
+        (release, 'f 60 0'),
+        *(
+            (frame, f'c {control} {value}')
+            for frame, control, value in controller_events
+        ),
+    ]
+    folder = reference_paths[3] / f'flex-callback-profile-{request.node.callspec.id}'
+    reference = _render(
+        request,
+        folder,
+        dynamic,
+        'eg1_time0=0.01875 eg1_level0=0.25 eg1_level0_oncc1=0.5 '
+        'eg1_time1=0.03125 eg1_level1=0.5 eg1_level1_oncc1=0.25 '
+        'eg1_time2=0.03125 eg1_level2=0 eg1_time2_oncc2=0.03125'
+        + (' eg1_shape0=4 eg1_shape2=-4' if shaped else ''),
+        [f'{frame} {event}' for frame, event in sorted(event_lines)],
+        block_size=block_size,
+        amplitude_replacement=amplitude,
+    )
+    instrument_file = folder / 'callback.sfz'
+    instrument_file.write_text(
+        (folder / 'instrument.sfz').read_text().replace('hint_ram_based=1 ', '')
+    )
+    compiled = read(
+        instrument_file,
+        flex_envelope_response='sfizz_callback',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert compiled.complete and compiled.instrument and compiled.binding, (
+        compiled.unimplemented
+    )
+    source = soundfile.read(folder / 'constant.wav', always_2d=True)[0]
+    prepared = sample_instrument.prepare(
+        compiled.instrument, {compiled.instrument.assets[0].name: source}
+    )
+    numbers = {c.control: c.number for c in compiled.binding.body.midi[0].controllers}
+    events: list[PerformanceEvent] = [
+        Trigger(tick=onset, ordinal=0, part='main', trigger_id='note', key=60),
+        Release(tick=release, ordinal=0, part='main', trigger_id='note'),
+        *(
+            ControlChange(
+                tick=f,
+                ordinal=0,
+                part='main',
+                scope='part',
+                control=f'cc-{c}',
+                value=v / 127,
+            )
+            for f, c, v in controller_events
+        ),
+    ]
+    events.sort(key=lambda e: (e.tick, e.ordinal))
+    actions = sample_instrument.prepare_trace(prepared, events, seed=0).actions
+    sampler = sample_instrument.OfflineSampler(
+        prepared, backend, envelope_controller_numbers=numbers
+    )
+    audio = np.empty((rate, 2))
+    split = (1283 // block_size) * block_size + 1
+    for start in range(0, rate, block_size):
+        end = min(start + block_size, rate)
+        queued = [a for a in actions if start <= a.tick < end]
+        if start < split < end:
+            audio[start:split] = sampler.advance(queued, start, split, callback_end=end)
+            saved = sample_instrument.SamplerSnapshot.model_validate_json(
+                sampler.snapshot().model_dump_json()
+            )
+            first = sampler.advance([], split, end)
+            sampler.restore(saved)
+            audio[split:end] = sampler.advance([], split, end)
+            np.testing.assert_array_equal(audio[split:end], first)
+        else:
+            audio[start:end] = sampler.advance(queued, start, end, callback_end=end)
+    soundfile.write(folder / f'{backend}.wav', audio, rate, subtype='FLOAT')
+    actual = audio[:, 0] / (0.125 * 10 ** (3 / 20))
+    expected = reference[:rate]
+    if not amplitude:
+        # Isolate named modulation through release using each engine's own
+        # conventional amplitude envelope as its neutral render.
+        neutral_ref = _render(
+            request,
+            folder / 'neutral',
+            False,
+            '',
+            [f'{onset} n 60 127', f'{release} f 60 0'],
+            block_size=block_size,
+        )[:rate]
+        neutral_file = folder / 'neutral.sfz'
+        neutral_file.write_text(
+            '<region> sample=constant.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
+            'pan=-100 ampeg_release=0.1\n'
+        )
+        neutral = read(neutral_file)
+        assert neutral.complete and neutral.instrument, neutral.unimplemented
+        neutral_prepared = sample_instrument.prepare(
+            neutral.instrument, {neutral.instrument.assets[0].name: source}
+        )
+        neutral_actions = sample_instrument.prepare_trace(
+            neutral_prepared,
+            [e for e in events if not isinstance(e, ControlChange)],
+            seed=0,
+        ).actions
+        native_neutral = sample_instrument.OfflineSampler(neutral_prepared, backend)
+        baseline = native_neutral.advance(neutral_actions, 0, rate)[:, 0]
+        baseline /= 0.125 * 10 ** (3 / 20)
+        assert np.all(neutral_ref[onset : release + 3002] > 0)
+        assert np.all(baseline[onset : release + 3002] > 0)
+        actual = np.divide(
+            actual, baseline, out=np.zeros_like(actual), where=baseline > 0
+        )
+        expected = np.divide(
+            expected, neutral_ref, out=np.zeros_like(expected), where=neutral_ref > 0
+        )
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=2e-5)
+
+
 @pytest.mark.parametrize(('block_size', 'sustain'), [(256, 0.5), (257, 0.75)])
 def test_sfizz_fixed_stage_entry_reads_control_from_actual_callback_start(
     block_size: int,
@@ -587,6 +725,7 @@ def _render(
     events: list[str],
     *,
     block_size: int = 256,
+    amplitude_replacement: bool = True,
 ) -> np.ndarray:
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
@@ -600,11 +739,21 @@ def _render(
         folder / 'constant.wav', np.full(rate, amplitude), rate, subtype='PCM_16'
     )
     sfz = folder / 'instrument.sfz'
+    destination = (
+        'eg1_ampeg=1'
+        if amplitude_replacement
+        else 'eg1_amplitude=100 ampeg_release=0.1'
+    )
+    envelope = (
+        f'{destination} eg1_sustain=1 eg1_dynamic={int(dynamic)} {stages}'
+        if stages
+        else 'ampeg_release=0.1'
+    )
     sfz.write_text(
         '<control> hint_ram_based=1 set_cc7=127 '
         'set_cc1=0 set_cc2=0 set_cc3=0 set_cc4=0\n'
         '<region> sample=constant.wav key=60 pitch_keytrack=0 amp_veltrack=0 pan=-100 '
-        f'eg1_ampeg=1 eg1_sustain=1 eg1_dynamic={int(dynamic)} {stages}\n'
+        f'{envelope}\n'
     )
     commands = folder / 'events.txt'
     commands.write_text('\n'.join(events) + '\n')

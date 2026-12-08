@@ -302,6 +302,8 @@ def support_table() -> str:
         'and level for amplitude replacement or named envelope modulation. '
         '`flex_envelope_response="portable_dynamic"` refreshes `egN_dynamic=1` '
         'on a voice-relative 16-frame grid. '
+        '`flex_envelope_response="sfizz_callback"` uses the declared callback '
+        'and its queued CC events for fixed and dynamic stage controls. '
         'The sfizz extension `egN_ampeg` can replace '
         'the voice amplitude envelope for note, pedal, and choke release. '
         'Destination depth CCs require a shared MIDI binding and apply '

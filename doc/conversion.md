@@ -761,6 +761,16 @@ snapshot restore. Pinned sfizz restarts the grid with each callback.
 Export writes `egN_dynamic=1` on dynamic controlled envelopes. With no
 stage control depths, safaz can use fixed stages and omit the flag.
 
+With `flex_envelope_response="sfizz_callback"`, the same bounded CC stage
+controls use pinned sfizz callback timing. This profile covers both fixed
+stage capture and `egN_dynamic=1`. Every callback must supply its complete
+ordered action batch. A refresh can read a CC scheduled later in that
+callback. Both enge offline backends accept the callback's exclusive end
+frame and the control-to-MIDI-number map from the performance binding.
+To restore inside a callback, preserve the sampler snapshot and continue
+with its queued actions. Export uses SFZ envelope declarations.
+Select `sfizz_callback` again on reimport to recover the timing profile.
+
 Combined amplitude replacement and modulation on one stage-controlled
 envelope, and stage bindings outside ordinary 7-bit CCs, retain diagnostics.
 

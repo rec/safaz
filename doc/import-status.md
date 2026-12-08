@@ -184,7 +184,9 @@ portable phase, signed gain, and harmonic cutoff driven by the resolved pitch.
 `portable_sampled` maps fixed flexible-envelope curves to sampled progress
 tables. `portable_stage_entry` captures CC-modulated stage duration and
 level at the exact segment boundary. `portable_dynamic` also refreshes
-the active stage every 16 frames from voice onset. `portable_grid` schedules
+the active stage every 16 frames from voice onset. `sfizz_callback` uses
+the callback start and queued CC events for bounded stage controls in both
+enge offline backends. `portable_grid` schedules
 file-backed note-ons against a predeclared host tempo map, retaining notes
 until playback resumes and cancelling queued starts on seek or note-off.
 Both enge offline backends and native live verify the generated, stage-entry,

@@ -251,6 +251,7 @@ def compile_instrument(
         'portable_sampled',
         'portable_stage_entry',
         'portable_dynamic',
+        'sfizz_callback',
     ):
         raise ValueError(
             f'Unknown SFZ flexible envelope response: {flex_envelope_response}'
@@ -424,7 +425,11 @@ def compile_instrument(
             for d in r.opcodes
             if (m := SAMPLE_WINDOW_CC.fullmatch(d.opcode)) and int(m[2]) <= 127
         )
-    if flex_envelope_response in ('portable_stage_entry', 'portable_dynamic'):
+    if flex_envelope_response in (
+        'portable_stage_entry',
+        'portable_dynamic',
+        'sfizz_callback',
+    ):
         sfizz_cc_numbers.update(
             int(cc[3])
             for r in source.regions
