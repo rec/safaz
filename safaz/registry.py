@@ -286,10 +286,11 @@ def support_table() -> str:
         '`egN_shapeX` additionally uses the 128 sampled-power knots for that stage. '
         'The sfizz extension `egN_ampeg` can replace '
         'the voice amplitude envelope for note, pedal, and choke release. '
-        'Plain destination depth CCs require a shared MIDI binding and apply '
-        'at the event frame through release. Depths add across CCs except '
+        'Destination depth CCs require a shared MIDI binding and apply '
+        'from the event frame through release. Depths add across CCs except '
         'for amplitude, where the CC depth is a multiplicative percentage. '
-        'CC curves, steps and smoothing remain diagnosed. '
+        'Built-in and custom CC curves and steps map MIDI values to depths. '
+        'Smoothing ramps the input before depth mapping. '
         'Export recovers representable widths at the same rate. '
         'Basic first-filter LFOs additionally require '
         '`filter_lfo_response="sfizz_parabolic"` or `"sfizz_triangle"`. Fixed '
@@ -787,7 +788,7 @@ FLEX_ENVELOPE = re.compile(r'eg(\d+)_(\w+)')
 FLEX_STAGE_CC = re.compile(r'(time|level)(\d)_oncc(\d+)')
 FLEX_DEPTH_CC = re.compile(
     r'(pitch|pan|volume|amplitude|cutoff[12]?|resonance[12]?|eq[123](?:freq|gain|bw))_'
-    r'(oncc|curvecc|stepcc|smoothcc)(\d+)'
+    r'(oncc|cc|curvecc|stepcc|smoothcc)(\d+)'
 )
 EQUALIZER_BAND = re.compile(r'eq(\d+|N)_(freq|bw|gain|type|vel(?:2|to)(?:freq|gain))')
 STANDARD_OPCODES: dict[str, tuple[str, str]] = {

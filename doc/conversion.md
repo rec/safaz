@@ -693,15 +693,25 @@ voice amplitude envelope. Bipolar levels and negative depths preserve their
 sign through fixed held and release stages. A zero amplitude depth explicitly
 mutes the route's voice.
 
-The fixed-stage profiles also round-trip plain `egN_<destination>_onccK`
+The fixed-stage profiles also round-trip `egN_<destination>_onccK`
 with a shared MIDI binding on ordinary note-on regions. Each 7-bit CC adds
 its depth to the destination's authored depth, except for
 `egN_amplitude`, where the CC contributes a nonnegative multiplicative
 percentage. An omitted base depth is zero, so an amplitude CC alone leaves
-the voice silent. Controller updates apply at the event frame and continue
+the voice silent. Controller updates begin at the event frame and continue
 through release. Filter and EQ routes still have to fit their combined
-modulation bounds. CC curves, steps and smoothing, and combining stage-entry
-controls with destination depth controls remain diagnosed.
+modulation bounds.
+
+`_curveccK` selects built-in or authored curves. With positive CC depth,
+`_stepccK` truncates the depth at each MIDI value toward zero in the
+destination's units. With nonpositive CC depth, the step is ignored. The
+portable route interpolates between the resulting MIDI values.
+`_smoothccK` ramps the normalized controller input over the specified whole
+milliseconds before mapping it to depth. Pinned sfizz smooths the mapped
+result with the player's block timing. Export writes an equivalent
+128-point curve for stepped depths and other shapes that need a table.
+Amplitude curve factors must stay nonnegative. Combining stage-entry
+controls with destination depth controls remains diagnosed.
 
 The sfizz extension `egN_ampeg` replaces the voice amplitude envelope.
 The lowest enabled index wins. The flag accepts on/off and integer

@@ -14,6 +14,11 @@ are implemented. Their contract and historical rollout are in
    For the first-filter LFO fixture, the source traversal and dynamic-filter
    differences are isolated over the first 8,192 source frames. Full-horizon
    and other fixture comparisons still need qualification.
+   The pinned fixed-stage flexible-envelope probe also intermittently returned
+   near-zero release gain at note-off, where the fixture expects about 0.75
+   normalized gain. The identical test passed on a focused rerun. This probe
+   renders the authored SFZ directly, so the discrepancy remains open as
+   a pinned-render repeatability issue.
 2. Wait for the user's human review before reporting the packaged intermittent
    sfizz cutoff upstream. The reproducer is committed under
    `reference_test/reproducers/sfizz-preload-cutoff/`.

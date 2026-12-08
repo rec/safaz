@@ -13,8 +13,9 @@ spans uFor, enveLFO, enge and safaz. See [the design](../doc/filter-envelope-des
 
 ## Remaining feature priorities
 
-1. Define dynamic envelope refresh, depth CC curves, steps and smoothing, and
-   stage controls for destinations beyond the voice amplitude envelope.
+1. Define dynamic envelope refresh and stage controls for destinations
+   beyond the voice amplitude envelope. Qualify pinned timing for
+   envelope-depth CC interpolation and smoothing.
 2. Scope live aftertouch modulation, additional LFO and CC destinations, and
    live modifiers. Player-specific gain smoothing and within-block
    controller step timing still need verified mappings.
@@ -318,8 +319,14 @@ need separate rules for the effective end when the voice exits the loop.
   at the event frame. The volume and amplitude fixtures qualify the
   depth equations through sustain and release against pinned sfizz and
   verify the portable timing in both enge offline backends and native live.
-  Pinned render qualification for other destinations, within-block timing,
-  CC curves, steps and smoothing remain open.
+  Built-in and authored curves, positive depth quantization, and portable
+  input ramps also round-trip. Export preserves stepped mappings as
+  explicit curves. The pinned volume fixture verifies settled curved and
+  stepped CC depths in sustain and release. Both offline backends and
+  native live reproduce the portable ramp before applying the depth map.
+  Native live restores a snapshot taken during the release ramp exactly.
+  Pinned render qualification for other destinations and exact within-block
+  interpolation and smoothing remain open.
   Pinned sfizz captures controller-derived stage duration and level from
   the callback start, including for stages entered later in that callback.
   `egN_dynamic` refreshes values every 16 frames while retaining elapsed
@@ -398,7 +405,7 @@ need separate rules for the effective end when the voice exits the loop.
   power-curve directions. Release begins from the last emitted attack level.
   Moving EQ with those curves matches pinned RMS windows for release before
   sustain and from the held stage. Both offline backends retain state after
-  restore. Plain EQ envelope depth CCs round-trip with the fixed-stage
+  restore. EQ envelope depth CCs round-trip with the fixed-stage
   profiles. Pinned EQ depth CC renders and EQ stage controls remain open. Pinned sfizz
   advances its single-precision stage position before lookup, so exact
   render timing needs its own policy. Fixed linear EQ

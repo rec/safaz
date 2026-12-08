@@ -436,7 +436,6 @@ def compile_instrument(
             for d in r.opcodes
             if (envelope := FLEX_ENVELOPE.fullmatch(d.opcode))
             and (cc := FLEX_DEPTH_CC.fullmatch(envelope[2]))
-            and cc[2] == 'oncc'
             and int(cc[3]) <= 127
         )
     controller_numbers.update(sfizz_cc_numbers)
@@ -467,7 +466,16 @@ def compile_instrument(
         n: v for n, v in {7: 100 / 127, 10: 0.5, 11: 1}.items() if n in sfizz_cc_numbers
     } | {n: v / 127 for n, v in controller_defaults.items()}
     custom_curves: dict[int, list[float] | None] = {}
-    if 'portable_ramp' in live_cc_responses.values():
+    if 'portable_ramp' in live_cc_responses.values() or (
+        flex_envelope_response != 'diagnose'
+        and any(
+            (envelope := FLEX_ENVELOPE.fullmatch(d.opcode))
+            and (cc := FLEX_DEPTH_CC.fullmatch(envelope[2]))
+            and cc[2] in ('oncc', 'cc', 'curvecc')
+            for r in source.regions
+            for d in r.opcodes
+        )
+    ):
         unimplemented = [
             i
             for i in unimplemented
@@ -1710,6 +1718,7 @@ def _slot(
         ordinary_attack,
         pan_target,
         unimplemented,
+        custom_curves,
         midi_available=midi_available,
     )
     eq_modulators.extend(

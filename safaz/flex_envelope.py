@@ -2,7 +2,7 @@
 
 from bisect import bisect_left
 from fractions import Fraction
-from math import log2, log10
+from math import isfinite, log2, log10
 from struct import pack, unpack
 from typing import Literal
 
@@ -19,9 +19,11 @@ from .modulators import (
     EQ_FIELDS,
     RouteDepthModulation,
     _decimal,
+    controller_points,
     numbered_lfo_depth_limit,
-    route_depth_modulation,
-    route_depth_scale,
+    route_depth_control,
+    route_depth_definition,
+    route_depth_range_scale,
 )
 from .parser import _add_unimplemented
 from .registry import (
@@ -44,6 +46,7 @@ def flex_envelopes(
     ordinary_attack: bool,
     pan_target: str | None,
     unimplemented: list[UnimplementedFeature],
+    custom_curves: dict[int, list[float] | None],
     *,
     midi_available: bool,
 ) -> tuple[
@@ -170,7 +173,9 @@ def flex_envelopes(
             continue
         assert body is not None
         source = f'flex-envelope-{number}'
-        live = _flex_depths(source, group, depth_ccs, midi_available, unimplemented)
+        live = _flex_depths(
+            source, group, depth_ccs, midi_available, custom_curves, unimplemented
+        )
         if live is None:
             continue
         minimum = -1 if body.polarity == Polarity.bipolar else 0
@@ -249,44 +254,88 @@ def _flex_depths(
     group: dict[str, ParsedOpcode],
     declarations: dict[str, ParsedOpcode],
     midi_available: bool,
+    custom_curves: dict[int, list[float] | None],
     unimplemented: list[UnimplementedFeature],
 ) -> dict[str, tuple[ParsedOpcode, RouteDepthModulation]] | None:
-    grouped: dict[str, list[tuple[int, float, ParsedOpcode]]] = {}
+    controls: dict[tuple[str, int], dict[str, ParsedOpcode]] = {}
     for name, declaration in declarations.items():
         match = FLEX_DEPTH_CC.fullmatch(name)
         assert match is not None
         option, kind, cc = match.groups()
+        controls.setdefault((option, int(cc)), {})['oncc' if kind == 'cc' else kind] = (
+            declaration
+        )
+    grouped: dict[
+        str, list[tuple[int, list[modulation.Point], Fraction, ParsedOpcode]]
+    ] = {}
+    for (option, cc), authored in controls.items():
         _, _, low, high = _destination(option)
-        low = 0 if option == 'amplitude' else low
-        amount = float(declaration.value) if kind == 'oncc' else 0.0
+        amplitude = option == 'amplitude'
+        values = {k: v.value for k, v in authored.items()}
+        declaration = authored.get('oncc') or next(iter(authored.values()))
+        try:
+            depth = float(values.get('oncc', '0'))
+            curve = int(values.get('curvecc', '0'))
+            smooth = int(values.get('smoothcc', '0'))
+            step = float(values.get('stepcc', '0'))
+        except ValueError:
+            depth, curve, smooth, step = float('nan'), -1, -1, -1
+        levels = custom_curves.get(curve)
         if (
             not midi_available
-            or kind != 'oncc'
-            or int(cc) > 127
-            or not low <= amount <= high
+            or cc > 127
+            or not (0 if amplitude else low) <= depth <= high
+            or not 0 <= curve <= 255
+            or (curve in custom_curves and levels is None)
+            or not 0 <= smooth <= 65535
+            or not (isfinite(step) and step >= 0)
+            or 'oncc' not in authored
+        ):
+            reason = (
+                'SFZ envelope depth requires a shared MIDI binding, 7-bit CCs, '
+                'an in-range base CC depth, a valid curve, a nonnegative finite step, '
+                'and 0 to 65535 whole milliseconds of smoothing'
+            )
+            for item in authored.values():
+                _add_unimplemented(unimplemented, item, reason)
+            return None
+        points = controller_points(
+            depth, curve if curve <= 6 else 0, levels, percent=amplitude, step=step
+        )
+        limit = high / 100 if amplitude else numbered_lfo_depth_limit(option)
+        if any(
+            not (-limit if not amplitude else 0) <= p.amount <= limit for p in points
         ):
             _add_unimplemented(
                 unimplemented,
                 declaration,
-                'SFZ envelope depth requires a shared MIDI binding and '
-                'in-range plain 7-bit CCs',
+                'SFZ envelope CC curve exceeds its depth range',
             )
             return None
-        if amount or option == 'amplitude':
-            grouped.setdefault(option, []).append((int(cc), amount, declaration))
+        if amplitude or any(p.amount for p in points):
+            grouped.setdefault(option, []).append(
+                (cc, points, Fraction(smooth, 1000), declaration)
+            )
     result: dict[str, tuple[ParsedOpcode, RouteDepthModulation]] = {}
     for option, entries in grouped.items():
         base = float(group[option].value) if option in group else 0.0
         _, _, low, high = _destination(option)
-        scale = route_depth_scale(option, base, [a for _, a, _ in entries])
-        declaration = entries[0][2]
+        scale = route_depth_range_scale(
+            option, base, [_depth_range(p) for _, p, _, _ in entries]
+        )
+        declaration = entries[0][3]
+        amplitude = option == 'amplitude'
         if (
             not low <= base <= high
             or scale is None
             or (base / scale) * scale != base
             or (
-                option != 'amplitude'
-                and any((a / scale) * scale != a for _, a, _ in entries)
+                not amplitude
+                and any(
+                    (p.amount / scale) * scale != p.amount
+                    for _, ps, _, _ in entries
+                    for p in ps
+                )
             )
         ):
             _add_unimplemented(
@@ -295,21 +344,51 @@ def _flex_depths(
                 'Combined SFZ envelope depth exceeds its finite basis',
             )
             return None
-        result[option] = (
-            declaration,
-            route_depth_modulation(
-                f'{source}-{option}',
-                option,
-                base,
-                scale,
-                [(c, a) for c, a, _ in entries],
-            ),
+        graph = route_depth_definition(
+            option,
+            base,
+            scale,
+            [
+                (c, _flex_depth_route(f'{source}-{option}', c, p, scale, amplitude), s)
+                for c, p, s, _ in entries
+            ],
         )
+        result[option] = declaration, graph
     return result
 
 
+def _depth_range(points: list[modulation.Point]) -> tuple[float, float]:
+    return min(p.amount for p in points), max(p.amount for p in points)
+
+
+def _flex_depth_route(
+    carrier: str, cc: int, points: list[modulation.Point], scale: float, amplitude: bool
+) -> modulation.Route:
+    route = route_depth_control(
+        carrier,
+        cc,
+        0,
+        operation=modulation.Operation.multiply
+        if amplitude
+        else modulation.Operation.add,
+    )
+    return route.model_copy(
+        update={
+            'points': points
+            if amplitude
+            else [
+                modulation.Point(input=p.input, amount=p.amount / scale) for p in points
+            ]
+        }
+    )
+
+
 def flex_envelope_export(
-    slot: Slot, route: modulation.Route, destination: str, controllers: dict[str, int]
+    slot: Slot,
+    route: modulation.Route,
+    destination: str,
+    controllers: dict[str, int],
+    curves: dict[tuple[float, ...], int],
 ) -> tuple[dict[str, str], str, list[modulation.Route]] | None:
     index = route.source.removeprefix('flex-envelope-')
     if index not in ('1', '2', '3', '4'):
@@ -384,14 +463,12 @@ def flex_envelope_export(
         if minimum != -1:
             return None
         controlled = _flex_depth_export(
-            slot, route, destination, parameter, controllers
+            slot, route, opcode, destination, parameter, controllers, curves
         )
         if controlled is None:
             return None
-        base, amounts, routes = controlled
-        values[opcode] = repr(base)
-        values.update({f'{opcode}_oncc{c}': repr(a) for c, a in amounts.items()})
-        return values, binding.reference, routes
+        control_values, routes = controlled
+        return values | control_values, binding.reference, routes
     end = route.points[-1].amount
     if ratio:
         base, scale = ratio
@@ -431,10 +508,12 @@ def flex_envelope_export(
 def _flex_depth_export(
     slot: Slot,
     carrier: modulation.Route,
+    opcode: str,
     destination: str,
     parameter: modulation.Parameter,
     controllers: dict[str, int],
-) -> tuple[float, dict[int, float], list[modulation.Route]] | None:
+    curves: dict[tuple[float, ...], int],
+) -> tuple[dict[str, str], list[modulation.Route]] | None:
     end = carrier.points[-1].amount
     if end <= 0 or carrier.name != f'{carrier.source}-{destination}':
         return None
@@ -454,45 +533,98 @@ def _flex_depth_export(
     if not low <= base <= high:
         return None
     routes = [r for r in slot.modulation.routes if r.target == parameter.target]
-    amounts: dict[int, float] = {}
-    multiplicative = destination == 'amplitude'
-    divisor = 100 if multiplicative else scale
-    cc_low = 0 if multiplicative else low
+    amplitude = destination == 'amplitude'
+    controls = []
+    ranges: list[tuple[float, float]] = []
+    values = {opcode: repr(base)}
+    seen: set[int] = set()
+    pending = curves.copy()
     for route in routes:
         binding = next((b for b in slot.bindings if b.name == route.source), None)
         if not isinstance(binding, processing.ControlBinding):
             return None
         cc = controllers.get(binding.control, -1)
-        normalized = route.points[-1].amount
-        amount = next(
-            (
-                a
-                for a in nearby_values(normalized * divisor)
-                if (a or multiplicative)
-                and cc_low <= a <= high
-                and a / divisor == normalized
-            ),
-            None,
-        )
-        if not 0 <= cc <= 127 or cc in amounts or amount is None:
+        milliseconds = binding.smoothing * 1000
+        if (
+            not 0 <= cc <= 127
+            or cc in seen
+            or milliseconds.denominator != 1
+            or not 0 <= milliseconds <= 65535
+        ):
             return None
-        amounts[cc] = amount
-    if (
-        not amounts
-        or route_depth_scale(destination, base, list(amounts.values())) != scale
-    ):
+        points = [
+            modulation.Point(
+                input=p.input, amount=p.amount if amplitude else p.amount * scale
+            )
+            for p in route.points
+        ]
+        if route != _flex_depth_route(carrier.name, cc, points, scale, amplitude):
+            return None
+        conversion = _flex_depth_curve(
+            points, (0 if amplitude else low, high), amplitude, pending
+        )
+        if conversion is None:
+            return None
+        amount, curve = conversion
+        values[f'{opcode}_oncc{cc}'] = repr(amount)
+        if curve:
+            values[f'{opcode}_curvecc{cc}'] = str(curve)
+        if milliseconds:
+            values[f'{opcode}_smoothcc{cc}'] = str(milliseconds.numerator)
+        ranges.append(_depth_range(points))
+        controls.append((cc, route, binding.smoothing))
+        seen.add(cc)
+    if not ranges or route_depth_range_scale(destination, base, ranges) != scale:
         return None
-    _, definition, bindings = route_depth_modulation(
-        carrier.name, destination, base, scale, list(amounts.items())
-    )
+    _, definition, bindings = route_depth_definition(destination, base, scale, controls)
     if (
         definition.parameters != [parameter]
-        or definition.routes != routes
         or any(s not in slot.modulation.sources for s in definition.sources)
         or any(b not in slot.bindings for b in bindings)
     ):
         return None
-    return base, amounts, routes
+    curves.update(pending)
+    return values, routes
+
+
+def _flex_depth_curve(
+    points: list[modulation.Point],
+    bounds: tuple[int, int],
+    amplitude: bool,
+    curves: dict[tuple[float, ...], int],
+) -> tuple[float, int] | None:
+    for curve in range(4) if len(points) == 2 else range(4, 7):
+        end = points[0 if curve in (2, 3, 6) else -1].amount
+        depths = nearby_values(end * 100) if amplitude else (end,)
+        amount = next(
+            (
+                d
+                for d in depths
+                if (d or amplitude)
+                and bounds[0] <= d <= bounds[1]
+                and controller_points(d, curve, percent=amplitude) == points
+            ),
+            None,
+        )
+        if amount is not None:
+            return amount, curve
+    if (
+        len(points) != 128
+        or any(p.input != i / 127 for i, p in enumerate(points))
+        or any(
+            abs(p.amount) > 1e16 or (amplitude and not 0 <= p.amount <= 100)
+            for p in points
+        )
+        or not any(p.amount for p in points)
+        and not amplitude
+    ):
+        return None
+    levels = tuple(p.amount for p in points)
+    index = curves.get(levels, len(curves) + 7)
+    if index > 255:
+        return None
+    curves[levels] = index
+    return (100.0 if amplitude else 1.0), index
 
 
 def flex_envelope_values(

@@ -2479,7 +2479,7 @@ def _eq_opcodes(
                     field_generators.add(reference)
                 elif route.source.startswith('flex-envelope-'):
                     exported = flex_envelope_export(
-                        slot, route, f'eq{index}{name}', controllers
+                        slot, route, f'eq{index}{name}', controllers, field_curves
                     )
                     if exported is None:
                         continue
@@ -2680,7 +2680,9 @@ def _filter_modulation_opcodes(
             kind = route.source
         elif route.source.startswith('flex-envelope-'):
             if (
-                flex := flex_envelope_export(slot, route, destination, controllers)
+                flex := flex_envelope_export(
+                    slot, route, destination, controllers, pending_curves
+                )
             ) is None:
                 return {}, [], set()
             opcodes, reference, consumed = flex
@@ -3631,7 +3633,9 @@ def _pitch_modulation_export(
             continue
         if route.source.startswith('flex-envelope-'):
             if (
-                flex := flex_envelope_export(slot, route, 'pitch', controllers)
+                flex := flex_envelope_export(
+                    slot, route, 'pitch', controllers, pending_curves
+                )
             ) is None:
                 return {}, [], set()
             opcodes, reference, consumed = flex
@@ -4137,7 +4141,9 @@ def _amplitude_lfo_export(
                 else 'volume'
             )
             if (
-                flex := flex_envelope_export(slot, route, destination, controllers)
+                flex := flex_envelope_export(
+                    slot, route, destination, controllers, pending_curves
+                )
             ) is None:
                 return {}, [], set()
             opcodes, reference, consumed = flex
@@ -4226,7 +4232,7 @@ def _pan_modulation_export(
             depth_routes.extend(consumed)
             generators.add(reference)
         elif route.source.startswith('flex-envelope-'):
-            flex = flex_envelope_export(slot, route, 'pan', controllers)
+            flex = flex_envelope_export(slot, route, 'pan', controllers, pending_curves)
             if flex is None:
                 return {}, [], set()
             opcodes, reference, consumed = flex

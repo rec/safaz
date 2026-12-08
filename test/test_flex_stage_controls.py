@@ -18,9 +18,13 @@ from safaz.parser import parse
     'depths',
     [
         'eg1_pitch=-100 eg1_pitch_oncc1=240 eg1_pitch_oncc2=-60',
+        'eg1_pitch=-100 eg1_pitch_cc1=240 eg1_pitch_curvecc1=1 '
+        'eg1_pitch_stepcc1=11 eg1_pitch_smoothcc1=25',
         'eg1_pan_oncc1=-25',
         'eg1_volume=-6 eg1_volume_oncc1=12 eg1_pitch=50',
         'eg1_ampeg=1 eg1_amplitude=-50 eg1_amplitude_oncc1=25.3',
+        'eg1_amplitude=50 eg1_amplitude_oncc1=25.3 eg1_amplitude_curvecc1=5 '
+        'eg1_amplitude_smoothcc1=10',
         'eg1_amplitude_oncc1=0',
         'cutoff=3000 resonance=6 eg1_cutoff1_oncc1=100 eg1_resonance1_oncc1=3',
         'cutoff=3000 cutoff2=4000 resonance2=6 '
@@ -56,6 +60,31 @@ def test_fixed_envelope_destination_depth_round_trips(depths: str) -> None:
     assert restored.instrument.body.slots == body.slots
 
 
+def test_fixed_envelope_depth_custom_curve_overrides_built_in_curve() -> None:
+    result = _compile(
+        '<curve> curve_index=0 v000=-0.5 v064=0.25 v127=0.75\n'
+        '<region> sample=a.wav loop_mode=no_loop '
+        'eg1_time0=0.1 eg1_level0=0.75 eg1_time1=0.1 eg1_pitch_oncc1=240',
+        profile='portable_sampled',
+    )
+    assert result.complete and result.instrument and result.binding, (
+        result.unimplemented
+    )
+    slot = result.instrument.body.slots[0]
+    route = next(r for r in slot.modulation.routes if r.target.parameter == 'depth')
+    assert [route.points[i].amount for i in (0, 64, 127)] == [
+        -120 / 256,
+        60 / 256,
+        180 / 256,
+    ]
+    exported = write(result.instrument, midi_binding=result.binding)
+    assert exported.complete, exported.unimplemented
+    assert '<curve>' in exported.contents
+    restored = _compile(exported.contents, profile='portable_sampled')
+    assert restored.complete and restored.instrument, restored.unimplemented
+    assert restored.instrument.body.slots[0] == slot
+
+
 @pytest.mark.parametrize(
     ('opcode', 'midi'),
     [
@@ -75,8 +104,7 @@ def test_fixed_envelope_reports_unrepresentable_depth_controls(
     )
     assert result.instrument and not result.complete
     assert any(
-        issue.location.opcode == opcode.split('=')[0]
-        and 'plain 7-bit CCs' in issue.reason
+        issue.location.opcode == opcode.split('=')[0] and '7-bit CCs' in issue.reason
         for issue in result.unimplemented
     )
 

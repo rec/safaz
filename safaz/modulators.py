@@ -968,13 +968,23 @@ def route_depth_scale(
     amounts: list[float],
 ) -> float | None:
     if field == 'amplitude':
-        factor = prod(a / 100 for a in amounts)
+        return route_depth_range_scale(field, base, [(0, a / 100) for a in amounts])
+    return route_depth_range_scale(
+        field, base, [(min(0, a), max(0, a)) for a in amounts]
+    )
+
+
+def route_depth_range_scale(
+    field: str, base: float, ranges: list[tuple[float, float]]
+) -> float | None:
+    if field == 'amplitude':
+        factor = prod(high for _, high in ranges)
         if not isfinite(factor):
             return None
         extent = max(1.0, abs(base), abs(base) * factor)
     else:
-        low = base + fsum(min(0, a) for a in amounts)
-        high = base + fsum(max(0, a) for a in amounts)
+        low = base + fsum(a for a, _ in ranges)
+        high = base + fsum(b for _, b in ranges)
         extent = max(abs(low), abs(high))
     if not 0 < extent <= numbered_lfo_depth_limit(field):
         return None
@@ -1031,17 +1041,32 @@ def route_depth_modulation(
         if field == 'amplitude'
         else modulation.Operation.add
     )
-    routes = [
-        route_depth_control(name, c, a / divisor, operation=operation)
-        for c, a in controls
-    ]
+    return route_depth_definition(
+        field,
+        base,
+        scale,
+        [
+            (
+                c,
+                route_depth_control(name, c, a / divisor, operation=operation),
+                Fraction(0),
+            )
+            for c, a in controls
+        ],
+    )
+
+
+def route_depth_definition(
+    field: str,
+    base: float,
+    scale: float,
+    controls: Sequence[tuple[LfoControlInput, modulation.Route, Fraction]],
+) -> RouteDepthModulation:
     sources, bindings = zip(
-        *(
-            _lfo_control_source(r, c)
-            for r, (c, _) in zip(routes, controls, strict=True)
-        ),
+        *(_lfo_control_source(r, c, smoothing=s) for c, r, s in controls),
         strict=True,
     )
+    routes = [r for _, r, _ in controls]
     definition = modulation.Modulation(
         parameters=[
             modulation.Parameter(
@@ -1060,7 +1085,10 @@ def route_depth_modulation(
 
 
 def _lfo_control_source(
-    route: modulation.Route, controller: LfoControlInput
+    route: modulation.Route,
+    controller: LfoControlInput,
+    *,
+    smoothing: Fraction = Fraction(0),
 ) -> tuple[modulation.Source, ControlBinding]:
     if isinstance(controller, int):
         control = 'sustain' if controller == 64 else f'cc-{controller}'
@@ -1076,7 +1104,7 @@ def _lfo_control_source(
         ControlBinding(
             name=route.source,
             control=control,
-            smoothing=0,
+            smoothing=smoothing,
         ),
     )
 

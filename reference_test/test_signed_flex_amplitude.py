@@ -92,25 +92,27 @@ def test_pinned_signed_flex_amplitude_multiplies_independent_release(
 
 
 @pytest.mark.parametrize(
-    ('destination', 'base', 'amount'),
+    ('destination', 'base', 'amount', 'shaped_cc'),
     [
-        ('volume', -6, 12),
-        ('volume', None, 12),
-        ('amplitude', 50, 50),
-        ('amplitude', None, 50),
+        ('volume', -6, 12, False),
+        ('volume', -6, 12, True),
+        ('volume', None, 12, False),
+        ('amplitude', 50, 50, False),
+        ('amplitude', None, 50, False),
     ],
 )
 def test_pinned_flex_depth_updates_during_sustain_and_release(
     destination: str,
     base: int | None,
     amount: int,
+    shaped_cc: bool,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
         pytest.skip('Flexible envelope depth needs the pinned sfizz MIDI probe')
-    folder = reference_paths[3] / f'flex-depth-{destination}-{base}'
+    folder = reference_paths[3] / f'flex-depth-{destination}-{base}-{shaped_cc}'
     folder.mkdir()
     rate = harness.RATE
     soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
@@ -136,15 +138,22 @@ def test_pinned_flex_depth_updates_during_sustain_and_release(
 
     opcode = f'eg1_{destination}'
     authored = f'{opcode}={base} ' if base is not None else ''
+    modifiers = (
+        f' {opcode}_curvecc1=4 {opcode}_stepcc1=3 {opcode}_smoothcc1=1'
+        if shaped_cc
+        else ''
+    )
     controlled = render(
         'controlled',
-        f'{authored}{opcode}_oncc1={amount}',
+        f'{authored}{opcode}_oncc1={amount}{modifiers}',
         f'0 c 1 0\n{onset} n 60 127\n{sustain_change} c 1 64\n'
         f'{release} f 60 0\n{release_change} c 1 127\n',
     )
     windows = (slice(2304, 2816), slice(3584, 3840), slice(5120, 5632))
     for cc, window in zip((0, 64, 127), windows, strict=True):
         modifier = amount * cc / 127
+        if shaped_cc:
+            modifier = 3 * int(amount * (cc / 127) ** 2 / 3)
         depth = (
             (base or 0) * modifier / 100
             if destination == 'amplitude'
@@ -207,7 +216,7 @@ def test_pinned_flex_depth_updates_during_sustain_and_release(
         {'sampler': sample_instrument.PersistentSampler(prepared, voices=1)}, rate
     )
     block = np.empty((rate, 2))
-    split = release + 193
+    split = release_change + 17 if shaped_cc else release + 193
     head = [a for a in actions if a.tick < split]
     tail = [a for a in actions if a.tick >= split]
     live.advance_into({'sampler': head}, [], 0, split, block[:split])
@@ -243,7 +252,17 @@ def test_pinned_flex_depth_updates_during_sustain_and_release(
     cc = np.where(
         frames < sustain_change, 0, np.where(frames < release_change, 64, 127)
     )
-    modifier = amount * cc / 127
+    if shaped_cc:
+        ramp_frames = rate // 1000
+        controller = 64 * np.clip(
+            (frames - sustain_change) / ramp_frames, 0, 1
+        ) + 63 * np.clip((frames - release_change) / ramp_frames, 0, 1)
+        knots = np.arange(128)
+        modifier = np.interp(
+            controller, knots, 3 * np.trunc(amount * (knots / 127) ** 2 / 3)
+        )
+    else:
+        modifier = amount * cc / 127
     gain = (
         level * (base or 0) * modifier / 10000
         if destination == 'amplitude'
