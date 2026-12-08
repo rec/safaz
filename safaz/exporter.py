@@ -3819,7 +3819,8 @@ def _continuous_cc_export(
     )
     if (
         number is None
-        or (pressure and (target not in DIRECT_PRESSURE_TARGETS or binding.smoothing))
+        or (pressure and target not in DIRECT_PRESSURE_TARGETS)
+        or (channel_pressure and binding.smoothing)
         or (
             key_pressure
             and (slot.trigger != enums.TriggerKind.start or slot.control_trigger)
@@ -3855,7 +3856,7 @@ def _continuous_cc_export(
     if milliseconds.denominator != 1 or not 0 <= milliseconds <= 65535:
         return None
     candidates = range(4) if len(route.points) == 2 else range(4, 7)
-    if pressure:
+    if channel_pressure:
         candidates = range(1)
     for curve in candidates:
         amount = route.points[0 if curve in (2, 3, 6) else -1].amount
@@ -3885,7 +3886,7 @@ def _continuous_cc_export(
             break
     else:
         if (
-            pressure
+            channel_pressure
             or len(route.points) != 128
             or any(p.input != i / 127 for i, p in enumerate(route.points))
         ):

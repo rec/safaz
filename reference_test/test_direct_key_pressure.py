@@ -2,6 +2,7 @@ from pathlib import Path
 
 import harness
 import numpy as np
+import pytest
 import soundfile
 from enge.live import NativeLiveEngine
 from enge.performance import MidiConverter
@@ -18,16 +19,23 @@ from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
 
 
+@pytest.mark.parametrize('modified_volume', [False, True])
 def test_direct_key_pressure_follows_each_key_and_its_releasing_voices(
-    tmp_path: Path,
+    tmp_path: Path, modified_volume: bool
 ) -> None:
     rate = harness.RATE
     source = ((4096 + np.minimum(np.arange(rate), 12000)) / 32768)[:, None]
     soundfile.write(tmp_path / 'ramp.wav', source, rate, subtype='PCM_16')
     sfz = tmp_path / 'instrument.sfz'
+    volume_modifiers = (
+        'volume_curvecc130=2 volume_stepcc130=2 volume_smoothcc130=2 '
+        if modified_volume
+        else ''
+    )
     sfz.write_text(
         '<global> sample=ramp.wav pitch_keytrack=0 amp_veltrack=0 '
         'ampeg_release=0.25 pitch_oncc130=1200 volume_oncc130=6 amplitude_oncc130=100\n'
+        f'{volume_modifiers}\n'
         '<region> key=60 pan=-100 pan_oncc130=200\n'
         '<region> key=61 pan=100 pan_oncc130=-200\n'
     )
@@ -85,11 +93,26 @@ def test_direct_key_pressure_follows_each_key_and_its_releasing_voices(
         )
         steps = np.exp2(value)
         position = np.r_[0, np.cumsum(steps[:-1])]
+        if modified_volume:
+            smoothed = np.full(len(ticks), levels[0] / 127)
+            for change, previous, current in zip(
+                changes[1:], levels[:-1], levels[1:], strict=True
+            ):
+                ramp = (ticks[ticks >= change] - change) / (rate * 0.002)
+                smoothed[ticks >= change] = (
+                    previous + (current - previous) * np.minimum(ramp, 1)
+                ) / 127
+            midi_levels = np.arange(128)
+            grid = midi_levels / 127
+            stepped_gain = 10 ** ((2 * (3 * (127 - midi_levels) // 127)) / 20)
+            volume_gain = np.exp(np.interp(smoothed, grid, np.log(stepped_gain)))
+        else:
+            volume_gain = 10 ** (6 * value / 20)
         level = (
             (4096 + np.minimum(position, 12000))
             / 32768
             * value
-            * 10 ** (6 * value / 20)
+            * volume_gain
             * np.exp(-9 * np.maximum(ticks - release, 0) / (rate * 0.25))
             * 10 ** (3 / 20)
         )
@@ -105,7 +128,7 @@ def test_direct_key_pressure_follows_each_key_and_its_releasing_voices(
 
     live = NativeLiveEngine({'sampler': PersistentSampler(renderer, voices=3)}, rate)
     actual = np.empty((rate, 2))
-    split = 5013
+    split = 4241
     head = [a for a in actions if a.tick < split]
     tail = [a for a in actions if a.tick >= split]
     live.advance_into({'sampler': head}, [], 0, split, actual[:split])

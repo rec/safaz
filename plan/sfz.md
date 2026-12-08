@@ -187,11 +187,12 @@ need separate rules for the effective end when the voice exits the loop.
   `volume_polyaft` spellings. Its generic CC130 route shares the first
   requesting voice's key pressure across the render block, including
   voices playing other keys. The explicit direct key-pressure step profile
-  uses pressure from the matching part and key at the event frame for plain
-  pitch, volume, amplitude, and pan depths. It updates sounding notes and
-  same-key release tails. Both offline backends and native live verify the
-  keyed behavior and native live snapshot replay. Block-shared timing and
-  direct CC130 curves, smoothing, and steps remain open.
+  uses pressure from the matching part and key at the event frame for
+  pitch, volume, amplitude, and pan. It supports controller curves, stepped
+  mappings on the MIDI pressure grid, and linear input smoothing. Both
+  offline backends and native live verify keyed behavior through release,
+  and snapshot replay covers an in-progress ramp. Pinned sfizz's block-shared
+  CC130 timing and post-mapping smoothing remain open.
   Held sfizz probes verify additive rate and volume depth from MIDI CCs for
   legacy amplitude LFOs and numbered volume LFOs. Matching sfizz's
   within-block pressure interpolation remains open. Numbered depth

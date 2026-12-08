@@ -1102,15 +1102,18 @@ volume contributes unity gain, and amplitude multiplies by zero. At 127 each
 uses the full authored depth. Export writes the extended CC129 spellings.
 Curve, step, and smoothing modifiers on CC129 remain diagnosed.
 
-`direct_key_pressure_response="portable_step"` admits plain `*_oncc130`
+`direct_key_pressure_response="portable_step"` admits `*_oncc130`
 for the same four targets, with each target's existing `portable_ramp` profile
 and a shared MIDI binding. Ordinary note-on regions start from the latest
-pressure for their part and key, which defaults to zero. Later events update
-all matching voices at the event frame, including release tails. Curve, step,
-and smoothing modifiers remain diagnosed. Export requires the same explicit
-profile. Pinned sfizz caches CC130 from the first voice requesting it in each
-render block and can share that value across keys. The default profile
-diagnoses those routes.
+pressure for their part and key, which defaults to zero. Later events retarget
+all matching voices at the event frame, including release tails.
+`*_smoothcc130` sets the duration of a linear pressure ramp before mapping.
+`*_curvecc130` uses the ordinary controller curves and `*_stepcc130` quantizes
+the mapped values on the MIDI pressure grid for positive depths. Export
+requires the same explicit profile and may write a custom curve for the
+effective stepped mapping. Pinned sfizz caches CC130 from the first voice
+requesting it in each render block and can share that value across keys.
+The default profile diagnoses those routes.
 
 ## Release conditions
 

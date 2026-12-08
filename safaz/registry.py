@@ -483,9 +483,10 @@ def support_table() -> str:
         'Plain `pitch_oncc129`, `volume_oncc129`, `amplitude_oncc129`, and '
         '`pan_oncc129` use the shared MIDI channel pressure binding with '
         'their existing portable ramp profiles. With '
-        '`direct_key_pressure_response="portable_step"`, the equivalent plain CC130 '
+        '`direct_key_pressure_response="portable_step"`, the equivalent CC130 '
         'opcodes follow timed MIDI key pressure for each note-on voice and its '
-        'release tail. The same choice enables export. Pinned sfizz can share one '
+        'release tail, with controller curves, steps and input smoothing. '
+        'The same choice enables export. Pinned sfizz can share one '
         'key’s value across a render block, so the default diagnoses CC130.',
         '',
         '`output_response="stereo_pairs"` imports and exports dry mono and stereo '

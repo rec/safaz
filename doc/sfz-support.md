@@ -53,7 +53,7 @@ Live CC crossfades require a shared MIDI binding, explicit 7-bit endpoints, `xf_
 
 Static stereo `width` and `position` use the mathematical sfizz pan law. Input pan precedes width mixing and output position follows it. Export verifies the reconstructed channel matrix.
 
-Plain `pitch_oncc129`, `volume_oncc129`, `amplitude_oncc129`, and `pan_oncc129` use the shared MIDI channel pressure binding with their existing portable ramp profiles. With `direct_key_pressure_response="portable_step"`, the equivalent plain CC130 opcodes follow timed MIDI key pressure for each note-on voice and its release tail. The same choice enables export. Pinned sfizz can share one key’s value across a render block, so the default diagnoses CC130.
+Plain `pitch_oncc129`, `volume_oncc129`, `amplitude_oncc129`, and `pan_oncc129` use the shared MIDI channel pressure binding with their existing portable ramp profiles. With `direct_key_pressure_response="portable_step"`, the equivalent CC130 opcodes follow timed MIDI key pressure for each note-on voice and its release tail, with controller curves, steps and input smoothing. The same choice enables export. Pinned sfizz can share one key’s value across a render block, so the default diagnoses CC130.
 
 `output_response="stereo_pairs"` imports and exports dry mono and stereo regions over the caller’s ordered stereo pairs. Static pan, width and position can be represented by routes to the selected pair.
 With `pan_cc_response="portable_ramp"`, mono pan and all three independent stereo stages can be modulated within the selected pair.

@@ -341,12 +341,12 @@ def test_direct_key_pressure_round_trips_only_with_explicit_profile(
         ('pitch_oncc130', '', False, 'portable_ramp', 'shared MIDI channel binding'),
         ('pitch_oncc130', '', True, 'diagnose', 'pitch_cc_response'),
         ('pitch_oncc130', 'trigger=release', True, 'portable_ramp', 'ordinary note-on'),
-        ('pitch_curvecc130', '', True, 'portable_ramp', 'plain pitch depth'),
-        ('pitch_stepcc130', '', True, 'portable_ramp', 'plain pitch depth'),
-        ('pitch_smoothcc130', '', True, 'portable_ramp', 'plain pitch depth'),
+        ('pitch_curvecc130', '', True, 'portable_ramp', 'invalid curve'),
+        ('pitch_stepcc130', '', True, 'portable_ramp', 'finite and nonnegative'),
+        ('pitch_smoothcc130', '', True, 'portable_ramp', 'whole milliseconds'),
     ],
 )
-def test_key_pressure_requires_a_bound_plain_note_on_route(
+def test_key_pressure_requires_a_bound_note_on_route_and_valid_modifiers(
     opcode: str,
     extra: str,
     midi: bool,
@@ -354,7 +354,7 @@ def test_key_pressure_requires_a_bound_plain_note_on_route(
     reason: str,
 ) -> None:
     result = compile_modulation(
-        f'{opcode}=6 amp_veltrack=0 {extra}',
+        f'{opcode}=-1 amp_veltrack=0 {extra}',
         midi=midi,
         direct_key_pressure='portable_step',
         pitch_cc=pitch_profile,
@@ -366,15 +366,21 @@ def test_key_pressure_requires_a_bound_plain_note_on_route(
 
 
 @pytest.mark.parametrize('volume_depth,expected_db', [(12, 2.5), (-12, -384 / 127)])
+@pytest.mark.parametrize('cc', [1, 130])
 def test_controller_steps_quantize_held_levels_and_preserve_the_effective_curve(
-    volume_depth: int, expected_db: float
+    volume_depth: int, expected_db: float, cc: int
 ) -> None:
-    result = compile_modulation(
-        'pitch_oncc1=800 pitch_curvecc1=1 pitch_stepcc1=37.5 '
-        f'volume_oncc1={volume_depth} volume_stepcc1=1.25 amp_veltrack=0',
+    options = dict(
         midi=True,
         pitch_cc='portable_ramp',
         volume_cc='portable_ramp',
+        direct_key_pressure='portable_step',
+    )
+    result = compile_modulation(
+        f'pitch_oncc{cc}=800 pitch_curvecc{cc}=1 pitch_stepcc{cc}=37.5 '
+        f'pitch_smoothcc{cc}=2 volume_oncc{cc}={volume_depth} '
+        f'volume_stepcc{cc}=1.25 amp_veltrack=0',
+        **options,
     )
     assert result.complete and result.instrument is not None
     slot = result.instrument.body.slots[0]
@@ -391,17 +397,16 @@ def test_controller_steps_quantize_held_levels_and_preserve_the_effective_curve(
     assert resolved == pytest.approx(
         {'amplitude': 10 ** (expected_db / 20), 'tuning_cents': -375}
     )
-    exported = exporter.write(result.instrument, midi_binding=result.binding)
-    assert exported.complete, exported.unimplemented
-    restored = compile_modulation(
-        exported.contents,
-        document=True,
-        midi=True,
-        pitch_cc='portable_ramp',
-        volume_cc='portable_ramp',
+    exported = exporter.write(
+        result.instrument,
+        midi_binding=result.binding,
+        direct_key_pressure_response='portable_step',
     )
+    assert exported.complete, exported.unimplemented
+    restored = compile_modulation(exported.contents, document=True, **options)
     assert restored.complete and restored.instrument is not None
     assert restored.instrument.body.slots[0].modulation == slot.modulation
+    assert restored.instrument.body.slots[0].bindings == slot.bindings
 
 
 @pytest.mark.parametrize(

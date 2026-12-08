@@ -3839,8 +3839,6 @@ def _continuous_cc(
             reason = f'SFZ {target} CC requires a standard 7-bit MIDI controller'
         elif channel_pressure and group.keys() - {'oncc'}:
             reason = f'SFZ channel pressure CC129 requires a plain {target} depth'
-        elif key_pressure and (group.keys() - {'oncc'} or 0 in custom_curves):
-            reason = f'SFZ key pressure CC130 requires a plain {target} depth'
         elif spatial and target not in spatial_targets:
             reason = (
                 f'SFZ {target} CC requires the matching source layout routed to one '
