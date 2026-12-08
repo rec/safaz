@@ -12,13 +12,13 @@ approximated by the bounded profile.
 
 ### Stage-entry controls on modulation envelopes
 
-Extend the existing portable stage-entry profile to an ordinary note-on
-voice's named envelope. Read the bounded, unipolar part controls at each
-stage entrance, including the first stage entered on release. Use the same
-event ordering, duration rounding, and zero-duration stage traversal as the
-voice amplitude envelope. Later control values affect later stages. Advance
-the envelope once per voice and frame. Apply each destination's depth to the
-shared output, so depth controls do not change the stored envelope level.
+The portable stage-entry profile reads bounded, unipolar part controls for an
+ordinary note-on voice's named envelope at each stage entrance, including the
+first stage entered on release. It uses the same event ordering, duration
+rounding, and zero-duration traversal as the voice amplitude envelope. Later
+control values affect later stages. Playback advances the envelope once per
+voice and frame. Each destination applies its depth to the shared output and
+leaves the captured envelope state intact.
 Release starts from the generator's own current level, and the voice's
 amplitude envelope still determines when the voice ends.
 
@@ -28,22 +28,20 @@ Python tests cover inline definitions and library resolution. The shared
 fixture covers note-on eligibility and declared unipolar controls in Python
 and Rust. Control values remain in the part declaration.
 
-enge `b86803a11470baa6c44f6ecab6110e1199ca7c7a` runs the shared stage-entry
-evaluator in both offline sampler backends. Its regression fixture verifies
+enge `05d154d122410af6c767a422ed1e9733269b48c4` runs the shared stage-entry
+evaluator in both offline backends and native live. Regressions verify
 distinct part controls on overlapping voices, one envelope shared by two
-bindings, and snapshot replay across a release. Native live preparation
-diagnoses controlled named envelopes.
+bindings, and snapshot replay across release. Native live resolves control
+indices before playback and passes the callback allocation audit.
 
-1. enge should add native live playback. Prepare part control indices outside
-   the callback and reuse the per-frame stage-entry evaluator. Store captured
-   stages and pending releases with the voice's generator state. Verify
-   snapshot replay and allocation auditing on the same overlapping-voice
-   fixture.
-2. safaz should import and export the same stage controls under
-   `portable_stage_entry` for named destinations. Test a filter and an EQ
-   destination sharing an envelope, with a CC at stage entry, a CC during
-   that stage, and release during attack. Verify both offline backends and
-   native live playback, including the callback allocation audit.
+safaz imports and exports those controls under `portable_stage_entry`.
+The shared filter and EQ fixture changes controls at entry and during the
+stage, then releases during attack. It verifies the portable result through
+release on all three playback paths. Pinned sfizz matches RMS windows
+when the control changes precede the callback containing entry. The
+converter diagnoses combined live depth that can drive a captured
+unipolar signal below zero, and an envelope with stage controls that combines
+amplitude replacement and named destinations.
 
 Pinned sfizz's callback-start capture and `egN_dynamic` refresh retain their
 separate host-timing requirements. In a dynamic stage sfizz refreshes values

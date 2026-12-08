@@ -711,8 +711,9 @@ portable route interpolates between the resulting MIDI values.
 milliseconds before mapping it to depth. Pinned sfizz smooths the mapped
 result with the player's block timing. Export writes an equivalent
 128-point curve for stepped depths and other shapes that need a table.
-Amplitude curve factors must stay nonnegative. Combining stage-entry
-controls with destination depth controls remains diagnosed. Plain
+Amplitude curve factors must stay nonnegative. A named stage-controlled
+envelope can use live destination depths whose combined factor stays
+nonnegative across all controller combinations. Plain
 `_oncc129` and `_oncc130` depth controls follow channel and key pressure
 under the fixed-stage profiles. The portable key-pressure control follows
 the triggering key at the event frame. Pinned sfizz can share the value
@@ -731,20 +732,25 @@ for flexible-envelope victims. A triggering group can still choke
 conventional fast-choke victims immediately.
 
 With `flex_envelope_response="portable_stage_entry"`, an ordinary note-on
-`egN_ampeg` replacement can also use `egN_timeX_onccN` and
-`egN_levelX_onccN` with a shared MIDI channel binding. A segment captures
+region can use `egN_timeX_onccN` and `egN_levelX_onccN` with a shared MIDI
+channel binding. The controlled envelope can replace the amplitude envelope
+or drive one or more modulation destinations. A segment captures
 its normalized part controls at entry and adds the specified seconds
 and level depths to its authored duration and target. Fixed linear and
 sampled shapes apply to the resulting segment. All control combinations
 must produce nonnegative durations, targets in [0, 1], and a final release
 target of zero. Export writes canonical `_onccN` declarations when the
-envelope and MIDI binding are representable.
+envelope and MIDI binding are representable. Each voice captures a named
+envelope once per stage and shares its output across the destination routes.
+Named envelope release starts from the generator's own current level, and the
+amplitude envelope governs the voice's lifetime.
 
 The portable clock reads controls at the exact stage boundary. Pinned
 sfizz's fixed stage-entry path can read the callback-start value when a
 CC changes earlier in the same callback. Dynamic refresh
-(`egN_dynamic=1`), other envelope destinations with stage controls, and
-controller bindings outside ordinary 7-bit CCs remain diagnosed.
+(`egN_dynamic=1`), combined amplitude replacement and modulation on one
+stage-controlled envelope, and stage bindings outside ordinary 7-bit CCs
+retain diagnostics.
 
 ## Timed chokes
 

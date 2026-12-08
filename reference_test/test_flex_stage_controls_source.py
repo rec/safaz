@@ -11,6 +11,7 @@ from enge.live import NativeLiveEngine
 from ufor.events import ControlChange, PerformanceEvent, Release, Trigger
 from ufor.interface import ScoreReference
 
+from safaz.exporter import write
 from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
 
@@ -222,6 +223,153 @@ def test_portable_flexible_envelope_captures_same_frame_stage_controls(
         live.advance_into({'sampler': []}, [], split, split + 773, replay[:773])
         live.advance_into({'sampler': []}, [], split + 773, rate, replay[773:])
         np.testing.assert_array_equal(replay, rendered[split:])
+
+
+def test_portable_named_stage_controls_share_filter_and_eq_through_release(
+    backend: Literal['numpy', 'native'], tmp_path: Path, request: pytest.FixtureRequest
+) -> None:
+    rate = harness.RATE
+    source = np.sin(2 * np.pi * 2300 * np.arange(rate) / rate) / 8
+    sample = tmp_path / 'tone.wav'
+    soundfile.write(sample, source, rate, subtype='PCM_16')
+    decoded, _ = soundfile.read(sample, always_2d=True)
+    region = (
+        '<region> sample=tone.wav loop_mode=no_loop key=60 pitch_keytrack=0 '
+        'amp_veltrack=0 pan=-100 ampeg_release=0.4 cutoff=3200 '
+        'eq1_freq=2200 eq1_gain=2 eq1_bw=1 eg1_sustain=1 '
+        'eg1_time0=0.064 eg1_level0=0.25 eg1_level2=0 '
+        'eg1_cutoff=-500 eg1_eq1gain=4 eg1_eq1gain_oncc22=3 '
+    )
+    controlled = tmp_path / 'controlled.sfz'
+    controlled.write_text(
+        region + 'eg1_time1=0.032 eg1_time1_oncc21=0.032 '
+        'eg1_level1=0.5 eg1_level1_oncc20=0.25 '
+        'eg1_time2=0.064 eg1_time2_oncc23=0.032\n'
+    )
+    fixed = tmp_path / 'fixed.sfz'
+    fixed.write_text(region + 'eg1_time1=0.064 eg1_level1=0.75 eg1_time2=0.096\n')
+    midi_binding = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+    onset = 512
+    entry = onset + 3072
+    release = entry + 1024
+    split = release + 317
+    events: list[PerformanceEvent] = [
+        Trigger(tick=onset, ordinal=0, part='main', trigger_id='note', key=60),
+        *(
+            ControlChange(
+                tick=t, ordinal=o, part='main', scope='part', control=f'cc-{c}', value=v
+            )
+            for t, o, c, v in (
+                (entry, 0, 20, 1),
+                (entry, 1, 21, 1),
+                (entry + 211, 0, 20, 0),
+                (entry + 211, 1, 21, 0),
+                (entry + 700, 0, 22, 1),
+                (release, 0, 23, 1),
+                (release + 649, 0, 23, 0),
+            )
+        ),
+        Release(tick=release, ordinal=1, part='main', trigger_id='note'),
+    ]
+    for path in (fixed, controlled):
+        compiled = read(
+            path,
+            eq_response='sfizz_rbj',
+            filter_response='sfizz_rbj',
+            flex_envelope_response='portable_stage_entry',
+            midi_binding=midi_binding,
+        )
+        assert compiled.complete and compiled.instrument and compiled.binding, (
+            compiled.unimplemented
+        )
+        document = compiled.instrument
+        prepared = sample_instrument.prepare(
+            document, {document.assets[0].name: decoded}
+        )
+        performance = [
+            e
+            for e in events
+            if not isinstance(e, ControlChange)
+            or e.control in document.body.settings.controls
+        ]
+        performance.sort(key=lambda e: (e.tick, e.ordinal))
+        actions = sample_instrument.prepare_trace(prepared, performance, seed=0).actions
+        sampler = sample_instrument.OfflineSampler(prepared, backend)
+        if path == fixed:
+            expected = sampler.advance(actions, 0, rate)
+            soundfile.write(tmp_path / 'expected.wav', expected, rate, subtype='FLOAT')
+            continue
+        exported = write(document, midi_binding=compiled.binding)
+        assert exported.complete, exported.unimplemented
+        assert exported.contents.count('eg1_level1_oncc20=0.25') == 1
+        head_actions = [a for a in actions if a.tick < split]
+        tail_actions = [a for a in actions if a.tick >= split]
+        first = sampler.advance(head_actions, 0, split)
+        saved = sample_instrument.SamplerSnapshot.model_validate_json(
+            sampler.snapshot().model_dump_json()
+        )
+        tail = sampler.advance(tail_actions, split, rate)
+        sampler.restore(saved)
+        np.testing.assert_array_equal(sampler.advance(tail_actions, split, rate), tail)
+        rendered = np.concatenate((first, tail))
+        np.testing.assert_allclose(rendered, expected, rtol=0, atol=harness.FLOAT_ERROR)
+        soundfile.write(tmp_path / f'{backend}.wav', rendered, rate, subtype='FLOAT')
+
+        if backend == 'native':
+            live = NativeLiveEngine(
+                {'sampler': sample_instrument.PersistentSampler(prepared, voices=1)},
+                rate,
+            )
+            audio = np.empty_like(rendered)
+            live.advance_into({'sampler': head_actions}, [], 0, split, audio[:split])
+            state = live.snapshot()
+            live.advance_into({'sampler': tail_actions}, [], split, rate, audio[split:])
+            np.testing.assert_allclose(
+                audio, expected, rtol=0, atol=harness.FLOAT_ERROR
+            )
+            live.restore(state)
+            replay = np.empty_like(audio[split:])
+            live.advance_into({'sampler': tail_actions}, [], split, rate, replay)
+            np.testing.assert_array_equal(replay, audio[split:])
+            soundfile.write(tmp_path / 'native-live.wav', audio, rate, subtype='FLOAT')
+            probe = request.config.getoption('--sfizz-pressure-probe')
+            if probe:
+                # Put the stage-entry CCs in an earlier callback so sfizz's
+                # callback-start capture reads the same values.
+                folder = tmp_path / 'pinned'
+                folder.mkdir()
+                soundfile.write(folder / sample.name, decoded, rate, subtype='PCM_16')
+                stage_events = folder / 'events.txt'
+                stage_events.write_text(
+                    f'{onset} n 60 127\n{entry - 384} c 20 127\n'
+                    f'{entry - 384} c 21 127\n{entry + 211} c 20 0\n'
+                    f'{entry + 211} c 21 0\n{entry + 640} c 23 127\n'
+                    f'{entry + 700} c 22 127\n{release} f 60 0\n'
+                    f'{release + 649} c 23 0\n'
+                )
+                pinned_sfz = folder / 'instrument.sfz'
+                pinned_sfz.write_text(
+                    '<control> set_cc7=127 hint_ram_based=1\n' + controlled.read_text()
+                )
+                raw = folder / 'output.f32'
+                subprocess.run(
+                    [probe, str(pinned_sfz), str(stage_events), str(raw)],
+                    check=True,
+                    timeout=120,
+                )
+                pinned = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+                soundfile.write(folder / 'reference.wav', pinned, rate, subtype='FLOAT')
+                windows = np.array([onset + 1536, entry + 320, release + 1024])[:, None]
+                windows = windows + np.arange(256)
+                actual = np.sqrt(
+                    np.mean((audio[windows, 0] * harness.MASTER_GAIN) ** 2, axis=1)
+                )
+                reference = np.sqrt(np.mean(pinned[windows, 0] ** 2, axis=1))
+                np.testing.assert_allclose(actual, reference, rtol=0.03, atol=0.0003)
 
 
 def _render(

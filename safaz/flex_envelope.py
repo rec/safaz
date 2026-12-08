@@ -3,7 +3,7 @@
 from bisect import bisect_left
 from collections.abc import Mapping
 from fractions import Fraction
-from math import isfinite, log2, log10
+from math import fsum, isfinite, log2, log10
 from struct import pack, unpack
 from typing import Literal
 
@@ -89,8 +89,12 @@ def flex_envelopes(
         depth_ccs = {n: d for n, d in group.items() if FLEX_DEPTH_CC.fullmatch(n)}
         group = {n: d for n, d in group.items() if n not in depth_ccs}
         stage_ccs = {n: d for n, d in group.items() if FLEX_STAGE_CC.fullmatch(n)}
+        body = None
         if stage_ccs:
             dynamic = group.get('dynamic')
+            has_destinations = bool(
+                depth_ccs or group.keys() & set(FLEX_ENVELOPE_DESTINATIONS)
+            )
             if response != 'portable_stage_entry':
                 reason = (
                     'SFZ stage controls require '
@@ -99,34 +103,36 @@ def flex_envelopes(
             elif dynamic is not None and _flag(dynamic.value) is not False:
                 reason = 'SFZ stage-entry controls require egN_dynamic=0'
                 _add_unimplemented(unimplemented, dynamic, reason)
-            elif (
-                not ordinary_attack
-                or not replaces_amplitude
-                or depth_ccs
-                or group.keys() & set(FLEX_ENVELOPE_DESTINATIONS)
-            ):
+            elif not ordinary_attack or not 1 <= number <= 4:
                 reason = (
-                    'SFZ stage controls require ordinary note-on '
-                    'amplitude replacement only'
+                    'SFZ stage controls require an ordinary note-on and an '
+                    'envelope index from 1 through 4'
+                )
+            elif replaces_amplitude == has_destinations:
+                reason = (
+                    'SFZ stage controls require amplitude replacement '
+                    'or modulation destinations'
                 )
             elif not midi_available:
                 reason = (
                     'SFZ stage controls require a shared MIDI channel binding request'
                 )
             else:
-                controlled = _stage_entry_envelope(
-                    {n: d.value for n, d in group.items()}
-                )
-                if controlled is not None:
-                    amplitude = controlled
-                    continue
-                reason = (
-                    'SFZ stage controls require standard 7-bit CCs, finite stage '
-                    'durations and unipolar targets, with release ending at zero'
-                )
-            for declaration in (*stage_ccs.values(), *depth_ccs.values()):
-                _add_unimplemented(unimplemented, declaration, reason)
-            continue
+                body = _stage_entry_envelope({n: d.value for n, d in group.items()})
+                reason = None
+                if body is None:
+                    reason = (
+                        'SFZ stage controls require standard 7-bit CCs, finite stage '
+                        'durations and unipolar targets, with release ending at zero'
+                    )
+            if reason is not None:
+                for declaration in (*stage_ccs.values(), *depth_ccs.values()):
+                    _add_unimplemented(unimplemented, declaration, reason)
+                continue
+            assert body is not None
+            if replaces_amplitude:
+                amplitude = body
+                continue
         if (
             not replaces_amplitude
             and not depth_ccs
@@ -158,11 +164,15 @@ def flex_envelopes(
         elif not 1 <= number <= 4:
             reason = 'SFZ flexible envelope index must be 1 through 4'
         elif (
-            body := _fixed_envelope(
-                {n: d.value for n, d in group.items()},
-                sampled=response != 'portable_linear',
+            body is None
+            and (
+                body := _fixed_envelope(
+                    {n: d.value for n, d in group.items()},
+                    sampled=response != 'portable_linear',
+                )
             )
-        ) is None:
+            is None
+        ):
             reason = (
                 'SFZ flexible envelope requires fixed stages ending at zero and '
                 'a resolvable shape in [-100, 100] under '
@@ -193,7 +203,7 @@ def flex_envelopes(
                 )
             else:
                 amplitude = body
-        if live and minimum == 0:
+        if live and minimum == 0 and not body.stage_controls:
             # Route-depth scaling can send a nonnegative envelope below zero.
             body = body.model_copy(update={'polarity': Polarity.bipolar})
             minimum = -1
@@ -204,6 +214,16 @@ def flex_envelopes(
                 continue
             if controlled is not None:
                 declaration, definition = controlled
+                if body.stage_controls and not _nonnegative_depth(definition[1]):
+                    for name, item in depth_ccs.items():
+                        if name.startswith(f'{option}_'):
+                            _add_unimplemented(
+                                unimplemented,
+                                item,
+                                'Stage-controlled envelopes require '
+                                'nonnegative live depth',
+                            )
+                    continue
                 depth = definition[0]
             else:
                 assert declaration is not None
@@ -380,6 +400,16 @@ def _depth_range(points: list[modulation.Point]) -> tuple[float, float]:
     return min(p.amount for p in points), max(p.amount for p in points)
 
 
+def _nonnegative_depth(definition: modulation.Modulation) -> bool:
+    parameter = definition.parameters[0]
+    return parameter.default >= 0 and (
+        all(r.operation == modulation.Operation.multiply for r in definition.routes)
+        or parameter.default
+        + fsum(min(0, min(p.amount for p in r.points)) for r in definition.routes)
+        >= 0
+    )
+
+
 def _flex_depth_route(
     carrier: str,
     cc: LfoControlInput,
@@ -471,9 +501,11 @@ def flex_envelope_export(
     values = flex_envelope_values(
         body,
         index,
-        promoted_polarity=any(
-            p.target in depth_targets for p in slot.modulation.parameters
-        ),
+        controllers={n: c for n, c in controllers.items() if isinstance(c, int)}
+        if body.stage_controls
+        else None,
+        promoted_polarity=not body.stage_controls
+        and any(p.target in depth_targets for p in slot.modulation.parameters),
     )
     if values is None:
         return None
@@ -483,10 +515,10 @@ def flex_envelope_export(
         (p for p in slot.modulation.parameters if p.target == target), None
     )
     if parameter is not None:
-        if minimum != -1:
+        if minimum != -1 and not body.stage_controls:
             return None
         controlled = _flex_depth_export(
-            slot, route, opcode, destination, parameter, controllers, curves
+            slot, route, opcode, destination, parameter, controllers, curves, minimum
         )
         if controlled is None:
             return None
@@ -536,6 +568,7 @@ def _flex_depth_export(
     parameter: modulation.Parameter,
     controllers: Mapping[str, LfoControlInput],
     curves: dict[tuple[float, ...], int],
+    minimum: int,
 ) -> tuple[dict[str, str], list[modulation.Route]] | None:
     end = carrier.points[-1].amount
     if end <= 0 or carrier.name != f'{carrier.source}-{destination}':
@@ -553,7 +586,7 @@ def _flex_depth_export(
     if not 0 < estimate <= 2 * numbered_lfo_depth_limit(destination):
         return None
     scale = 2.0 ** round(log2(estimate))
-    if _points(destination, -1, scale) != carrier.points:
+    if _points(destination, minimum, scale) != carrier.points:
         return None
     _, _, low, high = _destination(destination)
     base = parameter.default * scale
@@ -610,6 +643,8 @@ def _flex_depth_export(
     _, definition, bindings = route_depth_definition(destination, base, scale, controls)
     if (
         definition.parameters != [parameter]
+        or minimum == 0
+        and not _nonnegative_depth(definition)
         or any(s not in slot.modulation.sources for s in definition.sources)
         or any(b not in slot.bindings for b in bindings)
     ):

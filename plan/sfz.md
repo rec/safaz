@@ -13,9 +13,8 @@ spans uFor, enveLFO, enge and safaz. See [the design](../doc/filter-envelope-des
 
 ## Remaining feature priorities
 
-1. Define dynamic envelope refresh and stage controls for destinations
-   beyond the voice amplitude envelope. Qualify pinned timing for
-   envelope-depth CC interpolation and smoothing.
+1. Define dynamic envelope refresh and pinned callback-start capture.
+   Qualify pinned timing for envelope-depth CC interpolation and smoothing.
 2. Scope live aftertouch modulation, additional LFO and CC destinations, and
    live modifiers. Player-specific gain smoothing and within-block
    controller step timing still need verified mappings.
@@ -373,12 +372,15 @@ need separate rules for the effective end when the voice exits the loop.
   `egN_dynamic` refreshes values every 16 frames while retaining elapsed
   stage time. Release captures the last emitted level. With
   `flex_envelope_response="portable_stage_entry"`, ordinary note-on voice
-  amplitude envelopes instead capture bounded additive duration and level
+  amplitude and named modulation envelopes capture bounded additive duration and level
   inputs at the exact stage boundary. Both offline backends and native live
   verify same-frame CC capture, later changes during the stage and sustain,
   and release changes. Native live snapshot replay is sample-exact across
-  block partitions. Exact pinned capture and refresh need a host block
-  schedule.
+  block partitions. A shared filter and EQ generator with independent live
+  depth follows the portable captured values through release during attack.
+  The pinned comparison qualifies RMS windows when the controller arrives
+  before the callback containing entry. Exact pinned capture and refresh
+  need a host block schedule.
 - **Articulation history and retirement.** The pinned repeated-note fixture
   verifies that `note_polyphony=1` counts matching voices by group and key.
   With default masking or `note_selfmask=on`, a louder voice survives a
@@ -452,7 +454,7 @@ need separate rules for the effective end when the voice exits the loop.
   during attack and release. Shaped EQ with live depth before sustain has a
   remaining transient residual. A 1024-frame RMS window near the first CC
   change differed by 4.7% after excluding frames within 256 of the event.
-  Shaped EQ with live depth and EQ stage controls remain open. Pinned sfizz
+  Shaped EQ with live depth remains open. Pinned sfizz
   advances its single-precision stage position before lookup, so exact
   render timing needs its own policy. Fixed linear EQ
   envelopes already capture the current level at voice release. enge
