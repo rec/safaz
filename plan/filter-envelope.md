@@ -124,9 +124,12 @@ evaluators and callback CC lookup. Their tests cover both callback sizes,
 last-value fallback, same-offset replacement, snapshot replay with the same
 callback inputs, and release on a refresh boundary. uFor `2661995` declares
 the mode as `stage_control_timing = "callback"`, for fixed and dynamic
-stage controls. enge still needs to pass callback boundaries, queued controls,
-and their binding order to amplitude and named modulation envelopes.
-safaz import and export for the callback profile remain open.
+stage controls. enge `20f9024` passes callback boundaries, queued actions,
+and MIDI controller numbers to amplitude and named modulation envelopes in
+both offline backends. Tests restore a snapshot taken before a queued CC
+inside 256- and 257-frame callbacks and reproduce the unsplit output.
+Native live integration, safaz import and export, and direct pinned render
+comparisons remain open.
 
 ## Additional work beyond the prompt
 
