@@ -14,7 +14,7 @@ overrides = [
     { name = "envelfo", git = "ssh://git@github.com/rec/envelfo.git?rev=1c341888e4308db0b923c3a3f8a21216c3f1f51a" },
     { name = "middy", git = "ssh://git@github.com/rec/middy.git?rev=145a4808b4829782f260ed5afced53793f6a030f" },
     { name = "reccy", git = "https://github.com/rec/reccy.git?rev=a140875bafe35354530853ff473e2e22ac203719" },
-    { name = "ufor", git = "ssh://git@github.com/rec/ufor.git?rev=d7139ed65b2052a1b8955ded2baed860c349a674" },
+    { name = "ufor", git = "ssh://git@github.com/rec/ufor.git?rev=eb46959a32e7f83ca26e655540b6ac751c259ea7" },
 ]
 
 [[package]]
@@ -120,7 +120,7 @@ wheels = [
 [[package]]
 name = "enge"
 version = "0.2.0"
-source = { git = "ssh://git@github.com/rec/enge.git?rev=4080bd5ca69801efe32645c2b8bfac437ac610ef#4080bd5ca69801efe32645c2b8bfac437ac610ef" }
+source = { git = "ssh://git@github.com/rec/enge.git?rev=246ada246a39549acc9d350cedf0dcf8dbe5614a#246ada246a39549acc9d350cedf0dcf8dbe5614a" }
 dependencies = [
     { name = "envelfo" },
     { name = "middy" },
@@ -603,7 +603,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.13.4" },
     { name = "reccy", git = "https://github.com/rec/reccy.git?rev=a140875bafe35354530853ff473e2e22ac203719" },
     { name = "soundfile" },
-    { name = "ufor", git = "ssh://git@github.com/rec/ufor.git?rev=d7139ed65b2052a1b8955ded2baed860c349a674" },
+    { name = "ufor", git = "ssh://git@github.com/rec/ufor.git?rev=eb46959a32e7f83ca26e655540b6ac751c259ea7" },
 ]
 
 [package.metadata.requires-dev]
@@ -617,7 +617,7 @@ dev = [
     { name = "ty", specifier = ">=1.0.0" },
 ]
 reference = [
-    { name = "enge", git = "ssh://git@github.com/rec/enge.git?rev=4080bd5ca69801efe32645c2b8bfac437ac610ef" },
+    { name = "enge", git = "ssh://git@github.com/rec/enge.git?rev=246ada246a39549acc9d350cedf0dcf8dbe5614a" },
     { name = "mido" },
     { name = "numpy" },
 ]
@@ -745,7 +745,7 @@ wheels = [
 [[package]]
 name = "ufor"
 version = "0.2.1"
-source = { git = "ssh://git@github.com/rec/ufor.git?rev=d7139ed65b2052a1b8955ded2baed860c349a674#d7139ed65b2052a1b8955ded2baed860c349a674" }
+source = { git = "ssh://git@github.com/rec/ufor.git?rev=eb46959a32e7f83ca26e655540b6ac751c259ea7#eb46959a32e7f83ca26e655540b6ac751c259ea7" }
 dependencies = [
     { name = "pydantic" },
     { name = "reccy" },
