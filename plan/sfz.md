@@ -300,9 +300,12 @@ need separate rules for the effective end when the voice exits the loop.
   nonzero `set_ccK` value, two updates within one callback, and exact
   sfizz audio after re-export. Both enge offline paths and native live
   also replay from a callback boundary with the same phase and smoother
-  state. Callback timing for legacy LFO pressure remains open.
-  Legacy sign crossings, CC curves, and player-specific step timing remain
-  open.
+  state. Legacy LFOs now use callback timing for ordinary MIDI CCs and
+  named channel pressure. The amplifier fixtures cover a curved, stepped
+  and smoothed CC and raw channel pressure on a negative depth. Named
+  polyphonic pressure still needs per-key callback interpolation. Legacy
+  sign crossings and qualification of callback pitch and filter depth
+  remain open.
   Up to eight deterministic subwaves combine with per-wave frequency ratios,
   output scales and offsets before the shared delay and fade. A pinned sfizz
   fixture checks a static sum above unity against both enge backends. A second

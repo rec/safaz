@@ -394,15 +394,17 @@ def test_numbered_lfo_rate_uses_the_first_requesting_key(
 
 
 @pytest.mark.parametrize('cc', [21, 129], ids=['cc', 'channel-pressure'])
-def test_numbered_lfo_part_controls_preserve_callback_timing(
+@pytest.mark.parametrize('prefix', ['lfo1', 'amplfo'], ids=['numbered', 'legacy'])
+def test_lfo_part_controls_preserve_callback_timing(
     cc: int,
+    prefix: str,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
-        pytest.skip('Numbered LFO qualification requires the pinned sfizz probe')
-    folder = reference_paths[3] / f'lfo-rate-depth-cc{cc}'
+        pytest.skip('LFO qualification requires the pinned sfizz probe')
+    folder = reference_paths[3] / f'{prefix}-rate-depth-cc{cc}'
     folder.mkdir()
     rate = harness.RATE
     soundfile.write(
@@ -415,14 +417,23 @@ def test_numbered_lfo_part_controls_preserve_callback_timing(
         if cc == 21
         else 'v000=0.375 v064=0.125 v127=0.25'
     )
+    depth = 'depth' if prefix == 'amplfo' else 'volume'
+    if prefix == 'amplfo' and cc == 129:
+        modulation = 'amplfo_freqchanaft=24 amplfo_depthchanaft=-12'
+        base = -6
+    else:
+        modulation = (
+            f'{prefix}_freq_oncc{cc}=24 {prefix}_freq_stepcc{cc}=6 '
+            f'{prefix}_freq_curvecc{cc}=7 {prefix}_freq_smoothcc{cc}=4 '
+            f'{prefix}_{depth}_oncc{cc}=12 {prefix}_{depth}_stepcc{cc}=3 '
+            f'{prefix}_{depth}_curvecc{cc}=7 {prefix}_{depth}_smoothcc{cc}=4'
+        )
+        base = 6
     sfz.write_text(
         f'<control> set_cc7=127 {controls}\n'
         f'<curve> curve_index=7 {knots}\n'
-        '<global> sample=sample.wav amp_veltrack=0 lfo1_wave=0 lfo1_volume=6 '
-        f'lfo1_freq=0 lfo1_freq_oncc{cc}=24 lfo1_freq_stepcc{cc}=6 '
-        f'lfo1_freq_curvecc{cc}=7 lfo1_freq_smoothcc{cc}=4 '
-        f'lfo1_volume_oncc{cc}=12 lfo1_volume_stepcc{cc}=3 '
-        f'lfo1_volume_curvecc{cc}=7 lfo1_volume_smoothcc{cc}=4\n'
+        '<global> sample=sample.wav amp_veltrack=0 '
+        f'{prefix}_wave=0 {prefix}_{depth}={base} {prefix}_freq=0 {modulation}\n'
         '<region> key=60 pan=-100\n'
         '<region> key=61 pan=100\n'
     )

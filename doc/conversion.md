@@ -522,8 +522,14 @@ pitch route adds cents, the amplifier route changes volume in dB, and the
 filter route changes the first cutoff by the corresponding cents ratio.
 The filter modulation basis must fit the verified unclamped cutoff range.
 Rate and depth controls can share the oscillator. Export with the same
-profile preserves the amounts. Legacy depths that cross zero, CC curves,
-smoothing, and quantization retain diagnostics.
+profile preserves the amounts. Legacy depths that cross zero retain
+diagnostics.
+
+The `sfizz_callback` rate and depth profiles also apply callback timing to
+legacy LFO MIDI controllers 0 through 127 and named channel pressure
+`freqchanaft` and `depthchanaft`. Ordinary controllers retain their curve,
+step, and smoothing. The named channel pressure forms interpolate raw
+pressure. Legacy named polyphonic pressure retains key-local event timing.
 
 The same `lfo_depth_response="portable_step"` profile imports plain
 `lfoN_pitch_onccK`, `lfoN_volume_onccK`, and `lfoN_pan_onccK` with a

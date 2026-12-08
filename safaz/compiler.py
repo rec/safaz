@@ -2031,6 +2031,7 @@ def _slot(
         midi_available,
         output_rate,
         unimplemented,
+        custom_curves=custom_curves,
     )
     if live_filter is not None:
         legacy_filter = legacy_lfo_depth_route('fillfo', live_filter[0])
@@ -2223,6 +2224,7 @@ def _slot(
             midi_available,
             output_rate,
             unimplemented,
+            custom_curves=custom_curves,
         ):
             assert isinstance(oscillator, envelfo.LFO)
             depth, live_modulation, live_bindings = live

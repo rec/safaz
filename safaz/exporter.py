@@ -2777,7 +2777,9 @@ def _filter_modulation_opcodes(
                     'fillfo',
                     lfo_inputs,
                     output_rate,
+                    pending_curves,
                     allow_zero_rate=allow_zero_lfo_rate,
+                    callback_cc=lfo_depth_response == 'sfizz_callback',
                 )
             )
             is not None
@@ -3290,17 +3292,15 @@ def _lfo_rate_export(
         opcodes: list[Opcode] = []
         seen: set[LfoControlInput] = set()
         pending_curves = curves.copy()
+        key_callback = callback_key_pressure and reference.startswith('numbered-lfo-')
         for route in routes:
             binding = next(b for b in slot.bindings if b.name == route.source)
             if isinstance(binding, processing.ControlBinding) and binding.callback:
                 control = inputs.get(binding.control)
                 opcode = f'{prefix}_freq'
                 if (
-                    not reference.startswith('numbered-lfo-')
-                    or control is None
-                    or not (
-                        callback_key_pressure if control == 'polyaft' else callback_cc
-                    )
+                    control is None
+                    or not (key_callback if control == 'polyaft' else callback_cc)
                     or control in seen
                     or (
                         values := _lfo_callback_control_export(
@@ -3331,10 +3331,7 @@ def _lfo_rate_export(
             if (
                 control is None
                 or control in seen
-                or (
-                    reference.startswith('numbered-lfo-')
-                    and (callback_key_pressure if control == 'polyaft' else callback_cc)
-                )
+                or (key_callback if control == 'polyaft' else callback_cc)
             ):
                 break
             amount = route.points[-1].amount
@@ -3438,7 +3435,7 @@ def _lfo_callback_control_export(
                 ]
             }
         )
-    return _callback_cc_export(
+    values = _callback_cc_export(
         route,
         response,
         curves,
@@ -3449,6 +3446,12 @@ def _lfo_callback_control_export(
         milliseconds.numerator,
         cc=control if isinstance(control, int) else PRESSURE_CCS[control],
     )
+    if values is not None and control == 'chanaft' and not opcode.startswith('lfo'):
+        # Legacy named channel pressure has no curve, step, or smoothing opcodes.
+        if len(values) != 1:
+            return None
+        return {f'{opcode}chanaft': values[f'{opcode}_oncc129']}
+    return values
 
 
 def _legacy_lfo_depth_export(
@@ -3457,8 +3460,10 @@ def _legacy_lfo_depth_export(
     prefix: str,
     inputs: Mapping[str, LfoControlInput],
     output_rate: float,
+    curves: ExportControllerCurves,
     *,
     allow_zero_rate: bool,
+    callback_cc: bool,
 ) -> tuple[dict[str, str], list[modulation.Route]] | None:
     if (
         carrier.source != LEGACY_LFO_SOURCES[prefix]
@@ -3513,23 +3518,70 @@ def _legacy_lfo_depth_export(
     base_limit = 10 if prefix == 'amplfo' else 1200
     if not -base_limit <= base <= base_limit:
         return None
-    amounts: dict[LfoControlInput, float] = {}
+    seen: set[LfoControlInput] = set()
+    control_opcodes: dict[str, str] = {}
+    ranges: list[tuple[float, float]] = []
+    pending_curves = curves.copy()
+    opcode = f'{prefix}_depth'
     low, high = (-144, 48) if prefix == 'amplfo' else (-12000, 12000)
     for route in routes:
-        control = _lfo_control_input(slot, route, inputs)
-        if control is None or control in amounts:
-            return None
-        normalized = route.points[-1].amount
-        amount = normalized * scale
+        control_binding = next(b for b in slot.bindings if b.name == route.source)
         if (
-            not amount
-            or not low <= amount <= high
-            or amount / scale != normalized
-            or route != lfo_control_route(reference, 'depth', control, normalized)
+            isinstance(control_binding, processing.ControlBinding)
+            and control_binding.callback
         ):
-            return None
-        amounts[control] = amount
-    if legacy_lfo_depth_scale(prefix, base, list(amounts.values())) != scale:
+            control = inputs.get(control_binding.control)
+            if (
+                not callback_cc
+                or control is None
+                or control == 'polyaft'
+                or control in seen
+            ):
+                return None
+            mapped = _lfo_callback_control_export(
+                slot,
+                route,
+                control_binding,
+                pending_curves,
+                opcode,
+                (low, high),
+                control,
+                scale=scale,
+            )
+            if mapped is None:
+                return None
+            amount = float(mapped[_lfo_control_opcode(opcode, control)])
+            if not amount or route != lfo_control_route(
+                reference,
+                'depth',
+                control,
+                amount / scale,
+                callback=control_binding.callback,
+            ):
+                return None
+            control_opcodes.update(mapped)
+        else:
+            control = _lfo_control_input(slot, route, inputs)
+            if (
+                control is None
+                or control in seen
+                or (callback_cc and control != 'polyaft')
+            ):
+                return None
+            normalized = route.points[-1].amount
+            amount = normalized * scale
+            if (
+                not amount
+                or not low <= amount <= high
+                or amount / scale != normalized
+                or route != lfo_control_route(reference, 'depth', control, normalized)
+            ):
+                return None
+            control_opcodes[_lfo_control_opcode(opcode, control)] = _number_text(amount)
+        seen.add(control)
+        amounts = [p.amount * scale for p in route.points]
+        ranges.append((min(0, *amounts), max(0, *amounts)))
+    if legacy_lfo_depth_scale(prefix, base, ranges) != scale:
         return None
     normalized_body = body.model_copy(update={'depth': 1.0})
     values = lfo_values(
@@ -3541,13 +3593,9 @@ def _legacy_lfo_depth_export(
     )
     if values is None:
         return None
-    values[f'{prefix}_depth'] = _number_text(base)
-    values.update(
-        {
-            _lfo_control_opcode(f'{prefix}_depth', n): _number_text(a)
-            for n, a in amounts.items()
-        }
-    )
+    values[opcode] = _number_text(base)
+    values.update(control_opcodes)
+    curves.update(pending_curves)
     return values, routes
 
 
@@ -3895,7 +3943,9 @@ def _pitch_modulation_export(
                     'pitchlfo',
                     lfo_inputs,
                     _output_rate(document),
+                    pending_curves,
                     allow_zero_rate=allow_zero_rate,
+                    callback_cc=lfo_depth_response == 'sfizz_callback',
                 )
             )
             is not None
@@ -4412,7 +4462,9 @@ def _amplitude_lfo_export(
                     'amplfo',
                     lfo_inputs,
                     _output_rate(document),
+                    pending_curves,
                     allow_zero_rate=allow_zero_rate,
+                    callback_cc=lfo_depth_response == 'sfizz_callback',
                 )
             )
             is not None
