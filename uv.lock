@@ -120,7 +120,7 @@ wheels = [
 [[package]]
 name = "enge"
 version = "0.2.0"
-source = { git = "ssh://git@github.com/rec/enge.git?rev=246ada246a39549acc9d350cedf0dcf8dbe5614a#246ada246a39549acc9d350cedf0dcf8dbe5614a" }
+source = { git = "ssh://git@github.com/rec/enge.git?rev=81c5fa92ac5a78f90bc234dcdead9dd5b05a4a74#81c5fa92ac5a78f90bc234dcdead9dd5b05a4a74" }
 dependencies = [
     { name = "envelfo" },
     { name = "middy" },
@@ -617,7 +617,7 @@ dev = [
     { name = "ty", specifier = ">=1.0.0" },
 ]
 reference = [
-    { name = "enge", git = "ssh://git@github.com/rec/enge.git?rev=246ada246a39549acc9d350cedf0dcf8dbe5614a" },
+    { name = "enge", git = "ssh://git@github.com/rec/enge.git?rev=81c5fa92ac5a78f90bc234dcdead9dd5b05a4a74" },
     { name = "mido" },
     { name = "numpy" },
 ]
