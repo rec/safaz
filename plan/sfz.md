@@ -288,8 +288,12 @@ need separate rules for the effective end when the voice exits the loop.
   cover moving LFOs, envelope release, and shared generators with other
   destinations. Beat-synchronized position also follows the verified
   transport and stopped-rate rules. Dynamic width, combined input pan and
-  output position modulation, and filter gain remain open. The combined spatial case
-  needs separate sampler stages for input pan, width, and output position.
+  output position modulation, and filter gain remain open. uFor revision
+  `2b8261794a8ffaab98d5e64f48c16141d0fcac12` defines independent input balance,
+  width and output position, with a shared channel-matrix contract and
+  canonical pair validation in Python and Rust.
+  The combined spatial case still needs enge per-frame routing and safaz
+  conversion against that model.
   Unscheduled host transport changes and modulation of beat periods remain open.
   Smoothed and stepped bend have a portable wheel-position profile with
   per-part state and snapshot coverage. Stepped held levels match pinned
