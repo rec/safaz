@@ -278,15 +278,17 @@ def _verify_portable_continuous_loop(
 
 
 @pytest.mark.parametrize(
-    'loop',
+    ('loop', 'continuous'),
     [
-        pytest.param('loop_mode=loop_sustain', id='sustain'),
-        pytest.param('loop_mode=loop_continuous loop_count=2', id='finite'),
+        pytest.param('loop_mode=loop_sustain', False, id='sustain'),
+        pytest.param('loop_mode=loop_continuous loop_count=2', False, id='finite'),
+        pytest.param('loop_mode=loop_continuous', True, id='continuous'),
     ],
 )
 @pytest.mark.parametrize('direction', ['forward', 'reverse'])
 def test_controller_window_preserves_loop_and_matches_fixed_bounds(
     loop: str,
+    continuous: bool,
     direction: str,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
@@ -311,11 +313,12 @@ def test_controller_window_preserves_loop_and_matches_fixed_bounds(
         f'direction={direction} {loop} loop_start=768 loop_end=1279 ampeg_release=0.1 '
     )
     controlled = folder / 'controlled.sfz'
+    end_depth = -1984 if continuous else -384
     controlled.write_text(
-        region + 'offset=128 offset_oncc21=256 end=2047 end_oncc21=-384\n'
+        region + f'offset=128 offset_oncc21=256 end=2047 end_oncc21={end_depth}\n'
     )
     fixed = folder / 'fixed.sfz'
-    fixed.write_text(region + 'offset=384 end=1663\n')
+    fixed.write_text(region + f'offset=384 end={2047 if continuous else 1663}\n')
     raw_events = '0 c 21 127\n256 n 60 127\n768 c 21 0\n2304 f 60 0\n'
     np.testing.assert_array_equal(
         _render(probe, controlled, raw_events, 'sfizz-controlled'),
@@ -331,7 +334,10 @@ def test_controller_window_preserves_loop_and_matches_fixed_bounds(
             output[500:532, 0] > 0
         )  # Captured offset skips the negative prefix.
         assert np.any(output[1350:1450, 1] > 0)  # Wrapped loop reaches the same marker.
-        assert not np.any(output[3500:3600])  # Playback ends at the captured bound.
+        if continuous:
+            assert np.any(output[3500:3600] > 0)  # The loop survives the release.
+        else:
+            assert not np.any(output[3500:3600])  # Playback ends at the captured bound.
 
 
 def _render_loop_windows(
@@ -400,6 +406,69 @@ def _render_loop_windows(
             subtype='FLOAT',
         )
     return outputs
+
+
+@pytest.mark.parametrize(
+    ('loop', 'exit_frame'),
+    [
+        pytest.param('loop_mode=loop_sustain', 2048, id='sustain-release'),
+        pytest.param('loop_mode=loop_continuous loop_count=1', 1408, id='finite-wrap'),
+    ],
+)
+@pytest.mark.parametrize(
+    'end', [64, 640, 848], ids=['before-offset', 'before-loop', 'inside-loop']
+)
+@pytest.mark.parametrize('direction', ['forward', 'reverse'])
+def test_pinned_crossed_end_takes_effect_only_after_leaving_loop(
+    loop: str,
+    exit_frame: int,
+    end: int,
+    direction: str,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Controller-dependent bounds require the pinned sfizz probe')
+    folder = reference_paths[3] / f'crossed-loop-window-{request.node.callspec.id}'
+    folder.mkdir()
+    rate = harness.RATE
+    source = np.tile([0, 0.125], (rate, 1))
+    source[end - 1] = (0.25, 0)
+    if direction == 'reverse':
+        source = source[::-1].copy()
+    soundfile.write(folder / 'sample.wav', source, rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127 hint_ram_based=1\n'
+        '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
+        f'direction={direction} {loop} loop_start=768 loop_end=1279 '
+        f'offset=128 end=2047 end_oncc21={end - 2048} ampeg_release=0.1\n'
+    )
+    events = '256 n 60 127\n768 c 21 0\n2048 f 60 0\n'
+    original = _render(probe, sfz, events, 'full')
+    shortened = _render(probe, sfz, f'0 c 21 127\n{events}', 'shortened')
+    np.testing.assert_array_equal(shortened[:exit_frame], original[:exit_frame])
+    assert np.min(shortened[1152:1184, 1]) > 0
+    after_cut = 2080 if exit_frame == 2048 else 1504
+    held = shortened[after_cut : after_cut + 16]
+    assert np.min(held[:, 0]) > 0
+    assert np.max(np.abs(held[:, 1])) < harness.PCM_ERROR
+    uncut = original[after_cut : after_cut + 16]
+    assert np.max(np.abs(uncut[:, 0])) < 1e-12
+    assert np.min(uncut[:, 1]) > 0
+    if exit_frame == 2048:
+        # A sustain release starts the fast terminal fade in the exit callback.
+        fading = held[:, 0]
+    else:
+        # Exhausting the wrap count holds the endpoint at full gain until the
+        # next callback, which takes the non-looping path and starts the fade.
+        np.testing.assert_array_equal(held[:, 0], np.full(16, held[0, 0]))
+        expected = 0.25 * (10 ** (6 / 20) / 2) * harness.MASTER_GAIN
+        np.testing.assert_allclose(held[:, 0], expected, rtol=0, atol=harness.PCM_ERROR)
+        fading = shortened[1536:1552, 0]
+    fast_release = np.exp(-9 * np.arange(16) / (0.006 * rate))
+    np.testing.assert_allclose(fading / fading[0], fast_release, atol=1e-6, rtol=0)
 
 
 def _render(probe: str, sfz: Path, event_text: str, name: str) -> np.ndarray:

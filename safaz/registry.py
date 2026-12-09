@@ -535,7 +535,8 @@ def support_table() -> str:
         'MIDI binding. Backward traversal uses `sfizz_stream`. Empty '
         'unlooped windows apply their choke rules without starting a voice. '
         'Directional windows can capture both bounds around a complete authored loop. '
-        'End-only depths preserve eligible indefinite continuous loops.',
+        'Indefinite continuous loops capture eligible offsets and '
+        'retain their authored end.',
         '',
         '`sample_sync_response="portable_grid"` round-trips `sync_beats` and '
         '`sync_offset` on file-backed note-on regions without start delays or '

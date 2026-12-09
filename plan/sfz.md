@@ -118,17 +118,27 @@ The `portable_onset` profile also captures offset and end CCs on directional
 sustain and finite loops when the full controller range leaves the loop
 inside the window. It retains the wrap count and caps the tail at the
 captured end after release or the last wrap. Reverse regions use
-`sfizz_stream` to reflect bounds in playback order. The same containment
-rule allows offset CCs on indefinite continuous loops. End-only depths on
-those loops retain the authored loop in both directions. Pinned sfizz and all
+`sfizz_stream` to reflect bounds in playback order. Indefinite continuous
+loops capture offset CCs when the onset stays at or before loop entry.
+They retain the authored end throughout playback and release, even when
+end CCs put the effective end before the captured offset. Pinned sfizz and all
 three enge playback paths reproduce their respective fixed-bound renders
 with the captured sustain and finite loops. Both offline backends and
-native live replay from a snapshot between wraps. Windows that can cut
-into the loop still need separate rules for wrapped playback and the
-tail after exit. Alternating loops, whole-sample repetitions
-with moving bounds, and exact sfizz callback-dependent retirement remain
-open. The loop-bound controllers `loop_start_onccN` and `loop_end_onccN` also
-remain open. Pinned sfizz refreshes their endpoints and pre-entry fade
+native live replay from a snapshot between wraps.
+
+The pinned crossed-end fixtures cover both directions with the captured
+end before the onset offset, before the loop, and inside the loop.
+Playback agrees with the unmodified region before loop exit. When a
+block-aligned sustain release finds the cursor past the captured end,
+sfizz jumps to the terminal sample and starts fast retirement. When
+playback reaches the captured end after the last finite wrap, sfizz holds
+the terminal sample at full gain for the remainder of that callback and
+starts fast retirement on the next one.
+Sustain and finite windows that can cut into the loop still need a playback
+model with separate looping and terminal bounds. Alternating loops,
+whole-sample repetitions with moving bounds, and exact callback-dependent
+retirement remain open. The loop-bound controllers `loop_start_onccN`
+and `loop_end_onccN` also remain open. Pinned sfizz refreshes their endpoints and pre-entry fade
 geometry during each render callback, including on held notes.
 
 ### Remaining playback and conversion contracts

@@ -69,7 +69,7 @@ With `pan_cc_response="portable_ramp"`, mono pan and all three independent stere
 
 `sample_end_response="portable_hold"` round-trips a held final frame and fast release for eligible conventional one-shots and finite repeats.
 
-`sample_window_response="portable_onset"` imports and exports controller-dependent offset and end on note-on regions with a shared MIDI binding. Backward traversal uses `sfizz_stream`. Empty unlooped windows apply their choke rules without starting a voice. Directional windows can capture both bounds around a complete authored loop. End-only depths preserve eligible indefinite continuous loops.
+`sample_window_response="portable_onset"` imports and exports controller-dependent offset and end on note-on regions with a shared MIDI binding. Backward traversal uses `sfizz_stream`. Empty unlooped windows apply their choke rules without starting a voice. Directional windows can capture both bounds around a complete authored loop. Indefinite continuous loops capture eligible offsets and retain their authored end.
 
 `sample_sync_response="portable_grid"` round-trips `sync_beats` and `sync_offset` on file-backed note-on regions without start delays or controller-dependent source windows. Playback requires a predeclared host clock.
 

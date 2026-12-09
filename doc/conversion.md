@@ -97,17 +97,17 @@ and uses no voice capacity. Pinned sfizz still allocates the incoming voice
 before detecting the empty interval during rendering, so its temporary
 polyphony and release-layer behavior can differ.
 
-For directional, indefinite `loop_continuous` regions with a fixed offset, the
-profile retains end CC depths for export and uses the authored loop through
-release. Pinned sfizz keeps that loop even when the effective end precedes
-the initial offset. Both enge offline backends and native live preserve
-traversal through release. A native live fixture verifies snapshot replay.
+Directional, indefinite `loop_continuous` regions capture onset offsets
+when the latest possible start is at or before loop entry. The profile
+retains end CC depths for export and uses the authored end throughout
+playback and release. Pinned sfizz preserves that loop even when the
+effective end precedes the captured offset. Both enge offline backends and
+native live preserve traversal through release and replay captured windows.
 Directional sustain and finite loops capture both bounds when the controller
 ranges keep the complete authored loop inside the window. The captured
-end caps the tail after release or the last wrap. The same containment rule
-applies to offset CCs on indefinite continuous loops. The loop must follow
-the region's playback direction. Alternating loops and bounds that can cut
-into a loop produce a diagnostic.
+end caps the tail after release or the last wrap. The loop must follow the
+region's playback direction. Alternating loops and bounds that can cut
+into a sustain or finite loop produce a diagnostic.
 
 `sample_sync_response="portable_grid"` imports and exports `sync_beats`
 and `sync_offset` as exact decimal beats from 0 to 32. A zero period

@@ -2804,20 +2804,26 @@ def _source_window(
             depths[bound][control] = _integer(
                 declaration.value, declaration.opcode, minimum=-(2**53), maximum=2**53
             )
-        if (
+        continuous = (
             loop is not None
             and loop.mode == enums.LoopMode.through_release
             and loop.repeat_count is None
-            and not depths['offset']
-        ):
+        )
+        if continuous and not depths['offset']:
             return sample, SourceWindowControls(
                 end_depths=depths['end'], loop_policy='preserve_continuous'
             )
+        if continuous:
+            policy = 'preserve_continuous'
+        elif loop is not None:
+            policy = 'capture_containing_loop'
+        else:
+            policy = 'unlooped'
         window = SourceWindowControls(
             offset_frames=_integer(values.get('offset', '0'), 'offset', minimum=0),
             offset_depths=depths['offset'],
             end_depths=depths['end'],
-            loop_policy='capture_containing_loop' if loop is not None else 'unlooped',
+            loop_policy=policy,
         )
         source = sample.model_copy(
             update={'end_frame': frames} if reverse else {'start_frame': 0}

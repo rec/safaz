@@ -212,11 +212,12 @@ def test_source_window_round_trips_with_directional_loop(
     )
     document = compiled.instrument
     (slot,) = document.body.slots
+    continuous = loop_mode == 'loop_continuous'
     assert slot.source_window == SourceWindowControls(
         offset_frames=128,
         offset_depths={'cc-21': 640},
         end_depths={'cc-21': -768},
-        loop_policy='capture_containing_loop',
+        loop_policy='preserve_continuous' if continuous else 'capture_containing_loop',
     )
     actions = prepare(
         document.body,
@@ -233,7 +234,8 @@ def test_source_window_round_trips_with_directional_loop(
         seed=0,
     ).actions
     (action,) = (a for a in actions if isinstance(a, VoiceStart))
-    start, end = (46720, 47232) if reverse else (768, 1280)
+    end = 2048 if continuous else 1280
+    start, end = (48000 - end, 47232) if reverse else (768, end)
     assert action.window == SourceWindow(start_frame=start, end_frame=end)
     exported = write(
         document,
