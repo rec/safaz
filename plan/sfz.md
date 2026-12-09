@@ -420,11 +420,13 @@ without a terminal hold remain open.
   subsequent updates. In its first partial callback, the oscillator
   integrates the rate buffer from callback offset zero while the depth
   uses the actual output-frame offset. Subsequent callbacks use the
-  regular block phase for both. The sampler needs per-part, per-key
-  callback tracks with retained pressure through silent callbacks and
-  snapshot restore. The existing CC130 controller source still selects
-  one key per part and curve. Legacy
-  depth can cross zero by scaling the destination route independently of
+  regular block phase for both. uFor `01f6fb7` represents this with a
+  trigger-scoped raw callback binding to the instrument's key pressure
+  control. enge still needs per-part, per-key callback tracks with
+  retained pressure through silent callbacks and snapshot restore.
+  safaz still needs to map the named opcodes to those bindings. The
+  existing CC130 controller source selects one key per part and curve.
+  Legacy depth can cross zero by scaling the destination route independently of
   the oscillator. The moving pitch and named channel volume fixtures
   match pinned sfizz within tolerance. The smoothed ordinary CC fixture
   matches before and after the callback in which sfizz retargets from an
