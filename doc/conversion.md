@@ -493,7 +493,9 @@ depth profile to use sfizz's shared callback source for numbered LFO CC130.
 It accepts `curvecc130`, `stepcc130`, and `smoothcc130`. The curve, normalized
 step, and smoothing identify the source, so matching rate and depth controls
 can share the same pressure trajectory. The first voice that requests the
-source in each callback determines the key. Rates integrate that trajectory
+source in each callback determines the key. An authored zero amount
+still participates in key selection, including on an envelope depth.
+Rates integrate that trajectory
 while preserving the oscillator phase. Export with the same profiles retains
 the effective curve, step, and smoothing. Plain controls outside this callback
 profile keep their event timing.

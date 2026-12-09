@@ -987,7 +987,7 @@ def _lfo_controls(
         )
         if result is not None:
             declaration, amount, smoothing, callback = result
-            if amount or keep_zero:
+            if amount or keep_zero or callback.key_pressure_group is not None:
                 controls.append((control, declaration, amount, smoothing, callback))
     return controls
 
@@ -1143,7 +1143,11 @@ def numbered_lfo_depth_limit(field: str) -> float:
 
 
 def route_depth_range_scale(
-    field: str, base: float, ranges: list[tuple[float, float]]
+    field: str,
+    base: float,
+    ranges: list[tuple[float, float]],
+    *,
+    allow_zero: bool = False,
 ) -> float | None:
     if field == 'amplitude':
         factor = prod(high for _, high in ranges)
@@ -1154,6 +1158,9 @@ def route_depth_range_scale(
         low = base + fsum(a for a, _ in ranges)
         high = base + fsum(b for _, b in ranges)
         extent = max(abs(low), abs(high))
+    if extent == 0 and allow_zero:
+        # A silent route can still select the shared callback pressure key.
+        return 1.0
     if not 0 < extent <= numbered_lfo_depth_limit(field):
         return None
     fraction, exponent = frexp(extent)
@@ -1173,7 +1180,15 @@ def _numbered_depth_modulation(
     amounts = [a for _, _, a, _, _ in admitted]
     amplitude = field == 'amplitude'
     ranges = [_lfo_depth_range(a, b, percent=amplitude) for _, _, a, _, b in admitted]
-    scale = route_depth_range_scale(field, base, ranges)
+    scale = route_depth_range_scale(
+        field,
+        base,
+        ranges,
+        allow_zero=any(
+            b is not None and b.key_pressure_group is not None
+            for _, _, _, _, b in admitted
+        ),
+    )
     reason = None
     if not isinstance(body, envelfo.LFO) or body.center or body.delay or body.fade_in:
         reason = (

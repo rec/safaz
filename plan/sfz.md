@@ -288,9 +288,12 @@ need separate rules for the effective end when the voice exits the loop.
   same curve, normalized step, and smoothing. The re-export renders
   identically in pinned sfizz, and both enge offline paths and native live
   match. Other numbered LFO depth destinations and flexible-envelope
-  destinations still need individual audio qualification. Voice selection
-  for authored zero-amount callback rate and additive depth controls still
-  needs qualification. Numbered LFO CC129 uses raw pressure with optional
+  destinations still need individual audio qualification. An authored zero
+  callback amount can still select the shared CC130 key. The pinned
+  zero-amount fixture verifies direct volume, numbered LFO rate and volume
+  depth, and flexible-envelope volume depth. All three enge playback paths
+  match the fixture and replay the key change after restoring a snapshot.
+  Numbered LFO CC129 uses raw pressure with optional
   stepping and smoothing under the callback rate and depth profiles. The
   custom startup-curve fixture verifies the smoother's initial value and two
   updates within one callback. The re-export renders identically in pinned

@@ -249,15 +249,30 @@ def test_sfizz_callback_key_pressure_moves_pitch_amplitude_and_pan_together(
         np.testing.assert_allclose(actual[:1536], audio[:1536], rtol=0, atol=5e-4)
 
 
+@pytest.mark.parametrize(
+    'requester',
+    [
+        pytest.param('volume_oncc130=0', id='direct'),
+        pytest.param('lfo1_freq=12 lfo1_volume=6 lfo1_freq_oncc130=0', id='lfo-rate'),
+        pytest.param('lfo1_freq=12 lfo1_volume_oncc130=0', id='lfo-depth'),
+        pytest.param(
+            'eg1_time0=0 eg1_level0=1 eg1_time1=.01 eg1_level1=1 '
+            'eg1_sustain=1 eg1_time2=.01 eg1_level2=0 eg1_volume_oncc130=0',
+            id='envelope-depth',
+        ),
+    ],
+)
 def test_sfizz_callback_key_pressure_keeps_a_zero_depth_requester(
-    reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
+    requester: str,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
         pytest.skip(
             'Direct pressure qualification requires the pinned sfizz MIDI probe'
         )
-    folder = reference_paths[3] / 'poly-pressure-zero-depth'
+    folder = reference_paths[3] / f'poly-pressure-zero-depth-{request.node.callspec.id}'
     folder.mkdir()
     rate = harness.RATE
     peak = 0.0625
@@ -266,10 +281,17 @@ def test_sfizz_callback_key_pressure_keeps_a_zero_depth_requester(
     sfz.write_text(
         '<control> set_cc7=127\n'
         '<global> sample=sample.wav amp_veltrack=0\n'
-        '<region> key=60 pan=-100 volume_oncc130=0\n'
+        f'<region> key=60 pan=-100 {requester}\n'
         '<region> key=61 pan=100 volume_oncc130=12\n'
     )
-    timeline = [(256, 'n', 60, 127), (320, 'n', 61, 127), (384, 'k', 61, 127)]
+    timeline = [
+        (256, 'n', 60, 127),
+        (320, 'n', 61, 127),
+        (384, 'k', 61, 127),
+        (800, 'k', 60, 127),
+        (1536, 'f', 60, 0),
+        (1536, 'f', 61, 0),
+    ]
     events = folder / 'events.txt'
     events.write_text(''.join(f'{t} {m} {k} {v}\n' for t, m, k, v in timeline))
     raw = folder / 'reference.f32'
@@ -277,8 +299,21 @@ def test_sfizz_callback_key_pressure_keeps_a_zero_depth_requester(
     audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
     soundfile.write(raw.with_suffix('.wav'), audio, rate, subtype='FLOAT')
     gain = peak * 10 ** (3 / 20) * harness.MASTER_GAIN
-    np.testing.assert_allclose(audio[320:1024, 1], gain, rtol=0, atol=3e-6)
-    for actual in _render_callback_pressure(sfz, events, timeline, probe, audio):
+    np.testing.assert_allclose(audio[320:768, 1], gain, rtol=0, atol=3e-6)
+    np.testing.assert_allclose(
+        audio[768:1024, 1], gain * 10 ** (12 / 20), rtol=0, atol=3e-6
+    )
+    for actual in _render_callback_pressure(
+        sfz,
+        events,
+        timeline,
+        probe,
+        audio,
+        lfo_rate_response='portable_step',
+        lfo_depth_response='portable_step',
+        flex_envelope_response='sfizz_callback',
+        replay_from=768,
+    ):
         np.testing.assert_allclose(actual[:1024], audio[:1024], rtol=0, atol=3e-6)
 
 

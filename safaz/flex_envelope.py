@@ -441,7 +441,7 @@ def _flex_depths(
                 'SFZ envelope CC curve exceeds its depth range',
             )
             return None
-        if amplitude or any(p.amount for p in points):
+        if amplitude or key_callback or any(p.amount for p in points):
             grouped.setdefault(option, []).append(
                 (controller, points, Fraction(smooth, 1000), declaration, callback)
             )
@@ -450,7 +450,13 @@ def _flex_depths(
         base = float(group[option].value) if option in group else 0.0
         _, _, low, high = _destination(option)
         scale = route_depth_range_scale(
-            option, base, [_depth_range(p) for _, p, _, _, _ in entries]
+            option,
+            base,
+            [_depth_range(p) for _, p, _, _, _ in entries],
+            allow_zero=any(
+                c is not None and c.key_pressure_group is not None
+                for _, _, _, _, c in entries
+            ),
         )
         declaration = entries[0][3]
         amplitude = option == 'amplitude'
@@ -779,7 +785,18 @@ def _flex_depth_export(
         ranges.append(_depth_range(points))
         controls.append((control, route, binding.smoothing))
         seen.add(control)
-    if not ranges or route_depth_range_scale(destination, base, ranges) != scale:
+    if (
+        not ranges
+        or route_depth_range_scale(
+            destination,
+            base,
+            ranges,
+            allow_zero=any(
+                c.key_pressure_group is not None for c in callbacks.values()
+            ),
+        )
+        != scale
+    ):
         return None
     _, definition, bindings = route_depth_definition(
         destination, base, scale, controls, callbacks
@@ -812,7 +829,7 @@ def _export_callback_depth(
             a
             for a in nearby_values(estimate * (100 if amplitude else 1))
             if bounds[0] <= a <= bounds[1]
-            and (a or amplitude)
+            and (a or amplitude or callback.key_pressure_group is not None)
             and points == _callback_depth_points(callback, a, amplitude)
         ),
         None,

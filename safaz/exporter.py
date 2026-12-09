@@ -3766,7 +3766,11 @@ def _numbered_audio_lfo_export(
             ):
                 return None
             amount = float(callback_opcodes[_lfo_control_opcode(opcode, control)])
-            if (not linear_amplitude and not amount) or route != route_depth_control(
+            if (
+                not linear_amplitude
+                and not amount
+                and binding.callback.key_pressure_group is None
+            ) or route != route_depth_control(
                 carrier.name,
                 control,
                 amount / divisor,
@@ -3801,7 +3805,13 @@ def _numbered_audio_lfo_export(
         ranges.append((min(0, value), max(0, value)))
         control_opcodes[_lfo_control_opcode(opcode, control)] = _number_text(amount)
         seen.add(control)
-    if not ranges or route_depth_range_scale(depth_field, base, ranges) != scale:
+    if (
+        not ranges
+        or route_depth_range_scale(
+            depth_field, base, ranges, allow_zero='polyaft' in seen
+        )
+        != scale
+    ):
         return None
     standard = _numbered_lfo_export(
         slot,
