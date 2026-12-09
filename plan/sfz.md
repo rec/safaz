@@ -422,9 +422,10 @@ without a terminal hold remain open.
   uses the actual output-frame offset. Subsequent callbacks use the
   regular block phase for both. uFor `01f6fb7` represents this with a
   trigger-scoped raw callback binding to the instrument's key pressure
-  control. enge still needs per-part, per-key callback tracks with
-  retained pressure through silent callbacks and snapshot restore.
-  safaz still needs to map the named opcodes to those bindings. The
+  control. enge `1ed50ef` renders separate key tracks in both offline
+  backends and verifies silent-callback carry, partial-callback rate
+  alignment, and sample-exact replay from an in-progress callback.
+  Native live rendering and safaz opcode mapping remain open. The
   existing CC130 controller source selects one key per part and curve.
   Legacy depth can cross zero by scaling the destination route independently of
   the oscillator. The moving pitch and named channel volume fixtures
