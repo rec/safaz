@@ -42,6 +42,11 @@ precedence with `loop_mode` and accepts `count=0` without additional plays.
 restart span for fixed slice bounds, including release after a later `no_loop`.
 SFZ `loop_type` now preserves a loop's direction independently of whole-sample
 `direction`, including backward and alternating loops.
+The explicit `sfizz_callback` loop-point profile imports and exports moving
+start and end points for indefinite directional continuous note-on loops.
+Both offline backends and native live use the last part CC value in each
+callback. The forward and reverse reference cases compare the collapsed loop
+and its reopening against pinned sfizz, including after canonical export.
 SFZ `delay` maps to a native delayed voice start distinct from envelope delay;
 one-shot note-off behavior that varies by player remains diagnosed.
 The explicit `portable_seeded` profile imports bounded random gain, pitch,

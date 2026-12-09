@@ -30,6 +30,7 @@ from .registry import (
     EQUALIZER_BAND,
     FLEX_ENVELOPE,
     INITIAL_CONTROLLER,
+    LOOP_POINT_CC,
     NUMBERED_LFO,
     OPCODE_ALIASES,
     PARSABLE_OPCODES,
@@ -348,6 +349,7 @@ def _parse(
             or FLEX_ENVELOPE.fullmatch(canonical)
             or CONTINUOUS_CC.fullmatch(canonical)
             or SAMPLE_WINDOW_CC.fullmatch(canonical)
+            or LOOP_POINT_CC.fullmatch(canonical)
             or (
                 EQUALIZER_BAND.fullmatch(canonical) and not canonical.startswith('eqN_')
             )

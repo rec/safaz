@@ -3,6 +3,7 @@ from typing import Literal
 import pytest
 from ufor.events import ControlChange, Trigger
 from ufor.interface import ScoreReference
+from ufor.samples.loop_points import CallbackLoopControls
 from ufor.samples.metadata import AudioMetadata
 from ufor.samples.trace import VoiceStart, prepare
 from ufor.samples.window import SourceWindow, SourceWindowControls
@@ -12,7 +13,7 @@ from safaz.compiler import compile_instrument
 from safaz.exporter import write
 from safaz.model import SfzCompileResult, SfzLocation, SfzMidiBindingRequest
 from safaz.parser import parse
-from safaz.release import SampleWindowResponse
+from safaz.release import LoopPointResponse, SampleWindowResponse
 
 
 @pytest.mark.parametrize('direction', ['forward', 'reverse'])
@@ -405,6 +406,94 @@ def test_source_window_requires_profile_and_shared_midi(
     assert result.instrument.body.slices[0].start_frame == 100
 
 
+@pytest.mark.parametrize('direction', ['forward', 'reverse'])
+def test_callback_loop_points_round_trip_with_unclipped_fade(direction: str) -> None:
+    result = _compile(
+        '<control> set_cc21=64\n'
+        '<group> loop_start_oncc21=8 loop_end_oncc22=-6\n'
+        f'<region> sample=a.wav direction={direction} loop_mode=loop_continuous '
+        'loop_start=15 loop_end=255 loop_crossfade=0.003 '
+        'loop_startcc21=200 loop_length_cc22=-10',
+        reverse='sfizz_stream',
+        loop_points='sfizz_callback',
+    )
+    assert result.complete and result.instrument and result.binding, (
+        result.unimplemented
+    )
+    body = result.instrument.body
+    assert body.settings.controls['cc-21'].default == 64 / 127
+    (slot,) = body.slots
+    assert slot.loop_point_controls == CallbackLoopControls(
+        start_depths={'cc-21': 200},
+        end_depths={'cc-22': -10},
+        pre_entry_fade_frames=144,
+    )
+    assert body.slices[0].loop and body.slices[0].loop.crossfade_frames == 15
+    exported = write(
+        result.instrument,
+        midi_binding=result.binding,
+        reverse_coordinates='sfizz_stream',
+        loop_point_response='sfizz_callback',
+    )
+    assert exported.complete, exported.unimplemented
+    assert 'loop_start_oncc21=200\n' in exported.contents
+    assert 'loop_end_oncc22=-10\n' in exported.contents
+    restored = _compile(
+        exported.contents, reverse='sfizz_stream', loop_points='sfizz_callback'
+    )
+    assert restored.complete and restored.instrument, restored.unimplemented
+    assert restored.instrument.body.slices == body.slices
+    assert (
+        restored.instrument.body.slots[0].loop_point_controls
+        == slot.loop_point_controls
+    )
+    assert restored.binding == result.binding
+    assert not write(result.instrument, midi_binding=result.binding).complete
+    assert not write(result.instrument, loop_point_response='sfizz_callback').complete
+
+
+@pytest.mark.parametrize(
+    ('profile', 'midi', 'opcodes', 'reason'),
+    [
+        ('diagnose', True, '', 'loop_point_response'),
+        ('sfizz_callback', False, '', '7-bit MIDI'),
+        ('sfizz_callback', True, 'direction=reverse', 'sfizz_stream'),
+        ('sfizz_callback', True, 'loop_mode=loop_sustain', 'indefinite directional'),
+        ('sfizz_callback', True, 'loop_count=1', 'indefinite directional'),
+        ('sfizz_callback', True, 'offset_oncc21=1', 'without controller-adjusted'),
+    ],
+)
+def test_unqualified_callback_loop_points_report_the_authored_opcode(
+    profile: LoopPointResponse, midi: bool, opcodes: str, reason: str
+) -> None:
+    result = _compile(
+        '<region> sample=a.wav loop_mode=loop_continuous loop_start=15 loop_end=255 '
+        f'{opcodes}\nloop_lengthcc22=-10',
+        loop_points=profile,
+        midi=midi,
+    )
+    issues = [i for i in result.unimplemented if reason in i.reason]
+    assert not result.complete
+    assert any(
+        isinstance(i.location, SfzLocation)
+        and i.location.opcode == 'loop_lengthcc22'
+        and i.location.line == 2
+        for i in issues
+    )
+
+
+def test_callback_loop_fade_reports_unrepresentable_frame_width() -> None:
+    result = _compile(
+        '<region> sample=a.wav loop_mode=loop_continuous loop_start=15 loop_end=255 '
+        'loop_start_oncc21=1 loop_crossfade=1e40',
+        loop_points='sfizz_callback',
+    )
+    (issue,) = result.unimplemented
+    assert isinstance(issue.location, SfzLocation)
+    assert issue.location.opcode == 'loop_crossfade'
+    assert 'frame bounds' in issue.reason
+
+
 def _compile(
     text: str,
     *,
@@ -412,6 +501,7 @@ def _compile(
     reverse: Literal['source_frames', 'sfizz_stream'] = 'source_frames',
     midi: bool = True,
     sample_end: Literal['source_exhaustion', 'portable_hold'] = 'source_exhaustion',
+    loop_points: LoopPointResponse = 'diagnose',
 ) -> SfzCompileResult:
     return compile_instrument(
         parse(text),
@@ -431,6 +521,7 @@ def _compile(
         output_channels=['left', 'right'],
         sample_window_response=profile,
         sample_end_response=sample_end,
+        loop_point_response=loop_points,
         reverse_coordinates=reverse,
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),

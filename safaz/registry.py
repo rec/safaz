@@ -29,12 +29,12 @@ class Support(StrEnum):
 
 def opcode_support(name: str) -> tuple[Support, str | None, str | None]:
     """Classify a concrete opcode and return support, version, and category."""
-    if LOOP_POINT_CC.fullmatch(name):
+    if LOOP_POINT_CC.fullmatch(name[:-1] + '0' if name.endswith('N') else name):
         standard = (
             'loop_startccN' if name.startswith('loop_start') else 'loop_lengthccN'
         )
         version, category = STANDARD_OPCODES[standard]
-        return Support.new_model, version, category
+        return Support.controller_binding, version, category
     canonical = OPCODE_ALIASES.get(name, name)
     entry = STANDARD_OPCODES.get(name)
     if entry is None:
@@ -196,8 +196,6 @@ def diagnostic_reason(name: str, *, header: bool = False) -> str:
         return 'SFZ effect header requires effect routing support'
     if header and name == 'sample':
         return 'SFZ sample header requires sample-definition support'
-    if not header and LOOP_POINT_CC.fullmatch(name):
-        return 'SFZ loop-point controls require live loop updates at render callbacks'
     status = header_support(name) if header else opcode_support(name)[0]
     if status == Support.controller_binding:
         return 'SFZ construct requires an external controller binding'
@@ -547,6 +545,13 @@ def support_table() -> str:
         'Indefinite continuous loops capture eligible offsets and '
         'retain their authored end.',
         '',
+        '`loop_point_response="sfizz_callback"` imports and exports '
+        '`loop_start_onccN` and `loop_end_onccN` on indefinite directional '
+        'continuous note-on loops with shared 7-bit MIDI bindings. Legacy '
+        'aliases export in their canonical form. Reverse playback uses '
+        '`sfizz_stream`. The final controller values in each callback resolve '
+        'the loop and its pre-entry fade for the whole callback.',
+        '',
         '`sample_sync_response="portable_grid"` round-trips `sync_beats` and '
         '`sync_offset` on file-backed note-on regions without start delays or '
         'controller-dependent source windows. Playback requires a predeclared '
@@ -825,7 +830,7 @@ CONTINUOUS_CC = re.compile(
 )
 SAMPLE_WINDOW_CC = re.compile(r'(offset|end)_(?:oncc|cc)(\d+)')
 LOOP_POINT_CC = re.compile(
-    r'loop_(?:(?:start|end|length)_(?:oncc|cc)|(?:start|length)cc)(?:\d+|N)'
+    r'loop_(?:(?:start|end|length)_(?:oncc|cc)|(?:start|length)cc)(\d+)'
 )
 EFFECT_SEND = re.compile(r'effect([0-9]+)')
 CONTINUOUS_CC_ALIASES = {

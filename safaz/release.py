@@ -9,6 +9,7 @@ TimedChokeResponse = Literal['diagnose', 'portable_fade', 'portable_captured']
 SampleEndResponse = Literal['source_exhaustion', 'portable_hold']
 SampleCountResponse = Literal['portable_one_shot', 'sfizz_order', 'sfizz_repeat']
 SampleWindowResponse = Literal['diagnose', 'portable_onset']
+LoopPointResponse = Literal['diagnose', 'sfizz_callback']
 SampleSyncResponse = Literal['diagnose', 'portable_grid']
 MAX_SAMPLE_SYNC_BEATS = 32
 FAST_RELEASE_TIME_CONSTANT = 0.006 / 9

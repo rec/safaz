@@ -35,6 +35,7 @@ from ufor.samples.instrument import (
     SampleSlot,
     Slot,
 )
+from ufor.samples.loop_points import CallbackLoopControls
 from ufor.samples.metadata import AudioMetadata
 from ufor.samples.onset import OnsetGrid
 from ufor.samples.source import (
@@ -134,6 +135,7 @@ from .registry import (
     FLEX_ENVELOPE,
     FLEX_STAGE_CC,
     INITIAL_CONTROLLER,
+    LOOP_POINT_CC,
     NUMBERED_EQ_FIELDS,
     OPCODE_ALIASES,
     POLYPHONIC_PRESSURE_CC,
@@ -143,6 +145,7 @@ from .registry import (
 from .release import (
     FAST_RELEASE_TIME_CONSTANT,
     MAX_SAMPLE_SYNC_BEATS,
+    LoopPointResponse,
     SampleCountResponse,
     SampleEndResponse,
     SampleSyncResponse,
@@ -204,6 +207,7 @@ def compile_instrument(
     sample_sync_response: SampleSyncResponse = 'diagnose',
     generated_source_response: GeneratedSourceResponse = 'diagnose',
     sample_window_response: SampleWindowResponse = 'diagnose',
+    loop_point_response: LoopPointResponse = 'diagnose',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     volume_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
@@ -319,6 +323,8 @@ def compile_instrument(
         raise ValueError(
             f'Unknown SFZ sample window response: {sample_window_response}'
         )
+    if loop_point_response not in ('diagnose', 'sfizz_callback'):
+        raise ValueError(f'Unknown SFZ loop point response: {loop_point_response}')
     if cc_crossfade_response not in ('diagnose', 'portable_ramp', 'sfizz_endpoints'):
         raise ValueError(f'Unknown SFZ CC crossfade response: {cc_crossfade_response}')
     if pitch_cc_response not in ('diagnose', 'portable_ramp'):
@@ -433,6 +439,13 @@ def compile_instrument(
             for d in r.opcodes
             if (m := SAMPLE_WINDOW_CC.fullmatch(d.opcode)) and int(m[2]) <= 127
         )
+    if loop_point_response == 'sfizz_callback':
+        sfizz_cc_numbers.update(
+            int(m[1])
+            for r in source.regions
+            for d in r.opcodes
+            if (m := LOOP_POINT_CC.fullmatch(d.opcode)) and int(m[1]) <= 127
+        )
     if flex_envelope_response in (
         'portable_stage_entry',
         'portable_dynamic',
@@ -545,6 +558,7 @@ def compile_instrument(
                 sample_sync_response,
                 generated_source_response,
                 sample_window_response,
+                loop_point_response,
                 cc_crossfade_response,
                 live_cc_responses,
                 filter_pressure_response,
@@ -1246,6 +1260,7 @@ def _slot(
     sample_sync_response: SampleSyncResponse,
     generated_source_response: GeneratedSourceResponse,
     sample_window_response: SampleWindowResponse,
+    loop_point_response: LoopPointResponse,
     cc_crossfade_response: CcCrossfadeResponse,
     live_cc_responses: dict[str, Literal['diagnose', 'portable_ramp']],
     filter_pressure_response: Literal['diagnose', 'portable_step'],
@@ -1846,6 +1861,19 @@ def _slot(
             kwargs['source_window'] = source_window
         elif empty_static_window:
             return None
+        if points := _callback_loop_controls(
+            region.opcodes,
+            sample_slice.loop,
+            slot_playback,
+            metadata.sample_rate,
+            unimplemented,
+            response=loop_point_response,
+            midi_available=midi_available,
+            ordinary_attack=ordinary_attack,
+            sfizz_reverse_coordinates=sfizz_reverse_coordinates,
+            source_window=source_window,
+        ):
+            kwargs['loop_point_controls'] = points
     sources: list[modulation.Source] = []
     parameters: list[modulation.Parameter] = []
     routes: list[modulation.Route] = []
@@ -2640,6 +2668,7 @@ def _generated_source(
             'sample_fadeout',
         )
         or SAMPLE_WINDOW_CC.fullmatch(name)
+        or LOOP_POINT_CC.fullmatch(name)
         or (name == 'loop_mode' and d.value != 'no_loop')
         or (name == 'direction' and d.value != 'forward')
     ]
@@ -2851,6 +2880,80 @@ def _source_window(
     for declaration in declarations.values():
         _add_unimplemented(issues, declaration, reason)
     return sample, None
+
+
+def _callback_loop_controls(
+    opcodes: list[ParsedOpcode],
+    loop: playback.Loop | None,
+    settings: playback.SlotPlayback,
+    sample_rate: float,
+    issues: list[UnimplementedFeature],
+    *,
+    response: LoopPointResponse,
+    midi_available: bool,
+    ordinary_attack: bool,
+    sfizz_reverse_coordinates: bool,
+    source_window: SourceWindowControls | None,
+) -> CallbackLoopControls | None:
+    declarations = {
+        ('start' if d.opcode.startswith('loop_start') else 'end', int(m[1])): d
+        for d in opcodes
+        if (m := LOOP_POINT_CC.fullmatch(d.opcode))
+    }
+    if not declarations:
+        return None
+    direction = settings.direction or enums.Direction.forward
+    reason = None
+    if response == 'diagnose':
+        reason = 'CC loop points require loop_point_response="sfizz_callback"'
+    elif not midi_available or any(n > 127 for _, n in declarations):
+        reason = 'CC loop points require a shared binding for 7-bit MIDI controllers'
+    elif direction == enums.Direction.backward and not sfizz_reverse_coordinates:
+        reason = 'Reverse CC loop points require reverse_coordinates="sfizz_stream"'
+    elif (
+        not ordinary_attack
+        or source_window is not None
+        or direction == enums.Direction.mirror
+        or loop is None
+        or loop.direction != direction
+        or loop.mode != enums.LoopMode.through_release
+        or loop.repeat_count is not None
+    ):
+        reason = (
+            'CC loop points require an indefinite directional continuous note-on '
+            'loop without controller-adjusted onset bounds'
+        )
+    if reason is not None:
+        for d in declarations.values():
+            _add_unimplemented(issues, d, reason)
+        return None
+    depths: dict[str, dict[str, int]] = {'start': {}, 'end': {}}
+    for (bound, number), d in declarations.items():
+        name = 'sustain' if number == 64 else f'cc-{number}'
+        depths[bound][name] = _integer(
+            d.value, d.opcode, minimum=-(2**31 - 1), maximum=2**31 - 1
+        )
+    crossfade = next(
+        (d for d in reversed(opcodes) if d.opcode == 'loop_crossfade'), None
+    )
+    seconds = (
+        DEFAULT_CROSSFADE_SECONDS
+        if crossfade is None
+        else _number(crossfade.value, 'loop_crossfade')
+    )
+    width = pre_entry_crossfade_frames(seconds, sample_rate, 2**31)
+    if width == 2**31:
+        _add_unimplemented(
+            issues,
+            crossfade or next(iter(declarations.values())),
+            'CC loop-point fade exceeds pinned sfizz frame bounds',
+        )
+        return None
+    return CallbackLoopControls(
+        start_depths=depths['start'],
+        end_depths=depths['end'],
+        pre_entry_fade_frames=width,
+    )
 
 
 def _playback(

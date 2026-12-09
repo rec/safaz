@@ -6,7 +6,10 @@ from math import floor
 DEFAULT_CROSSFADE_SECONDS = 0.001
 
 
-def pre_entry_crossfade_frames(seconds: float, sample_rate: float, start: int) -> int:
-    """Apply sfizz's lower bound, float opcode precision and source clipping."""
+def pre_entry_crossfade_frames(
+    seconds: float, sample_rate: float, start: int | None = None
+) -> int:
+    """Round sfizz's fade duration, optionally clipping it to the loop entry."""
     duration = c_float(max(DEFAULT_CROSSFADE_SECONDS, seconds)).value
-    return floor(min(start, duration * sample_rate + 0.5))
+    frames = duration * sample_rate + 0.5
+    return floor(frames if start is None else min(start, frames))

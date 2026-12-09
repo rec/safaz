@@ -116,6 +116,24 @@ where the cursor reaches the terminal hold. Pinned sfizz can delay a
 finite loop's fade to the following render callback. The loop must follow
 the region's playback direction. Alternating loops remain diagnosed.
 
+`loop_point_response="sfizz_callback"` imports and exports `loop_start_onccN`
+and `loop_end_onccN` for indefinite directional continuous note-on loops.
+The profile requires shared 7-bit MIDI bindings. Reverse uses
+`reverse_coordinates="sfizz_stream"`. Import resolves legacy aliases in
+authored order. Export writes the canonical spellings.
+
+The renderer uses the final queued value of each referenced part controller
+for the entire callback and carries it into callbacks without updates. Each
+signed depth contribution uses binary32 multiplication and truncation toward
+zero in playback-order frames. The bounds clamp to the stream cap, and
+crossed points form a one-frame loop. A change retains the cursor position
+and clips the pre-entry fade to the available audio at the new loop entry.
+The profile preserves the full authored fade width even when the static
+entry clips it. Offline renders pass the complete action batch and
+`callback_end` to `OfflineSampler.advance` at each callback start.
+Finite wraps, sustain-loop release, and controller-adjusted onset windows
+remain diagnosed in this profile.
+
 `sample_sync_response="portable_grid"` imports and exports `sync_beats`
 and `sync_offset` as exact decimal beats from 0 to 32. A zero period
 disables the grid. A positive offset requires a positive period. Eligible

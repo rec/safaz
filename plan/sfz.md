@@ -181,9 +181,13 @@ geometry in native live playback to held voices and notes that start within
 the callback.
 The allocation-audited fixtures verify per-part controls, values carried
 through silent callbacks, and sample-exact replay from a callback boundary.
-SFZ import and export, direct moving-waveform comparison against pinned
-sfizz, and the interaction with finite wrap counts and sustain release
-remain open.
+The `sfizz_callback` loop-point profile imports and exports these controls
+for indefinite directional continuous note-on loops. The pinned forward
+and reverse cases match canonical re-export and agree with all three enge
+renderers while collapsed and through the first 32 frames after reopening.
+Direct comparisons of other moving fades and wrap transitions remain open,
+as do finite wrap counts, sustain release, and composition with
+controller-adjusted onset windows.
 [Live loop-point reference](../reference_test/test_sample_cc_bounds_edges_source.py)
 
 ### Remaining playback and conversion contracts

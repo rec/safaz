@@ -71,6 +71,8 @@ With `pan_cc_response="portable_ramp"`, mono pan and all three independent stere
 
 `sample_window_response="portable_onset"` imports and exports controller-dependent offset and end on note-on regions with a shared MIDI binding. Backward traversal uses `sfizz_stream`. Empty unlooped windows apply their choke rules without starting a voice. Directional windows can capture both bounds around a complete authored loop. Indefinite continuous loops capture eligible offsets and retain their authored end.
 
+`loop_point_response="sfizz_callback"` imports and exports `loop_start_onccN` and `loop_end_onccN` on indefinite directional continuous note-on loops with shared 7-bit MIDI bindings. Legacy aliases export in their canonical form. Reverse playback uses `sfizz_stream`. The final controller values in each callback resolve the loop and its pre-entry fade for the whole callback.
+
 `sample_sync_response="portable_grid"` round-trips `sync_beats` and `sync_offset` on file-backed note-on regions without start delays or controller-dependent source windows. Playback requires a predeclared host clock.
 
 | Kind | Name | Version | Classification |
@@ -355,10 +357,10 @@ With `pan_cc_response="portable_ramp"`, mono pan and all three independent stere
 | Opcode | `loop_count` | SFZ v2 | supported |
 | Opcode | `loop_crossfade` | SFZ v2 | supported |
 | Opcode | `loop_end` | SFZ v1 | asset_metadata |
-| Opcode | `loop_lengthccN` | SFZ v2 | new_model |
+| Opcode | `loop_lengthccN` | SFZ v2 | controller_binding |
 | Opcode | `loop_mode` | SFZ v1 | asset_metadata |
 | Opcode | `loop_start` | SFZ v1 | asset_metadata |
-| Opcode | `loop_startccN` | SFZ v2 | new_model |
+| Opcode | `loop_startccN` | SFZ v2 | controller_binding |
 | Opcode | `loop_tune` | SFZ v2 | new_model |
 | Opcode | `loop_type` | SFZ v2 | supported |
 | Opcode | `lopolyaft` | SFZ v1 | controller_binding |

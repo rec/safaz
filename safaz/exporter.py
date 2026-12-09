@@ -107,6 +107,7 @@ from .registry import (
 from .release import (
     FAST_RELEASE_TIME_CONSTANT,
     MAX_SAMPLE_SYNC_BEATS,
+    LoopPointResponse,
     SampleCountResponse,
     SampleEndResponse,
     SampleSyncResponse,
@@ -154,6 +155,7 @@ def write(
     sample_sync_response: SampleSyncResponse = 'diagnose',
     generated_source_response: GeneratedSourceResponse = 'diagnose',
     sample_window_response: SampleWindowResponse = 'diagnose',
+    loop_point_response: LoopPointResponse = 'diagnose',
 ) -> SfzExportResult:
     """Serialize a native instrument without reading or writing sample assets."""
     if output_response not in ('diagnose', 'stereo_pairs', 'sfizz_static_buses'):
@@ -218,6 +220,8 @@ def write(
         raise ValueError(
             f'Unknown SFZ sample window response: {sample_window_response}'
         )
+    if loop_point_response not in ('diagnose', 'sfizz_callback'):
+        raise ValueError(f'Unknown SFZ loop point response: {loop_point_response}')
     issues: list[UnimplementedFeature] = []
     effects, sends = export_effects(
         instrument,
@@ -325,6 +329,7 @@ def write(
             sample_count_response,
             generated_source_response,
             sample_window_response,
+            loop_point_response,
             output_response != 'diagnose',
             issues,
             direct_key_pressure_response=direct_key_pressure_response,
@@ -631,6 +636,7 @@ def _region(
     sample_count_response: SampleCountResponse,
     generated_source_response: GeneratedSourceResponse,
     sample_window_response: SampleWindowResponse,
+    loop_point_response: LoopPointResponse,
     route_stereo_pairs: bool,
     issues: list[UnimplementedFeature],
     *,
@@ -790,6 +796,7 @@ def _region(
             cc_crossfade_response,
             sfizz_reverse_coordinates,
             sample_window_response,
+            loop_point_response,
             issues,
             pitched_source=pitched_source,
         )
@@ -848,6 +855,7 @@ def _region(
             sfizz_reverse_coordinates,
             sample_count_response,
             sample_window_response,
+            loop_point_response,
             controllers,
         )
     )
@@ -1005,6 +1013,7 @@ def _diagnose_omitted_slot(
     cc_crossfade_response: CcCrossfadeResponse,
     sfizz_reverse_coordinates: bool,
     sample_window_response: SampleWindowResponse,
+    loop_point_response: LoopPointResponse,
     issues: list[UnimplementedFeature],
     *,
     pitched_source: bool,
@@ -1018,6 +1027,7 @@ def _diagnose_omitted_slot(
         sfizz_reverse_coordinates,
         'portable_one_shot',
         sample_window_response,
+        loop_point_response,
         controllers,
     )
     instrument = document.body.settings.processing
@@ -1777,6 +1787,7 @@ def _playback_opcodes(
     sfizz_reverse_coordinates: bool,
     sample_count_response: SampleCountResponse,
     sample_window_response: SampleWindowResponse,
+    loop_point_response: LoopPointResponse,
     controllers: dict[str, int],
 ) -> list[Opcode]:
     if isinstance(slot, GeneratedSampleSlot):
@@ -1906,7 +1917,49 @@ def _playback_opcodes(
             else direction == enums.Direction.forward
             and loop.direction == enums.Direction.forward
         )
-        if stream_loop and (loop_start or loop.crossfade_frames):
+        points = slot.loop_point_controls
+        if points is not None:
+            names = points.start_depths.keys() | points.end_depths.keys()
+            reason = None
+            if loop_point_response == 'diagnose':
+                reason = 'CC loop points require loop_point_response="sfizz_callback"'
+            elif not stream_loop:
+                reason = (
+                    'Reverse CC loop points require reverse_coordinates="sfizz_stream"'
+                )
+            elif (
+                loop.mode != enums.LoopMode.through_release
+                or loop.repeat_count is not None
+                or slot.control_trigger is not None
+            ):
+                reason = 'CC loop points require an indefinite continuous note-on loop'
+            elif any(not 0 <= controllers.get(n, -1) <= 127 for n in names) or len(
+                {controllers[n] for n in names}
+            ) != len(names):
+                reason = 'CC loop points require distinct 7-bit MIDI bindings'
+            elif any(
+                abs(depth) > 2**31 - 1
+                for depths in (points.start_depths, points.end_depths)
+                for depth in depths.values()
+            ):
+                reason = 'CC loop-point depths exceed pinned sfizz bounds'
+            elif points.pre_entry_fade_frames >= 2**31:
+                reason = 'CC loop-point fade exceeds pinned sfizz frame bounds'
+            if reason is not None:
+                _issue(issues, f'{path}.loop_point_controls', points, reason)
+                points = None
+            else:
+                result.extend(
+                    Opcode(
+                        name=f'loop_{bound}_oncc{controllers[n]}', value=str(depths[n])
+                    )
+                    for bound, depths in (
+                        ('start', points.start_depths),
+                        ('end', points.end_depths),
+                    )
+                    for n in sorted(depths, key=controllers.__getitem__)
+                )
+        if stream_loop and (points is not None or loop_start or loop.crossfade_frames):
             asset_timebase = next(
                 a.audio.timebase
                 for a in document.assets
@@ -1914,17 +1967,26 @@ def _playback_opcodes(
             )
             rate = next(t.rate for t in document.timebases if t.name == asset_timebase)
             sample_rate = rate.numerator / rate.denominator
+            clip = loop_start if points is None else None
             default_width = pre_entry_crossfade_frames(
-                DEFAULT_CROSSFADE_SECONDS, sample_rate, loop_start
+                DEFAULT_CROSSFADE_SECONDS, sample_rate, clip
             )
-            width = loop.crossfade_frames
+            width = (
+                loop.crossfade_frames
+                if points is None
+                else points.pre_entry_fade_frames
+            )
             seconds = width / sample_rate
-            if width and loop.crossfade_mode != enums.LoopCrossfadeMode.pre_entry:
+            if (
+                loop.crossfade_frames
+                and loop.crossfade_mode != enums.LoopCrossfadeMode.pre_entry
+            ) or (
+                points is not None and loop.crossfade_frames != min(loop_start, width)
+            ):
                 matches = False
             else:
                 matches = (
-                    pre_entry_crossfade_frames(seconds, sample_rate, loop_start)
-                    == width
+                    pre_entry_crossfade_frames(seconds, sample_rate, clip) == width
                 )
                 if matches and width != default_width:
                     result.append(

@@ -31,6 +31,7 @@ from .modulators import (
 )
 from .parser import PreprocessorResponse, parse, sample_paths
 from .release import (
+    LoopPointResponse,
     SampleCountResponse,
     SampleEndResponse,
     SampleSyncResponse,
@@ -81,6 +82,7 @@ def read(
     sample_sync_response: SampleSyncResponse = 'diagnose',
     generated_source_response: GeneratedSourceResponse = 'diagnose',
     sample_window_response: SampleWindowResponse = 'diagnose',
+    loop_point_response: LoopPointResponse = 'diagnose',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     volume_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
@@ -155,6 +157,7 @@ def read(
         sample_sync_response=sample_sync_response,
         generated_source_response=generated_source_response,
         sample_window_response=sample_window_response,
+        loop_point_response=loop_point_response,
         cc_crossfade_response=cc_crossfade_response,
         pitch_cc_response=pitch_cc_response,
         volume_cc_response=volume_cc_response,

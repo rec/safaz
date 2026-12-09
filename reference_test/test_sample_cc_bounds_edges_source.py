@@ -12,6 +12,7 @@ from enge.performance import MidiConverter
 from middy.messages import ControlChange, NoteOff, NoteOn
 from ufor.interface import ScoreReference
 
+from safaz.exporter import write
 from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
 
@@ -638,6 +639,80 @@ def test_pinned_crossed_loop_points_collapse_to_one_sample_and_reopen(
         np.arange(768, 800) / 8192 * gain,
         atol=harness.PCM_ERROR,
         rtol=0,
+    )
+    portable = folder / 'portable.sfz'
+    portable.write_text(legacy.read_text().replace(' hint_ram_based=1', ''))
+    imported = read(
+        portable,
+        loop_point_response='sfizz_callback',
+        reverse_coordinates='sfizz_stream',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert imported.complete and imported.instrument and imported.binding, (
+        imported.unimplemented
+    )
+    score = imported.instrument
+    exported = write(
+        score,
+        midi_binding=imported.binding,
+        loop_point_response='sfizz_callback',
+        reverse_coordinates='sfizz_stream',
+    )
+    assert exported.complete, exported.unimplemented
+    reexport = folder / 'reexport.sfz'
+    reexport.write_text('<control> hint_ram_based=1\n' + exported.contents)
+    np.testing.assert_allclose(
+        _render(probe, reexport, events, 'reexported'),
+        dynamic,
+        atol=harness.PCM_ERROR,
+        rtol=0,
+    )
+    prepared = sample_instrument.prepare(score, {score.assets[0].name: source})
+    converter = MidiConverter(source='keys', binding=imported.binding, instrument=score)
+    observed = [
+        e
+        for t, ordinal, m in (
+            (256, 0, NoteOn(channel=1, note=60, velocity=127)),
+            (1285, 0, ControlChange(channel=1, controller=21, value=127)),
+            (1400, 0, ControlChange(channel=1, controller=22, value=127)),
+            (1600, 0, ControlChange(channel=1, controller=21, value=0)),
+            (1600, 1, ControlChange(channel=1, controller=22, value=0)),
+        )
+        for e in converter.feed(m, tick=t, ordinal=ordinal)
+    ]
+    actions = sample_instrument.prepare_trace(prepared, observed, seed=0).actions
+    live = NativeLiveEngine(
+        {'sampler': sample_instrument.PersistentSampler(prepared, voices=1)}, 256
+    )
+    offline = {
+        b: sample_instrument.OfflineSampler(prepared, b) for b in ('numpy', 'native')
+    }
+    outputs = {b: np.zeros((rate, 2)) for b in ('numpy', 'native', 'native-live')}
+    for start in range(0, rate, 256):
+        end = min(start + 256, rate)
+        batch = [a for a in actions if start <= a.tick < end]
+        live.advance_into(
+            {'sampler': batch}, [], start, end, outputs['native-live'][start:end]
+        )
+        for backend, renderer in offline.items():
+            outputs[backend][start:end] = renderer.advance(
+                batch, start, end, callback_end=end
+            )
+    for backend, audio in outputs.items():
+        np.testing.assert_allclose(audio, outputs['numpy'], atol=1e-12, rtol=0)
+        soundfile.write(
+            folder / f'portable-{backend}.wav', audio, rate, subtype='FLOAT'
+        )
+    portable_audio = outputs['numpy'] * harness.MASTER_GAIN
+    np.testing.assert_allclose(
+        portable_audio[1280:1536], dynamic[1280:1536], atol=harness.PCM_ERROR, rtol=0
+    )
+    np.testing.assert_allclose(
+        portable_audio[1536:1568], dynamic[1536:1568], atol=harness.PCM_ERROR, rtol=0
     )
 
 
