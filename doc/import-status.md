@@ -45,8 +45,10 @@ SFZ `loop_type` now preserves a loop's direction independently of whole-sample
 The explicit `sfizz_callback` loop-point profile imports and exports moving
 start and end points for indefinite directional continuous note-on loops.
 Both offline backends and native live use the last part CC value in each
-callback. The forward and reverse reference cases compare the collapsed loop
-and its reopening against pinned sfizz, including after canonical export.
+callback. Forward and reverse reference cases compare the collapsed loop and
+its reopening against pinned sfizz. They also verify moving fades and wraps
+at 24 and 48 kHz source rates with 128- and 256-frame callbacks. Canonical
+re-exports reproduce the pinned renders.
 SFZ `delay` maps to a native delayed voice start distinct from envelope delay;
 one-shot note-off behavior that varies by player remains diagnosed.
 The explicit `portable_seeded` profile imports bounded random gain, pitch,

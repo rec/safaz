@@ -503,7 +503,7 @@ def test_pinned_crossed_end_takes_effect_only_after_leaving_loop(
         pytest.param(
             'loop_start=16 loop_end=1279 loop_start_oncc21=368',
             'loop_start=384 loop_end=1279',
-            1520,
+            1530,
             1504,
             id='loop-entry-and-fade',
         ),
@@ -517,6 +517,7 @@ def test_pinned_crossed_end_takes_effect_only_after_leaving_loop(
     ],
 )
 @pytest.mark.parametrize('block', [128, 256])
+@pytest.mark.parametrize('source_rate', [24000, 48000])
 @pytest.mark.parametrize('direction', ['forward', 'reverse'])
 def test_pinned_live_loop_points_use_the_last_cc_for_the_whole_callback(
     bounds: str,
@@ -524,6 +525,7 @@ def test_pinned_live_loop_points_use_the_last_cc_for_the_whole_callback(
     event: int,
     before_event: int,
     block: int,
+    source_rate: int,
     direction: str,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
@@ -534,11 +536,15 @@ def test_pinned_live_loop_points_use_the_last_cc_for_the_whole_callback(
     folder = reference_paths[3] / f'live-loop-points-{request.node.callspec.id}'
     folder.mkdir()
     rate = harness.RATE
+    stride = rate // source_rate
     phase = np.arange(rate)
-    source = np.column_stack(((phase % 4096) / 8192, (phase % 127) / 256))
+    right = (1 + np.sin(2 * np.pi * phase / 127)) / 4
+    source = np.column_stack(((phase % 4096) / 8192, right))
     if direction == 'reverse':
         source = source[::-1].copy()
-    soundfile.write(folder / 'sample.wav', source, rate, subtype='PCM_16')
+    sample = folder / 'sample.wav'
+    soundfile.write(sample, source, source_rate, subtype='PCM_16')
+    source = soundfile.read(sample, always_2d=True)[0]
     region = (
         '<control> set_cc7=127 hint_ram_based=1\n'
         '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
@@ -548,7 +554,11 @@ def test_pinned_live_loop_points_use_the_last_cc_for_the_whole_callback(
     controlled.write_text(region + bounds + '\n')
     static = folder / 'changed.sfz'
     static.write_text(region + changed + '\n')
-    note = '256 n 60 127\n'
+    onset = 256
+    note = f'{onset} n 60 127\n'
+    event = onset + (event - onset) * stride
+    before_event = onset + (before_event - onset) * stride
+    settled = slice(onset + (1792 - onset) * stride, onset + (2048 - onset) * stride)
     callback = event // block * block
     baseline = _render(probe, controlled, note, 'baseline', block_frames=block)
     moved = _render(
@@ -561,10 +571,11 @@ def test_pinned_live_loop_points_use_the_last_cc_for_the_whole_callback(
         'callback-start',
         block_frames=block,
     )
+    multiple_events = note + f'{callback} c 21 64\n{event} c 21 127\n'
     multiple = _render(
         probe,
         controlled,
-        note + f'{callback} c 21 64\n{event} c 21 127\n',
+        multiple_events,
         'multiple',
         block_frames=block,
     )
@@ -578,7 +589,32 @@ def test_pinned_live_loop_points_use_the_last_cc_for_the_whole_callback(
     # Once the new loop is traversed, it retains the changed geometry until
     # another CC arrives. Compare well into the following callback.
     np.testing.assert_allclose(
-        moved[1792:2048], fixed[1792:2048], atol=harness.PCM_ERROR, rtol=0
+        moved[settled], fixed[settled], atol=harness.PCM_ERROR, rtol=0
+    )
+    portable = _render_callback_loop_points(
+        controlled,
+        source,
+        [
+            (onset, 0, NoteOn(channel=1, note=60, velocity=127)),
+            (callback, 0, ControlChange(channel=1, controller=21, value=64)),
+            (event, 0, ControlChange(channel=1, controller=21, value=127)),
+        ],
+        block=block,
+        reexport=(probe, multiple_events, moved),
+    )
+    # sfizz holds the source cursor for one frame at the first render block
+    # after onset. Measure gain in the preceding dry traversal, before any
+    # loop geometry changes, and compare the two renderers at the same phase.
+    dry = slice(640, 704)
+    preceding = portable[dry.start - 1 : dry.stop - 1]
+    gain = np.sum(preceding * moved[dry]) / np.sum(preceding**2)
+    assert abs(gain - 1) < 0.001
+    table_error = np.max(np.ptp(source, axis=0)) * np.pi**2 / (16 * 127**2)
+    np.testing.assert_allclose(
+        portable[callback : settled.stop - 1] * gain,
+        moved[callback + 1 : settled.stop],
+        atol=harness.PCM_ERROR + table_error,
+        rtol=0,
     )
 
 
@@ -640,8 +676,34 @@ def test_pinned_crossed_loop_points_collapse_to_one_sample_and_reopen(
         atol=harness.PCM_ERROR,
         rtol=0,
     )
-    portable = folder / 'portable.sfz'
-    portable.write_text(legacy.read_text().replace(' hint_ram_based=1', ''))
+    portable = _render_callback_loop_points(
+        legacy,
+        source,
+        [
+            (256, 0, NoteOn(channel=1, note=60, velocity=127)),
+            (1285, 0, ControlChange(channel=1, controller=21, value=127)),
+            (1400, 0, ControlChange(channel=1, controller=22, value=127)),
+            (1600, 0, ControlChange(channel=1, controller=21, value=0)),
+            (1600, 1, ControlChange(channel=1, controller=22, value=0)),
+        ],
+        block=256,
+        reexport=(probe, events, dynamic),
+    )
+    np.testing.assert_allclose(
+        portable[1280:1568], dynamic[1280:1568], atol=harness.PCM_ERROR, rtol=0
+    )
+
+
+def _render_callback_loop_points(
+    sfz: Path,
+    source: np.ndarray,
+    messages: list[tuple[int, int, NoteOn | ControlChange]],
+    *,
+    block: int,
+    reexport: tuple[str, str, np.ndarray],
+) -> np.ndarray:
+    portable = sfz.with_name('portable.sfz')
+    portable.write_text(sfz.read_text().replace(' hint_ram_based=1', ''))
     imported = read(
         portable,
         loop_point_response='sfizz_callback',
@@ -656,6 +718,7 @@ def test_pinned_crossed_loop_points_collapse_to_one_sample_and_reopen(
         imported.unimplemented
     )
     score = imported.instrument
+    probe, events, expected = reexport
     exported = write(
         score,
         midi_binding=imported.binding,
@@ -663,11 +726,11 @@ def test_pinned_crossed_loop_points_collapse_to_one_sample_and_reopen(
         reverse_coordinates='sfizz_stream',
     )
     assert exported.complete, exported.unimplemented
-    reexport = folder / 'reexport.sfz'
-    reexport.write_text('<control> hint_ram_based=1\n' + exported.contents)
+    path = sfz.with_name('reexport.sfz')
+    path.write_text('<control> hint_ram_based=1\n' + exported.contents)
     np.testing.assert_allclose(
-        _render(probe, reexport, events, 'reexported'),
-        dynamic,
+        _render(probe, path, events, 'reexported', block_frames=block),
+        expected,
         atol=harness.PCM_ERROR,
         rtol=0,
     )
@@ -675,25 +738,20 @@ def test_pinned_crossed_loop_points_collapse_to_one_sample_and_reopen(
     converter = MidiConverter(source='keys', binding=imported.binding, instrument=score)
     observed = [
         e
-        for t, ordinal, m in (
-            (256, 0, NoteOn(channel=1, note=60, velocity=127)),
-            (1285, 0, ControlChange(channel=1, controller=21, value=127)),
-            (1400, 0, ControlChange(channel=1, controller=22, value=127)),
-            (1600, 0, ControlChange(channel=1, controller=21, value=0)),
-            (1600, 1, ControlChange(channel=1, controller=22, value=0)),
-        )
+        for t, ordinal, m in messages
         for e in converter.feed(m, tick=t, ordinal=ordinal)
     ]
     actions = sample_instrument.prepare_trace(prepared, observed, seed=0).actions
     live = NativeLiveEngine(
-        {'sampler': sample_instrument.PersistentSampler(prepared, voices=1)}, 256
+        {'sampler': sample_instrument.PersistentSampler(prepared, voices=1)}, block
     )
     offline = {
         b: sample_instrument.OfflineSampler(prepared, b) for b in ('numpy', 'native')
     }
+    rate = harness.RATE
     outputs = {b: np.zeros((rate, 2)) for b in ('numpy', 'native', 'native-live')}
-    for start in range(0, rate, 256):
-        end = min(start + 256, rate)
+    for start in range(0, rate, block):
+        end = min(start + block, rate)
         batch = [a for a in actions if start <= a.tick < end]
         live.advance_into(
             {'sampler': batch}, [], start, end, outputs['native-live'][start:end]
@@ -705,15 +763,9 @@ def test_pinned_crossed_loop_points_collapse_to_one_sample_and_reopen(
     for backend, audio in outputs.items():
         np.testing.assert_allclose(audio, outputs['numpy'], atol=1e-12, rtol=0)
         soundfile.write(
-            folder / f'portable-{backend}.wav', audio, rate, subtype='FLOAT'
+            sfz.with_name(f'portable-{backend}.wav'), audio, rate, subtype='FLOAT'
         )
-    portable_audio = outputs['numpy'] * harness.MASTER_GAIN
-    np.testing.assert_allclose(
-        portable_audio[1280:1536], dynamic[1280:1536], atol=harness.PCM_ERROR, rtol=0
-    )
-    np.testing.assert_allclose(
-        portable_audio[1536:1568], dynamic[1536:1568], atol=harness.PCM_ERROR, rtol=0
-    )
+    return outputs['numpy'] * harness.MASTER_GAIN
 
 
 def _render(

@@ -185,9 +185,15 @@ The `sfizz_callback` loop-point profile imports and exports these controls
 for indefinite directional continuous note-on loops. The pinned forward
 and reverse cases match canonical re-export and agree with all three enge
 renderers while collapsed and through the first 32 frames after reopening.
-Direct comparisons of other moving fades and wrap transitions remain open,
-as do finite wrap counts, sustain release, and composition with
-controller-adjusted onset windows.
+Sixteen cases at 24 and 48 kHz source rates and 128- and 256-frame
+callbacks also round-trip through pinned sfizz and compare all three
+enge renderers through the moved fade and wrap, including fractional
+source positions at the half rate.
+The comparison aligns the source phase after sfizz's first held render
+frame and measures gain in the dry interval before the CC. It allows
+the pinned cosine-table interpolation error. Moving pitch ratios beyond
+the tested unity and half-rate steps, finite wrap counts, sustain release,
+and composition with controller-adjusted onset windows remain open.
 [Live loop-point reference](../reference_test/test_sample_cc_bounds_edges_source.py)
 
 ### Remaining playback and conversion contracts
