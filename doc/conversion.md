@@ -138,8 +138,12 @@ when a late controller forces multiple wraps at the start of a callback.
 It disables sustain wrapping and the pre-entry fade on the release frame.
 Pinned sfizz can consume several wraps before testing the count, and it
 can disable sustain wrapping from the start of the release callback.
-Combining moving loop points with controller-adjusted onset windows
-requires a separate contract.
+On indefinite continuous loops, either callback profile can be combined
+with `sample_window_response="portable_onset"`. The voice captures its
+offset at note-on. It retains the authored end, and later callbacks can
+move the loop before the captured offset. The onset window must keep the
+complete authored loop. Other controller-adjusted onset windows require
+a separate contract.
 
 `sample_sync_response="portable_grid"` imports and exports `sync_beats`
 and `sync_offset` as exact decimal beats from 0 to 32. A zero period

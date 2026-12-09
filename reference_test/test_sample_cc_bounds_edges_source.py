@@ -15,7 +15,7 @@ from ufor.interface import ScoreReference
 from safaz.exporter import write
 from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
-from safaz.release import LoopPointResponse
+from safaz.release import LoopPointResponse, SampleWindowResponse
 
 
 @pytest.mark.parametrize(
@@ -775,6 +775,83 @@ def test_moving_loop_retirement_uses_the_portable_wrap_and_release_rules(
         )
 
 
+@pytest.mark.parametrize('direction', ['forward', 'reverse'])
+@pytest.mark.parametrize(
+    ('event', 'onset_offset'), [(270, 192), (360, 64)], ids=['cc-before', 'cc-after']
+)
+@pytest.mark.parametrize('loop_end', [512, 160], ids=['later-wrap', 'short-loop'])
+def test_pinned_moving_loop_combines_with_a_captured_offset(
+    direction: str,
+    event: int,
+    onset_offset: int,
+    loop_end: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Live loop points require the pinned sfizz probe')
+    folder = reference_paths[3] / f'live-loop-offset-{request.node.callspec.id}'
+    folder.mkdir()
+    rate = harness.RATE
+    phase = np.arange(rate) % 4096
+    source = np.column_stack((phase / 8192, np.full(rate, 0.125)))
+    if direction == 'reverse':
+        source = source[::-1].copy()
+    soundfile.write(folder / 'sample.wav', source, rate, subtype='PCM_16')
+    region = (
+        '<control> set_cc7=127 hint_ram_based=1\n'
+        '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
+        f'direction={direction} loop_mode=loop_continuous end=4095 '
+        'loop_start=384 loop_end=1535 loop_start_oncc21=-352 '
+        f'loop_end_oncc21={loop_end - 1536} '
+    )
+    controlled = folder / 'controlled.sfz'
+    controlled.write_text(region + 'offset=64 offset_oncc21=128\n')
+    fixed = folder / 'fixed.sfz'
+    fixed.write_text(region + f'offset={onset_offset}\n')
+    onset = 304
+    events = ''.join(
+        f'{t} {m}\n'
+        for t, m in sorted(((event, 'c 21 127'), (onset, 'n 60 127'), (860, 'c 21 0')))
+    )
+    moved = _render(probe, controlled, events, 'moving')
+    np.testing.assert_array_equal(moved, _render(probe, fixed, events, 'fixed-onset'))
+    # The first full wrap enters the loop before the captured note-on offset
+    # even when the shared CC arrived after the note.
+    wrap = onset + max(0, loop_end - onset_offset)
+    position = 32 + max(0, onset_offset - loop_end) % (loop_end - 32)
+    reference_wrap = wrap + (wrap >= 512)
+    left, right = moved[reference_wrap : reference_wrap + 16].T
+    assert np.min(right) > 0
+    np.testing.assert_allclose(
+        left / right, np.arange(position, position + 16) / 1024, rtol=0.001, atol=1e-7
+    )
+    portable = _render_callback_loop_points(
+        controlled,
+        source,
+        sorted(
+            [
+                (event, 0, ControlChange(channel=1, controller=21, value=127)),
+                (onset, 0, NoteOn(channel=1, note=60, velocity=127)),
+                (860, 0, ControlChange(channel=1, controller=21, value=0)),
+            ],
+            key=lambda m: m[0],
+        ),
+        block=256,
+        reexport=(probe, events, moved),
+        sample_window_response='portable_onset',
+    )
+    checkpoints = [(wrap, position)]
+    if onset < wrap:
+        checkpoints.append((onset, onset_offset))
+    for frame, position in checkpoints:
+        left, right = portable[frame : frame + 16].T
+        np.testing.assert_allclose(
+            left / right, np.arange(position, position + 16) / 1024, rtol=0, atol=1e-12
+        )
+
+
 def _render_callback_loop_points(
     sfz: Path,
     source: np.ndarray,
@@ -783,12 +860,14 @@ def _render_callback_loop_points(
     block: int,
     reexport: tuple[str, str, np.ndarray],
     response: LoopPointResponse = 'sfizz_callback',
+    sample_window_response: SampleWindowResponse = 'diagnose',
 ) -> np.ndarray:
     portable = sfz.with_name('portable.sfz')
     portable.write_text(sfz.read_text().replace(' hint_ram_based=1', ''))
     imported = read(
         portable,
         loop_point_response=response,
+        sample_window_response=sample_window_response,
         reverse_coordinates='sfizz_stream',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
@@ -805,6 +884,7 @@ def _render_callback_loop_points(
         score,
         midi_binding=imported.binding,
         loop_point_response=response,
+        sample_window_response=sample_window_response,
         reverse_coordinates='sfizz_stream',
     )
     assert exported.complete, exported.unimplemented

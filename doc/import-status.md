@@ -53,6 +53,9 @@ The `portable_callback` loop-point profile adds finite wrap counts and
 sustain release. It caps wraps on each output frame and disables sustain
 wraps at the release frame. The forward and reverse reference cases
 compare these transitions to pinned sfizz's callback behavior.
+On indefinite continuous loops, both callback profiles also compose
+with controller-adjusted onset offsets. The offset captures the value
+at note-on, and the loop uses the final values for each callback.
 SFZ `delay` maps to a native delayed voice start distinct from envelope delay;
 one-shot note-off behavior that varies by player remains diagnosed.
 The explicit `portable_seeded` profile imports bounded random gain, pitch,

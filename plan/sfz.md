@@ -199,8 +199,14 @@ require multiple wraps in one frame, and disables sustain wrapping at
 the release frame. Pinned sfizz can exceed the wrap budget at callback
 entry and can disable sustain wrapping from the start of the callback
 that contains the release. Canonical re-export matches the pinned renders.
+Indefinite continuous loops now combine moving points with
+`sample_window_response="portable_onset"`. Forward and reverse fixtures
+move both loop points with the same CC that adjusts the onset offset.
+The offset captures the value at note-on, and the loop geometry uses the
+last value for the callback. A wrap can read before the captured offset,
+including on the first frame if the moved loop ends before the onset.
 Exact sfizz wrap-count and release timing, moving pitch ratios beyond the
-tested steps, and composition with controller-adjusted onset windows
+tested steps, and composition with onset windows that change the end
 remain open.
 [Live loop-point reference](../reference_test/test_sample_cc_bounds_edges_source.py)
 

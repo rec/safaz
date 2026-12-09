@@ -2912,15 +2912,15 @@ def _callback_loop_controls(
         reason = 'Reverse CC loop points require reverse_coordinates="sfizz_stream"'
     elif (
         not ordinary_attack
-        or source_window is not None
         or direction == enums.Direction.mirror
         or loop is None
         or loop.direction != direction
     ):
-        reason = (
-            'CC loop points require a directional note-on '
-            'loop without controller-adjusted onset bounds'
-        )
+        reason = 'CC loop points require a directional note-on loop'
+    elif (
+        source_window is not None and source_window.loop_policy != 'preserve_continuous'
+    ):
+        reason = 'CC loop points require an unchanged end when using a source window'
     elif response == 'sfizz_callback' and (
         loop.mode != enums.LoopMode.through_release or loop.repeat_count is not None
     ):

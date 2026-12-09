@@ -460,7 +460,12 @@ def test_callback_loop_points_round_trip_with_unclipped_fade(direction: str) -> 
         ('sfizz_callback', True, 'direction=reverse', 'sfizz_stream'),
         ('sfizz_callback', True, 'loop_mode=loop_sustain', 'portable_callback'),
         ('sfizz_callback', True, 'loop_count=1', 'portable_callback'),
-        ('sfizz_callback', True, 'offset_oncc21=1', 'without controller-adjusted'),
+        (
+            'portable_callback',
+            True,
+            'loop_mode=loop_sustain offset_oncc21=1',
+            'unchanged end',
+        ),
     ],
 )
 def test_unqualified_callback_loop_points_report_the_authored_opcode(
