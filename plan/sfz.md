@@ -165,9 +165,17 @@ depth contribution in playback-order frames, truncates toward zero
 before adding it, and clamps the result to the authored end. The
 legacy `loop_startccN` and
 `loop_lengthccN` spellings produce the same audio as their modern
-aliases. safaz diagnoses the family as a missing playback model. The
-implementation still needs callback-local loop bounds, pre-entry fade
-geometry, and cursor continuation across snapshots.
+aliases.
+
+uFor `dc67118` declares callback loop controls and resolves physical bounds
+and fade geometry in Python and Rust. The Rust cursor installs those
+bounds without resetting its position. Shared tests cover binary32
+rounding, clamping, a one-frame loop, and reopening after snapshot
+restore in both directions. enge still needs to pass each callback's
+final part controls to held voices and new starts, preserve the resolved
+geometry across partial callbacks and snapshots, and qualify the audio
+on all playback paths. safaz still diagnoses these opcodes pending that
+integration.
 [Live loop-point reference](../reference_test/test_sample_cc_bounds_edges_source.py)
 
 ### Remaining playback and conversion contracts
