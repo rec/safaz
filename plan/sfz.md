@@ -134,12 +134,20 @@ sfizz jumps to the terminal sample and starts fast retirement. When
 playback reaches the captured end after the last finite wrap, sfizz holds
 the terminal sample at full gain for the remainder of that callback and
 starts fast retirement on the next one.
-Sustain and finite windows that can cut into the loop still need a playback
-model with separate looping and terminal bounds. Alternating loops,
-whole-sample repetitions with moving bounds, and exact callback-dependent
-retirement remain open. The loop-bound controllers `loop_start_onccN`
-and `loop_end_onccN` also remain open. Pinned sfizz refreshes their endpoints and pre-entry fade
-geometry during each render callback, including on held notes.
+uFor `89de05d` captures a separate physical terminal frame while keeping the
+authored loop interval. After the traversal leaves the loop, the portable
+Rust cursor starts the terminal hold when it reaches or passes the
+terminal entry. Trace and cursor tests cover terminal frames
+before the captured onset, forward and reverse playback, finite wraps,
+and resume. enge still needs to apply the retirement envelope in both
+offline backends and native live, and safaz still needs to import and
+export these crossed windows. Exact sfizz finite-loop retirement also
+requires the callback schedule.
+
+Alternating loops and whole-sample repetitions with moving bounds remain
+open. The loop-bound controllers `loop_start_onccN` and `loop_end_onccN`
+also remain open. Pinned sfizz refreshes their endpoints and pre-entry
+fade geometry during each render callback, including on held notes.
 
 ### Remaining playback and conversion contracts
 
