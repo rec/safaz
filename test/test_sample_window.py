@@ -249,6 +249,59 @@ def test_source_window_round_trips_with_directional_loop(
     assert restored.instrument.body == document.body
 
 
+@pytest.mark.parametrize('reverse', [False, True])
+def test_held_loop_exit_round_trips_a_terminal_sample_before_the_offset(
+    reverse: bool,
+) -> None:
+    direction = 'direction=reverse ' if reverse else ''
+    result = _compile(
+        '<region> sample=a.wav key=60 pitch_keytrack=0 '
+        f'{direction}'
+        'loop_mode=loop_sustain loop_start=768 loop_end=1279 '
+        'offset=128 end=2047 end_oncc21=-1984',
+        reverse='sfizz_stream',
+        sample_end='portable_hold',
+    )
+    assert result.complete and result.instrument and result.binding, (
+        result.unimplemented
+    )
+    score = result.instrument
+    actions = prepare(
+        score.body,
+        [
+            Trigger(
+                tick=0,
+                ordinal=0,
+                part='main',
+                trigger_id='note',
+                key=60,
+                controls={'cc-21': 1},
+            )
+        ],
+        seed=0,
+    ).actions
+    (start,) = (a for a in actions if isinstance(a, VoiceStart))
+    expected = (
+        SourceWindow(start_frame=45952, end_frame=47872, terminal_frame=47936)
+        if reverse
+        else SourceWindow(start_frame=128, end_frame=2048, terminal_frame=63)
+    )
+    assert start.window == expected
+    exported = write(
+        score,
+        midi_binding=result.binding,
+        sample_window_response='portable_onset',
+        reverse_coordinates='sfizz_stream',
+        sample_end_response='portable_hold',
+    )
+    assert exported.complete, exported.unimplemented
+    restored = _compile(
+        exported.contents, reverse='sfizz_stream', sample_end='portable_hold'
+    )
+    assert restored.complete and restored.instrument, restored.unimplemented
+    assert restored.instrument.body == score.body
+
+
 def test_source_window_export_diagnoses_nominal_offset_beyond_asset() -> None:
     compiled = _compile(
         '<region> sample=a.wav loop_mode=no_loop offset=100 end=511 offset_cc21=500'
@@ -358,6 +411,7 @@ def _compile(
     profile: SampleWindowResponse = 'portable_onset',
     reverse: Literal['source_frames', 'sfizz_stream'] = 'source_frames',
     midi: bool = True,
+    sample_end: Literal['source_exhaustion', 'portable_hold'] = 'source_exhaustion',
 ) -> SfzCompileResult:
     return compile_instrument(
         parse(text),
@@ -376,6 +430,7 @@ def _compile(
         output_timebase=Timebase(name='output', rate=Rate(numerator=48000)),
         output_channels=['left', 'right'],
         sample_window_response=profile,
+        sample_end_response=sample_end,
         reverse_coordinates=reverse,
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),

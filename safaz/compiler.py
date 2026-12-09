@@ -1840,6 +1840,7 @@ def _slot(
             midi_available=midi_available,
             ordinary_attack=ordinary_attack,
             sfizz_reverse_coordinates=sfizz_reverse_coordinates,
+            hold_sample_end=hold_sample_end and flex_amplitude is None,
         )
         if source_window is not None:
             kwargs['source_window'] = source_window
@@ -2763,6 +2764,7 @@ def _source_window(
     midi_available: bool,
     ordinary_attack: bool,
     sfizz_reverse_coordinates: bool,
+    hold_sample_end: bool,
 ) -> tuple[playback.Slice, SourceWindowControls | None]:
     declarations = {
         (m[1], int(m[2])): d
@@ -2824,6 +2826,11 @@ def _source_window(
             offset_depths=depths['offset'],
             end_depths=depths['end'],
             loop_policy=policy,
+            loop_exit_release_time_constant_seconds=(
+                FAST_RELEASE_TIME_CONSTANT
+                if hold_sample_end and policy == 'capture_containing_loop'
+                else None
+            ),
         )
         source = sample.model_copy(
             update={'end_frame': frames} if reverse else {'start_frame': 0}

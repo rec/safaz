@@ -341,12 +341,19 @@ def test_controller_window_preserves_loop_and_matches_fixed_bounds(
 
 
 def _render_loop_windows(
-    sfz: Path, source: np.ndarray, *, check_snapshot: bool
+    sfz: Path,
+    source: np.ndarray,
+    *,
+    check_snapshot: bool,
+    hold_exit: bool = False,
+    release: int = 2304,
+    split: int = 1536,
 ) -> dict[str, np.ndarray]:
     imported = read(
         sfz,
         sample_window_response='portable_onset',
         reverse_coordinates='sfizz_stream',
+        sample_end_response='portable_hold' if hold_exit else 'source_exhaustion',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -365,7 +372,7 @@ def _render_loop_windows(
             (0, ControlChange(channel=1, controller=21, value=127)),
             (256, NoteOn(channel=1, note=60, velocity=127)),
             (768, ControlChange(channel=1, controller=21, value=0)),
-            (2304, NoteOff(channel=1, note=60, velocity=0)),
+            (release, NoteOff(channel=1, note=60, velocity=0)),
         )
         for e in converter.feed(m, tick=t, ordinal=0)
     ]
@@ -374,7 +381,6 @@ def _render_loop_windows(
         {'sampler': sample_instrument.PersistentSampler(prepared, voices=1)},
         harness.RATE,
     )
-    split = 1536
     audio = np.empty((harness.RATE, 2))
     before = [a for a in actions if a.tick < split]
     after = [a for a in actions if a.tick >= split]
@@ -469,6 +475,25 @@ def test_pinned_crossed_end_takes_effect_only_after_leaving_loop(
         fading = shortened[1536:1552, 0]
     fast_release = np.exp(-9 * np.arange(16) / (0.006 * rate))
     np.testing.assert_allclose(fading / fading[0], fast_release, atol=1e-6, rtol=0)
+
+    portable_sfz = folder / 'portable.sfz'
+    portable_sfz.write_text(sfz.read_text().replace(' hint_ram_based=1', ''))
+    portable = _render_loop_windows(
+        portable_sfz,
+        source,
+        check_snapshot=True,
+        hold_exit=True,
+        release=2048,
+        split=after_cut,
+    )
+    for output in portable.values():
+        np.testing.assert_allclose(output, portable['numpy'], atol=1e-12, rtol=0)
+        terminal = output[after_cut : after_cut + 16]
+        assert np.min(terminal[:, 0]) > 0
+        assert np.max(np.abs(terminal[:, 1])) < 1e-12
+        np.testing.assert_allclose(
+            terminal[:, 0] / terminal[0, 0], fast_release, atol=1e-8, rtol=0
+        )
 
 
 def _render(probe: str, sfz: Path, event_text: str, name: str) -> np.ndarray:

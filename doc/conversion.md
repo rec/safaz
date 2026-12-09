@@ -105,9 +105,16 @@ effective end precedes the captured offset. Both enge offline backends and
 native live preserve traversal through release and replay captured windows.
 Directional sustain and finite loops capture both bounds when the controller
 ranges keep the complete authored loop inside the window. The captured
-end caps the tail after release or the last wrap. The loop must follow the
-region's playback direction. Alternating loops and bounds that can cut
-into a sustain or finite loop produce a diagnostic.
+end caps the tail after release or the last wrap. Select
+`sample_end_response="portable_hold"` to capture a separate terminal
+sample and apply the fast release on loop exit. This allows the end to
+cut into the loop or precede the onset, provided it identifies a frame
+in the authored slice. The offset still stays at or before loop entry.
+This uses the conventional amplitude envelope.
+The portable fade starts at the output frame
+where the cursor reaches the terminal hold. Pinned sfizz can delay a
+finite loop's fade to the following render callback. The loop must follow
+the region's playback direction. Alternating loops remain diagnosed.
 
 `sample_sync_response="portable_grid"` imports and exports `sync_beats`
 and `sync_offset` as exact decimal beats from 0 to 32. A zero period

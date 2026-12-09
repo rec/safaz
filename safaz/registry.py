@@ -528,7 +528,8 @@ def support_table() -> str:
         'eligible finite whole-sample repeats, including a later `no_loop`.',
         '',
         '`sample_end_response="portable_hold"` round-trips a held final frame '
-        'and fast release for eligible conventional one-shots and finite repeats.',
+        'and fast release for eligible conventional one-shots, finite repeats, '
+        'and controller-adjusted loop exits.',
         '',
         '`sample_window_response="portable_onset"` imports and exports '
         'controller-dependent offset and end on note-on regions with a shared '

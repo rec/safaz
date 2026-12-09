@@ -910,6 +910,25 @@ def _region(
             hold,
             'Held sample end differs from the selected SFZ sample_end_response',
         )
+    if (
+        not isinstance(slot, GeneratedSampleSlot)
+        and (window := slot.source_window) is not None
+    ):
+        exit_hold = window.loop_exit_release_time_constant_seconds
+        imported_exit_hold = (
+            FAST_RELEASE_TIME_CONSTANT
+            if hold_sample_end
+            and window.loop_policy == 'capture_containing_loop'
+            and any(o.name == 'ampeg_release' for o in envelopes)
+            else None
+        )
+        if exit_hold != imported_exit_hold:
+            _issue(
+                issues,
+                f'{path}.source_window.loop_exit_release_time_constant_seconds',
+                exit_hold,
+                'Held loop exit differs from the selected SFZ sample_end_response',
+            )
     if slot.trigger != enums.TriggerKind.start:
         lfo_depth_response = 'diagnose'
     filters, filter_routes, generators = _filter_opcodes(

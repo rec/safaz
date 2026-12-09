@@ -137,12 +137,14 @@ starts fast retirement on the next one.
 uFor `89de05d` captures a separate physical terminal frame while keeping the
 authored loop interval. After the traversal leaves the loop, the portable
 Rust cursor starts the terminal hold when it reaches or passes the
-terminal entry. Trace and cursor tests cover terminal frames
-before the captured onset, forward and reverse playback, finite wraps,
-and resume. enge still needs to apply the retirement envelope in both
-offline backends and native live, and safaz still needs to import and
-export these crossed windows. Exact sfizz finite-loop retirement also
-requires the callback schedule.
+terminal entry. safaz imports and exports these windows with
+`portable_onset` and `portable_hold` on conventional amplitude envelopes.
+Both enge offline backends and native live hold the captured sample and
+start fast retirement at that output frame. A release at an exact sustain
+wrap boundary cancels the wrap. The twelve reference cases
+cover both directions and restore snapshots after the terminal hold starts.
+Exact sfizz callback-dependent retirement remains open. The portable
+profile requires a valid terminal sample inside the authored slice.
 
 Alternating loops and whole-sample repetitions with moving bounds remain
 open. The loop-bound controllers `loop_start_onccN` and `loop_end_onccN`
