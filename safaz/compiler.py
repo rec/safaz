@@ -2773,6 +2773,7 @@ def _source_window(
         return sample, None
     reason = None
     reverse = settings.direction == enums.Direction.backward
+    direction = enums.Direction.backward if reverse else enums.Direction.forward
     loop = sample.loop
     if response == 'diagnose':
         reason = 'CC sample bounds require sample_window_response="portable_onset"'
@@ -2782,10 +2783,10 @@ def _source_window(
         reason = 'CC sample bounds require standard 7-bit MIDI controllers'
     elif not ordinary_attack:
         reason = 'CC sample bounds require an ordinary note-on region'
-    elif loop is not None and (reverse or loop.direction != enums.Direction.forward):
-        reason = 'Looped CC sample bounds require forward playback and a forward loop'
     elif reverse and not sfizz_reverse_coordinates:
         reason = 'Reverse CC sample bounds require reverse_coordinates="sfizz_stream"'
+    elif loop is not None and loop.direction != direction:
+        reason = 'Looped CC sample bounds require a directional loop matching playback'
     elif (
         settings.play_count not in (None, 1)
         or settings.repeat_span_frames is not None
@@ -2824,7 +2825,7 @@ def _source_window(
         names = window.offset_depths.keys() | window.end_depths.keys()
         try:
             window.validate_slice(
-                source, {n: controls.ControlDeclaration() for n in names}
+                source, {n: controls.ControlDeclaration() for n in names}, direction
             )
         except ValueError as error:
             if loop is None:

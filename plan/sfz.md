@@ -45,7 +45,7 @@ additional converter or playback support.
 | Buses, sends and effects | `output_response="stereo_pairs"` maps dry output numbers to configured stereo pairs and supports static pan, width and position within a pair. Pinned sfizz folds the tested pairs in a stereo client. The portable profile reports a missing pair at the authored opcode. Mono regions support live pan. Stereo regions support independent input balance, width and output position driven by CCs, numbered LFOs and fixed linear envelopes on the selected pair. Pinned fixtures verify the selected pair, and enge verifies the portable ramp and snapshot replay offline and in native live playback. Pinned identity and gain fixtures verify isolated pairs and independent direct and return gains offline and in native live playback. Two overlapping voices contribute their post-pan sends to one bus, where a dB gain stage scales the sum before both returns. `output_response="sfizz_static_buses"` imports and exports parallel FX1 through FX256 buses with independent returns and one shared dry gain per stereo pair. Each bus supports an ordered chain of static gain and width stages, verified in pinned sfizz, both enge offline engines, and native live. enge verifies shared state and tap-delay tails through offline and native live snapshots. Other SFZ processors, routing between buses, dynamic controls, and native live post-effect taps remain open. |
 | Generated sources and waveguides | `generated_source_response="sfizz_fixed_phase"` imports and exports fixed-phase sine and silence as mono slots, including mixed file and generated scores. Both enge offline backends and native live verify pitch, phase across snapshot restore, ordinary release, and a silence-triggered choke. enge also verifies generated post-pan effect sends. Pinned sfizz renders the qualified re-export identically. Other waveform families, unison and waveguides remain open. |
 | Vendor directives and opcodes | Quoted local includes resolve against the main SFZ directory. The `sfizz_inline` profile qualifies one-word definitions, directives after a space or tab following an opcode, and chained directives on one line. Definitions apply in token order through nested includes. A hash attached to an opcode value stays in the value. Include paths, sample values and compound opcode names use the shortest defined macro prefix. Additional vendor directives and opcodes still need compatibility coverage. |
-| Player-dependent sample units | The `sfizz_stream` reverse profile reflects offsets and explicit loop coordinates, ignores embedded reverse loops, and matches pinned sfizz onsets and settled values across frame-zero loops at 24 and 48 kHz source rates. The `portable_onset` sample-window profile imports and exports `offset_ccN` and `end_ccN` for directional, unlooped note-on regions. Held CC changes apply only to later starts. An empty adjusted window applies its chokes without starting a voice. Forward indefinite continuous loops retain end-only CC depths and use the authored loop through release. Both enge offline backends and native live verify the retained loop through release. Captured bounds on forward loops preserve the complete authored loop. Transient sfizz empty-voice allocation and bounds that cut into the loop remain open. |
+| Player-dependent sample units | The `sfizz_stream` reverse profile reflects offsets and explicit loop coordinates, ignores embedded reverse loops, and matches pinned sfizz onsets and settled values across frame-zero loops at 24 and 48 kHz source rates. The `portable_onset` sample-window profile imports and exports `offset_ccN` and `end_ccN` for directional, unlooped note-on regions. Held CC changes apply only to later starts. An empty adjusted window applies its chokes without starting a voice. Directional indefinite continuous loops retain end-only CC depths and use the authored loop through release. Both enge offline backends and native live verify the retained loop through release. Captured bounds on directional loops preserve the complete authored loop. Transient sfizz empty-voice allocation and bounds that cut into the loop remain open. |
 
 The fixed beat LFO profile also supports linear amplitude on the signed
 wave 0 triangle and unipolar pulse waves. Pinned sfizz renders the
@@ -114,19 +114,22 @@ empty-window choke at the event tick. The portable policy leaves the
 incoming region out of voice pools. Exact sfizz parity still needs tests for
 temporary polyphony and release-layer eligibility.
 
-The `portable_onset` profile also captures offset and end CCs on forward
+The `portable_onset` profile also captures offset and end CCs on directional
 sustain and finite loops when the full controller range leaves the loop
 inside the window. It retains the wrap count and caps the tail at the
-captured end after release or the last wrap. The same containment rule
-allows offset CCs on indefinite forward continuous loops. End-only
-depths on those loops retain the earlier behavior. Pinned sfizz and all
+captured end after release or the last wrap. Reverse regions use
+`sfizz_stream` to reflect bounds in playback order. The same containment
+rule allows offset CCs on indefinite continuous loops. End-only depths on
+those loops retain the authored loop in both directions. Pinned sfizz and all
 three enge playback paths reproduce their respective fixed-bound renders
 with the captured sustain and finite loops. Both offline backends and
 native live replay from a snapshot between wraps. Windows that can cut
 into the loop still need separate rules for wrapped playback and the
-tail after exit. Reverse and alternating loops, whole-sample repetitions
+tail after exit. Alternating loops, whole-sample repetitions
 with moving bounds, and exact sfizz callback-dependent retirement remain
-open.
+open. The loop-bound controllers `loop_start_onccN` and `loop_end_onccN` also
+remain open. Pinned sfizz refreshes their endpoints and pre-entry fade
+geometry during each render callback, including on held notes.
 
 ### Remaining playback and conversion contracts
 

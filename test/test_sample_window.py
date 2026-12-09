@@ -131,11 +131,17 @@ def test_source_window_round_trips_when_one_onset_can_be_empty(
     assert roundtrip.instrument.body == document.body
 
 
-def test_end_controller_round_trips_without_narrowing_a_continuous_loop() -> None:
+@pytest.mark.parametrize('reverse', [False, True])
+def test_end_controller_round_trips_without_narrowing_a_continuous_loop(
+    reverse: bool,
+) -> None:
+    direction_opcode = 'direction=reverse ' if reverse else ''
     compiled = _compile(
         '<region> sample=a.wav key=60 pitch_keytrack=0 loop_mode=loop_continuous '
+        f'{direction_opcode}'
         'offset=128 loop_start=768 loop_end=1279 end=2047 '
-        'end_cc21=-1024 end_oncc21=-1984'
+        'end_cc21=-1024 end_oncc21=-1984',
+        reverse='sfizz_stream',
     )
     assert compiled.complete and compiled.instrument and compiled.binding, (
         compiled.unimplemented
@@ -146,9 +152,13 @@ def test_end_controller_round_trips_without_narrowing_a_continuous_loop() -> Non
         end_depths={'cc-21': -1984}, loop_policy='preserve_continuous'
     )
     (sample,) = document.body.slices
-    assert (sample.start_frame, sample.end_frame) == (128, 2048)
+    assert (sample.start_frame, sample.end_frame) == (
+        (45952, 47872) if reverse else (128, 2048)
+    )
     assert sample.loop is not None
-    assert (sample.loop.start_frame, sample.loop.end_frame) == (768, 1280)
+    assert (sample.loop.start_frame, sample.loop.end_frame) == (
+        (46720, 47232) if reverse else (768, 1280)
+    )
     actions = prepare(
         document.body,
         [
@@ -164,19 +174,20 @@ def test_end_controller_round_trips_without_narrowing_a_continuous_loop() -> Non
         seed=0,
     ).actions
     (action,) = (a for a in actions if isinstance(a, VoiceStart))
-    assert action.start_frame == 128
+    assert action.start_frame == sample.start_frame
     assert 'window' not in action.model_dump()
 
     exported = write(
         document,
         midi_binding=compiled.binding,
         sample_window_response='portable_onset',
+        reverse_coordinates='sfizz_stream',
     )
     assert exported.complete, exported.unimplemented
     assert 'offset=128\n' in exported.contents
     assert 'end_oncc21=-1984\n' in exported.contents
     assert 'offset_oncc' not in exported.contents
-    restored = _compile(exported.contents)
+    restored = _compile(exported.contents, reverse='sfizz_stream')
     assert restored.complete and restored.instrument, restored.unimplemented
     assert restored.instrument.body == document.body
 
@@ -185,11 +196,16 @@ def test_end_controller_round_trips_without_narrowing_a_continuous_loop() -> Non
     'loop_mode',
     ['loop_sustain', 'loop_continuous loop_count=2', 'loop_continuous'],
 )
-def test_source_window_round_trips_with_forward_loop(loop_mode: str) -> None:
+@pytest.mark.parametrize('reverse', [False, True])
+def test_source_window_round_trips_with_directional_loop(
+    loop_mode: str, reverse: bool
+) -> None:
+    direction_opcode = 'direction=reverse ' if reverse else ''
     compiled = _compile(
-        '<region> sample=a.wav key=60 pitch_keytrack=0 '
+        f'<region> sample=a.wav key=60 pitch_keytrack=0 {direction_opcode}'
         f'loop_mode={loop_mode} loop_start=768 loop_end=1279 '
-        'offset=128 offset_oncc21=640 end=2047 end_oncc21=-768'
+        'offset=128 offset_oncc21=640 end=2047 end_oncc21=-768',
+        reverse='sfizz_stream',
     )
     assert compiled.complete and compiled.instrument and compiled.binding, (
         compiled.unimplemented
@@ -217,14 +233,16 @@ def test_source_window_round_trips_with_forward_loop(loop_mode: str) -> None:
         seed=0,
     ).actions
     (action,) = (a for a in actions if isinstance(a, VoiceStart))
-    assert action.window == SourceWindow(start_frame=768, end_frame=1280)
+    start, end = (46720, 47232) if reverse else (768, 1280)
+    assert action.window == SourceWindow(start_frame=start, end_frame=end)
     exported = write(
         document,
         midi_binding=compiled.binding,
         sample_window_response='portable_onset',
+        reverse_coordinates='sfizz_stream',
     )
     assert exported.complete, exported.unimplemented
-    restored = _compile(exported.contents)
+    restored = _compile(exported.contents, reverse='sfizz_stream')
     assert restored.complete and restored.instrument, restored.unimplemented
     assert restored.instrument.body == document.body
 
@@ -280,13 +298,13 @@ def test_source_window_export_diagnoses_nominal_offset_beyond_asset() -> None:
             'loop_mode=loop_continuous loop_start=50 loop_end=150 '
             'loop_type=backward end_oncc1=-300',
             'end_oncc1',
-            'forward playback and a forward loop',
+            'directional loop matching playback',
         ),
         (
             'direction=reverse loop_mode=loop_continuous loop_start=50 '
             'loop_end=150 end_oncc1=-300',
             'end_oncc1',
-            'forward playback and a forward loop',
+            'sfizz_stream',
         ),
         ('direction=reverse offset_cc1=5', 'offset_cc1', 'sfizz_stream'),
         ('count=2 offset_cc1=5', 'offset_cc1', 'no repeats'),

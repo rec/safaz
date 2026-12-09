@@ -135,10 +135,12 @@ def _render_portable_choke(
         pytest.param(128, -1984, True, id='end-before-offset-through-release'),
     ],
 )
+@pytest.mark.parametrize('direction', ['forward', 'reverse'])
 def test_controller_sample_end_keeps_the_authored_continuous_loop(
     initial_offset: int,
     end_depth: int,
     release: bool,
+    direction: str,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -152,12 +154,14 @@ def test_controller_sample_end_keeps_the_authored_continuous_loop(
     source[:768] = (0.125, 0)
     source[768:1024] = (0, 0.125)
     source[1024:1280] = (0.25, 0.125)
+    if direction == 'reverse':
+        source = source[::-1].copy()
     soundfile.write(folder / 'sample.wav', source, rate, subtype='PCM_16')
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
         '<control> set_cc7=127\n'
         '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
-        'loop_mode=loop_continuous loop_start=768 loop_end=1279 '
+        f'direction={direction} loop_mode=loop_continuous loop_start=768 loop_end=1279 '
         f'offset={initial_offset} end=2047 end_oncc21={end_depth} ampeg_release=0.1\n'
     )
     events = '256 n 60 127\n' + ('2304 f 60 0\n' if release else '')
@@ -197,6 +201,7 @@ def _verify_portable_continuous_loop(
     imported = read(
         sfz,
         sample_window_response='portable_onset',
+        reverse_coordinates='sfizz_stream',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -279,8 +284,10 @@ def _verify_portable_continuous_loop(
         pytest.param('loop_mode=loop_continuous loop_count=2', id='finite'),
     ],
 )
+@pytest.mark.parametrize('direction', ['forward', 'reverse'])
 def test_controller_window_preserves_loop_and_matches_fixed_bounds(
     loop: str,
+    direction: str,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -295,11 +302,13 @@ def test_controller_window_preserves_loop_and_matches_fixed_bounds(
     source[768:1024] = (0, 0.25)
     source[1024:1280] = (0.25, 0)
     source[1664:] = (-0.25, -0.25)
+    if direction == 'reverse':
+        source = source[::-1].copy()
     soundfile.write(folder / 'sample.wav', source, rate, subtype='PCM_16')
     region = (
         '<control> set_cc7=127\n'
         '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
-        f'{loop} loop_start=768 loop_end=1279 ampeg_release=0.1 '
+        f'direction={direction} {loop} loop_start=768 loop_end=1279 ampeg_release=0.1 '
     )
     controlled = folder / 'controlled.sfz'
     controlled.write_text(
@@ -331,6 +340,7 @@ def _render_loop_windows(
     imported = read(
         sfz,
         sample_window_response='portable_onset',
+        reverse_coordinates='sfizz_stream',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',

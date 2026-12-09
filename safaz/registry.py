@@ -532,9 +532,9 @@ def support_table() -> str:
         '',
         '`sample_window_response="portable_onset"` imports and exports '
         'controller-dependent offset and end on note-on regions with a shared '
-        'MIDI binding. Unlooped backward traversal uses `sfizz_stream`. Empty '
+        'MIDI binding. Backward traversal uses `sfizz_stream`. Empty '
         'unlooped windows apply their choke rules without starting a voice. '
-        'Forward windows can capture both bounds around a complete authored loop. '
+        'Directional windows can capture both bounds around a complete authored loop. '
         'End-only depths preserve eligible indefinite continuous loops.',
         '',
         '`sample_sync_response="portable_grid"` round-trips `sync_beats` and '
