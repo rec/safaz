@@ -77,7 +77,7 @@ the last pass. The profile requires a fixed source offset and at least three
 source frames. Backward repeats require `reverse_coordinates="sfizz_stream"`.
 The cursor supports advances of at most one repeat span per output tick.
 
-`sample_window_response="portable_onset"` captures unlooped `offset_onccN` and
+`sample_window_response="portable_onset"` captures eligible `offset_onccN` and
 `end_onccN` at note-on. It also reads the `offset_ccN` and `end_ccN`
 spellings. The profile uses a shared MIDI binding for standard 7-bit
 controllers. It truncates each normalized depth contribution toward zero
@@ -85,12 +85,12 @@ in playback-order source frames. Offset clamps at the start of the
 playback stream, and end clamps at the static slice cap. Held CC changes
 apply to later starts. The portable calculation uses double precision.
 
-The profile requires a note-on region with no repeats, end processing, or
+The profile requires a note-on region with no whole-sample repeats, end processing, or
 random offset. Unlooped reverse playback requires
 `reverse_coordinates="sfizz_stream"`. Export uses the same profile and
 writes `offset_onccN` and `end_onccN`.
 
-When the bounds can produce an empty interval, safaz selects uFor's
+When unlooped bounds can produce an empty interval, safaz selects uFor's
 `choke_only` policy. An empty note still applies its outgoing choke rules
 on the MIDI tick, including with an authored delay. It starts no renderer
 and uses no voice capacity. Pinned sfizz still allocates the incoming voice
@@ -102,8 +102,11 @@ profile retains end CC depths for export and uses the authored loop through
 release. Pinned sfizz keeps that loop even when the effective end precedes
 the initial offset. Both enge offline backends and native live preserve
 traversal through release. A native live fixture verifies snapshot replay.
-Offset CCs, finite loops, sustain loops, and reverse loops still produce a
-diagnostic when combined with controller bounds.
+Forward sustain and finite loops capture both bounds when the controller
+ranges keep the complete authored loop inside the window. The captured
+end caps the tail after release or the last wrap. The same containment rule
+applies to offset CCs on an indefinite forward continuous loop. Reverse
+loops and bounds that can cut into a loop produce a diagnostic.
 
 `sample_sync_response="portable_grid"` imports and exports `sync_beats`
 and `sync_offset` as exact decimal beats from 0 to 32. A zero period

@@ -272,6 +272,126 @@ def _verify_portable_continuous_loop(
             )
 
 
+@pytest.mark.parametrize(
+    'loop',
+    [
+        pytest.param('loop_mode=loop_sustain', id='sustain'),
+        pytest.param('loop_mode=loop_continuous loop_count=2', id='finite'),
+    ],
+)
+def test_controller_window_preserves_loop_and_matches_fixed_bounds(
+    loop: str,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Controller-dependent bounds require the pinned sfizz probe')
+    folder = reference_paths[3] / f'contained-loop-window-{request.node.callspec.id}'
+    folder.mkdir()
+    rate = harness.RATE
+    source = np.tile([0.125, -0.25], (rate, 1))
+    source[:384] = (-0.25, 0)
+    source[768:1024] = (0, 0.25)
+    source[1024:1280] = (0.25, 0)
+    source[1664:] = (-0.25, -0.25)
+    soundfile.write(folder / 'sample.wav', source, rate, subtype='PCM_16')
+    region = (
+        '<control> set_cc7=127\n'
+        '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
+        f'{loop} loop_start=768 loop_end=1279 ampeg_release=0.1 '
+    )
+    controlled = folder / 'controlled.sfz'
+    controlled.write_text(
+        region + 'offset=128 offset_oncc21=256 end=2047 end_oncc21=-384\n'
+    )
+    fixed = folder / 'fixed.sfz'
+    fixed.write_text(region + 'offset=384 end=1663\n')
+    raw_events = '0 c 21 127\n256 n 60 127\n768 c 21 0\n2304 f 60 0\n'
+    np.testing.assert_array_equal(
+        _render(probe, controlled, raw_events, 'sfizz-controlled'),
+        _render(probe, fixed, raw_events, 'sfizz-fixed'),
+    )
+
+    audio = _render_loop_windows(controlled, source, check_snapshot=True)
+    expected = _render_loop_windows(fixed, source, check_snapshot=False)
+    for engine, output in audio.items():
+        np.testing.assert_array_equal(output, expected[engine])
+        np.testing.assert_allclose(output, audio['numpy'], atol=1e-12, rtol=0)
+        assert np.all(
+            output[500:532, 0] > 0
+        )  # Captured offset skips the negative prefix.
+        assert np.any(output[1350:1450, 1] > 0)  # Wrapped loop reaches the same marker.
+        assert not np.any(output[3500:3600])  # Playback ends at the captured bound.
+
+
+def _render_loop_windows(
+    sfz: Path, source: np.ndarray, *, check_snapshot: bool
+) -> dict[str, np.ndarray]:
+    imported = read(
+        sfz,
+        sample_window_response='portable_onset',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert imported.complete and imported.instrument and imported.binding, (
+        imported.unimplemented
+    )
+    score = imported.instrument
+    prepared = sample_instrument.prepare(score, {score.assets[0].name: source})
+    converter = MidiConverter(source='keys', binding=imported.binding, instrument=score)
+    events = [
+        e
+        for t, m in (
+            (0, ControlChange(channel=1, controller=21, value=127)),
+            (256, NoteOn(channel=1, note=60, velocity=127)),
+            (768, ControlChange(channel=1, controller=21, value=0)),
+            (2304, NoteOff(channel=1, note=60, velocity=0)),
+        )
+        for e in converter.feed(m, tick=t, ordinal=0)
+    ]
+    actions = sample_instrument.prepare_trace(prepared, events, seed=0).actions
+    live = NativeLiveEngine(
+        {'sampler': sample_instrument.PersistentSampler(prepared, voices=1)},
+        harness.RATE,
+    )
+    split = 1536
+    audio = np.empty((harness.RATE, 2))
+    before = [a for a in actions if a.tick < split]
+    after = [a for a in actions if a.tick >= split]
+    live.advance_into({'sampler': before}, [], 0, split, audio[:split])
+    snapshot = live.snapshot()
+    live.advance_into({'sampler': after}, [], split, harness.RATE, audio[split:])
+    if check_snapshot:
+        live.restore(snapshot)
+        replay = np.empty_like(audio[split:])
+        live.advance_into({'sampler': after}, [], split, harness.RATE, replay)
+        np.testing.assert_array_equal(replay, audio[split:])
+    outputs = {'native-live': audio}
+    for backend in ('numpy', 'native'):
+        offline = sample_instrument.OfflineSampler(prepared, backend)
+        first = offline.advance(before, 0, split)
+        snapshot = offline.snapshot()
+        second = offline.advance(after, split, harness.RATE)
+        if check_snapshot:
+            offline.restore(snapshot)
+            np.testing.assert_array_equal(
+                offline.advance(after, split, harness.RATE), second
+            )
+        outputs[backend] = np.concatenate((first, second))
+    for name, output in outputs.items():
+        soundfile.write(
+            sfz.with_name(f'{sfz.stem}-{name}.wav'),
+            output,
+            harness.RATE,
+            subtype='FLOAT',
+        )
+    return outputs
+
+
 def _render(probe: str, sfz: Path, event_text: str, name: str) -> np.ndarray:
     events = sfz.with_name(f'{name}.txt')
     events.write_text(event_text)

@@ -181,6 +181,54 @@ def test_end_controller_round_trips_without_narrowing_a_continuous_loop() -> Non
     assert restored.instrument.body == document.body
 
 
+@pytest.mark.parametrize(
+    'loop_mode',
+    ['loop_sustain', 'loop_continuous loop_count=2', 'loop_continuous'],
+)
+def test_source_window_round_trips_with_forward_loop(loop_mode: str) -> None:
+    compiled = _compile(
+        '<region> sample=a.wav key=60 pitch_keytrack=0 '
+        f'loop_mode={loop_mode} loop_start=768 loop_end=1279 '
+        'offset=128 offset_oncc21=640 end=2047 end_oncc21=-768'
+    )
+    assert compiled.complete and compiled.instrument and compiled.binding, (
+        compiled.unimplemented
+    )
+    document = compiled.instrument
+    (slot,) = document.body.slots
+    assert slot.source_window == SourceWindowControls(
+        offset_frames=128,
+        offset_depths={'cc-21': 640},
+        end_depths={'cc-21': -768},
+        loop_policy='capture_containing_loop',
+    )
+    actions = prepare(
+        document.body,
+        [
+            Trigger(
+                tick=0,
+                ordinal=0,
+                part='main',
+                trigger_id='note',
+                key=60,
+                controls={'cc-21': 1},
+            )
+        ],
+        seed=0,
+    ).actions
+    (action,) = (a for a in actions if isinstance(a, VoiceStart))
+    assert action.window == SourceWindow(start_frame=768, end_frame=1280)
+    exported = write(
+        document,
+        midi_binding=compiled.binding,
+        sample_window_response='portable_onset',
+    )
+    assert exported.complete, exported.unimplemented
+    restored = _compile(exported.contents)
+    assert restored.complete and restored.instrument, restored.unimplemented
+    assert restored.instrument.body == document.body
+
+
 def test_source_window_export_diagnoses_nominal_offset_beyond_asset() -> None:
     compiled = _compile(
         '<region> sample=a.wav loop_mode=no_loop offset=100 end=511 offset_cc21=500'
@@ -213,32 +261,32 @@ def test_source_window_export_diagnoses_nominal_offset_beyond_asset() -> None:
     [
         ('offset=1 end=0 end_cc1=-1', 'end_cc1', 'reserves end=0'),
         (
-            'loop_mode=loop_sustain loop_start=50 loop_end=150 end_oncc1=-300',
+            'loop_mode=loop_sustain loop_start=50 loop_end=150 end=200 end_oncc1=-300',
             'end_oncc1',
-            'indefinite forward continuous loop',
+            'exclude part of the loop',
         ),
         (
             'loop_mode=loop_continuous loop_start=50 loop_end=150 '
-            'loop_count=2 end_oncc1=-300',
+            'loop_count=2 end=200 end_oncc1=-300',
             'end_oncc1',
-            'indefinite forward continuous loop',
+            'exclude part of the loop',
         ),
         (
-            'loop_mode=loop_continuous loop_start=50 loop_end=150 offset_oncc1=2',
+            'loop_mode=loop_continuous loop_start=50 loop_end=150 offset_oncc1=51',
             'offset_oncc1',
-            'end-only depths',
+            'exclude part of the loop',
         ),
         (
             'loop_mode=loop_continuous loop_start=50 loop_end=150 '
             'loop_type=backward end_oncc1=-300',
             'end_oncc1',
-            'indefinite forward continuous loop',
+            'forward playback and a forward loop',
         ),
         (
             'direction=reverse loop_mode=loop_continuous loop_start=50 '
             'loop_end=150 end_oncc1=-300',
             'end_oncc1',
-            'indefinite forward continuous loop',
+            'forward playback and a forward loop',
         ),
         ('direction=reverse offset_cc1=5', 'offset_cc1', 'sfizz_stream'),
         ('count=2 offset_cc1=5', 'offset_cc1', 'no repeats'),

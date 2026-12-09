@@ -2773,6 +2773,7 @@ def _source_window(
         return sample, None
     reason = None
     reverse = settings.direction == enums.Direction.backward
+    loop = sample.loop
     if response == 'diagnose':
         reason = 'CC sample bounds require sample_window_response="portable_onset"'
     elif not midi_available:
@@ -2781,17 +2782,8 @@ def _source_window(
         reason = 'CC sample bounds require standard 7-bit MIDI controllers'
     elif not ordinary_attack:
         reason = 'CC sample bounds require an ordinary note-on region'
-    elif (loop := sample.loop) is not None and (
-        reverse
-        or loop.direction != enums.Direction.forward
-        or loop.mode != enums.LoopMode.through_release
-        or loop.repeat_count is not None
-        or any(bound == 'offset' for bound, _ in declarations)
-    ):
-        reason = (
-            'Looped CC sample bounds require end-only depths and an indefinite '
-            'forward continuous loop'
-        )
+    elif loop is not None and (reverse or loop.direction != enums.Direction.forward):
+        reason = 'Looped CC sample bounds require forward playback and a forward loop'
     elif reverse and not sfizz_reverse_coordinates:
         reason = 'Reverse CC sample bounds require reverse_coordinates="sfizz_stream"'
     elif (
@@ -2811,7 +2803,12 @@ def _source_window(
             depths[bound][control] = _integer(
                 declaration.value, declaration.opcode, minimum=-(2**53), maximum=2**53
             )
-        if sample.loop is not None:
+        if (
+            loop is not None
+            and loop.mode == enums.LoopMode.through_release
+            and loop.repeat_count is None
+            and not depths['offset']
+        ):
             return sample, SourceWindowControls(
                 end_depths=depths['end'], loop_policy='preserve_continuous'
             )
@@ -2819,6 +2816,7 @@ def _source_window(
             offset_frames=_integer(values.get('offset', '0'), 'offset', minimum=0),
             offset_depths=depths['offset'],
             end_depths=depths['end'],
+            loop_policy='capture_containing_loop' if loop is not None else 'unlooped',
         )
         source = sample.model_copy(
             update={'end_frame': frames} if reverse else {'start_frame': 0}
@@ -2828,11 +2826,14 @@ def _source_window(
             window.validate_slice(
                 source, {n: controls.ControlDeclaration() for n in names}
             )
-        except ValueError:
-            # Every referenced control has a declaration here. The conservative
-            # nonempty-window check is the remaining validation for these bounds.
-            window = window.model_copy(update={'empty_policy': 'choke_only'})
-        return source, window
+        except ValueError as error:
+            if loop is None:
+                # All referenced controls were declared above. Only an empty
+                # onset interval can fail validation for this unlooped slice.
+                return source, window.model_copy(update={'empty_policy': 'choke_only'})
+            reason = str(error)
+        else:
+            return source, window
     for declaration in declarations.values():
         _add_unimplemented(issues, declaration, reason)
     return sample, None
