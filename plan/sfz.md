@@ -394,8 +394,19 @@ without a terminal hold remain open.
   zero-base oscillator, and simultaneous volume depth modulation with the
   same curve, normalized step, and smoothing. The re-export renders
   identically in pinned sfizz, and both enge offline paths and native live
-  match. Other numbered LFO depth destinations and flexible-envelope
-  destinations still need individual audio qualification. An authored zero
+  match. Separate moving fixtures qualify shared CC130 pitch, signed
+  amplitude, mono pan, stereo balance, output position, and stereo width for
+  numbered LFOs and flexible envelopes. Pressure on a second held key leaves
+  the render unchanged until the first requesting key sends pressure. Static
+  wave and held-envelope fixtures qualify cutoff and resonance on both filters
+  and EQ frequency, gain, and bandwidth in the first band. The filter and EQ
+  comparisons align the source phase after sfizz's one held frame and use
+  settled windows. Canonical re-export matches the pinned player, both enge
+  offline backends and native live agree, and all three replay snapshots across
+  the change. The moving flexible amplitude envelope differs by up to
+  `4.52e-5` sample units in this fixture. Moving filter and EQ coefficient
+  transients and additional EQ bands lack equivalent pressure fixtures.
+  An authored zero
   callback amount can still select the shared CC130 key. The pinned
   zero-amount fixture verifies direct volume, numbered LFO rate and volume
   depth, and flexible-envelope volume depth. All three enge playback paths

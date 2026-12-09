@@ -429,6 +429,189 @@ def test_numbered_lfo_rate_uses_the_first_requesting_key(
         np.testing.assert_allclose(actual[:4096], audio[:4096], rtol=0, atol=3e-6)
 
 
+@pytest.mark.parametrize('generator', ['lfo1', 'eg1'])
+@pytest.mark.parametrize(
+    ('target', 'channels', 'base', 'depth', 'tolerance'),
+    [
+        pytest.param('pitch', 1, -75, 150, harness.PCM_ERROR, id='pitch'),
+        pytest.param('amplitude', 1, 50, 100, 3e-6, id='signed-amplitude'),
+        pytest.param('pan', 1, -30, 60, 5e-4, id='mono-pan'),
+        pytest.param('pan', 2, -30, 60, 5e-4, id='stereo-balance'),
+        pytest.param('position', 2, -30, 60, 5e-4, id='output-position'),
+        pytest.param('width', 2, -30, 60, 5e-4, id='stereo-width'),
+    ],
+)
+def test_generator_depth_uses_the_first_requesting_key(
+    generator: str,
+    target: str,
+    channels: int,
+    base: int,
+    depth: int,
+    tolerance: float,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Generator depth qualification requires the pinned sfizz probe')
+    folder = reference_paths[3] / f'{generator}-depth-poly-pressure-{target}-{channels}'
+    folder.mkdir()
+    rate = harness.RATE
+    sample = np.full((rate, channels), 1 / 8)
+    if target == 'pitch':
+        sample[:, 0] += np.minimum(np.arange(rate), 8192) / 32768
+    if channels == 2:
+        sample[:, 1] = 1 / 16
+    soundfile.write(folder / 'sample.wav', sample, rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    shape = (
+        'lfo1_wave=0 lfo1_freq=12'
+        if generator == 'lfo1'
+        else 'eg1_time0=0 eg1_level0=0 eg1_time1=.025 eg1_level1=1 '
+        'eg1_time2=.05 eg1_level2=-1 eg1_sustain=2 eg1_time3=.02 eg1_level3=0'
+    )
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<global> sample=sample.wav pitch_keytrack=0 amp_veltrack=0 '
+        f'{shape} {generator}_{target}={base} '
+        f'{generator}_{target}_oncc130={depth} {generator}_{target}_smoothcc130=2\n'
+        '<region> key=60\n'
+        '<region> key=61\n'
+    )
+    notes = [(256, 'n', 60, 127), (320, 'n', 61, 127)]
+    timeline = [
+        *notes,
+        (700, 'k', 61, 127),
+        (1300, 'k', 60, 127),
+        (2400, 'k', 60, 0),
+    ]
+    events = folder / 'events.txt'
+    events.write_text(''.join(f'{t} {m} {k} {v}\n' for t, m, k, v in timeline))
+    audio = _probe_callback_pressure(
+        sfz, events, folder / 'reference.f32', probe, 256, preload=True
+    )
+    neutral = folder / 'no-pressure.txt'
+    neutral.write_text(''.join(f'{t} {m} {k} {v}\n' for t, m, k, v in notes))
+    baseline = _probe_callback_pressure(
+        sfz, neutral, folder / 'no-pressure.f32', probe, 256, preload=True
+    )
+    np.testing.assert_array_equal(audio[:1280], baseline[:1280])
+    # Keep the tighter LFO amplitude bound and allow the small moving-envelope residual.
+    limit = (
+        harness.PCM_ERROR if generator == 'eg1' and target == 'amplitude' else tolerance
+    )
+    assert np.max(np.abs(audio[1536:2304] - baseline[1536:2304])) > 8 * limit
+    rendered = _render_callback_pressure(
+        sfz,
+        events,
+        timeline,
+        probe,
+        audio,
+        lfo_depth_response='portable_step',
+        flex_envelope_response='sfizz_callback',
+        replay_from=1280,
+        preload=True,
+    )
+    for actual in rendered:
+        np.testing.assert_allclose(actual[:4096], audio[:4096], rtol=0, atol=limit)
+    for actual in rendered[1:]:
+        np.testing.assert_allclose(
+            actual[:4096], rendered[0][:4096], rtol=0, atol=harness.FLOAT_ERROR
+        )
+
+
+@pytest.mark.parametrize('generator', ['lfo1', 'eg1'])
+@pytest.mark.parametrize(
+    ('target', 'settings', 'depth'),
+    [
+        ('cutoff', 'fil_type=lpf_2p cutoff=2000', 1200),
+        ('cutoff2', 'fil_type=lpf_2p cutoff=4500 fil2_type=lpf_2p cutoff2=2200', 1200),
+        ('resonance', 'fil_type=lpf_2p cutoff=2000 resonance=12', 6),
+        (
+            'resonance2',
+            'fil_type=lpf_2p cutoff=4500 fil2_type=lpf_2p cutoff2=2200 resonance2=12',
+            6,
+        ),
+        ('eq1freq', 'eq1_freq=2200 eq1_gain=8 eq1_bw=0.5', 1200),
+        ('eq1gain', 'eq1_freq=2200 eq1_gain=8 eq1_bw=0.5', 6),
+        ('eq1bw', 'eq1_freq=1600 eq1_gain=8 eq1_bw=1', 0.5),
+    ],
+)
+def test_filter_and_eq_depth_share_callback_key_pressure(
+    generator: str,
+    target: str,
+    settings: str,
+    depth: float,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Filter and EQ depth qualification requires the pinned sfizz probe')
+    folder = reference_paths[3] / f'{generator}-depth-poly-pressure-{target}'
+    folder.mkdir()
+    rate = harness.RATE
+    sample = np.sin(2 * np.pi * 2000 * np.arange(rate) / rate) / 16
+    soundfile.write(folder / 'sample.wav', sample, rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    shape = (
+        'lfo1_wave=6 lfo1_freq=0'
+        if generator == 'lfo1'
+        else 'eg1_time0=0 eg1_level0=-1 eg1_time1=.01 eg1_level1=-1 '
+        'eg1_sustain=1 eg1_time2=.01 eg1_level2=0'
+    )
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<global> sample=sample.wav pitch_keytrack=0 amp_veltrack=0 '
+        f'{settings} {shape} {generator}_{target}_oncc130={depth}\n'
+        '<region> key=60 pan=-100\n'
+        '<region> key=61 pan=100\n'
+    )
+    timeline = [
+        (512, 'n', 60, 127),
+        (512, 'n', 61, 127),
+        (1028, 'k', 61, 127),
+        (2052, 'k', 60, 127),
+        (4100, 'k', 60, 0),
+    ]
+    events = folder / 'events.txt'
+    events.write_text(''.join(f'{t} {m} {k} {v}\n' for t, m, k, v in timeline))
+    audio = _probe_callback_pressure(
+        sfz, events, folder / 'reference.f32', probe, 256, preload=True
+    )
+    np.testing.assert_array_equal(audio[:6000, 0], audio[:6000, 1])
+    # Offset windows by multiples of the source period (24 frames) when
+    # comparing samples, so their differences reflect only the filter.
+    before, held, restored = slice(1344, 1728), slice(3072, 3456), slice(4800, 5184)
+    assert np.max(np.abs(audio[held] - audio[before])) > 8 * harness.PCM_ERROR
+    np.testing.assert_allclose(
+        audio[restored], audio[before], atol=harness.PCM_ERROR, rtol=0
+    )
+    rendered = _render_callback_pressure(
+        sfz,
+        events,
+        timeline,
+        probe,
+        audio,
+        lfo_depth_response='portable_step',
+        flex_envelope_response='sfizz_callback',
+        replay_from=2048,
+        preload=True,
+    )
+    for actual in rendered:
+        for window in (before, held, restored):
+            # sfizz repeats one source frame at the first subsequent callback
+            # of these notes. Use the same source phase in the settled windows.
+            reference = audio[window.start + 1 : window.stop + 1]
+            np.testing.assert_allclose(
+                actual[window], reference, rtol=0, atol=2 * harness.PCM_ERROR
+            )
+    for actual in rendered[1:]:
+        np.testing.assert_allclose(
+            actual[:6000], rendered[0][:6000], rtol=0, atol=harness.FLOAT_ERROR
+        )
+
+
 @pytest.mark.parametrize(
     ('prefix', 'crosses_zero', 'cc'),
     [
@@ -693,8 +876,11 @@ def _render_callback_pressure(
         lfo_depth_response=lfo_depth_response,
         amplitude_lfo_response='sfizz_waveforms',
         pitch_lfo_response='sfizz_waveforms',
+        pan_lfo_response='sfizz_waveforms',
         filter_lfo_response='sfizz_waveforms',
         filter_response='sfizz_rbj',
+        eq_lfo_response='sfizz_waveforms',
+        eq_response='sfizz_rbj',
         pitch_cc_response='portable_ramp',
         volume_cc_response='portable_ramp',
         amplitude_cc_response='portable_ramp',
