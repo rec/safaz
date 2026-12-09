@@ -171,11 +171,14 @@ uFor `dc67118` declares callback loop controls and resolves physical bounds
 and fade geometry in Python and Rust. The Rust cursor installs those
 bounds without resetting its position. Shared tests cover binary32
 rounding, clamping, a one-frame loop, and reopening after snapshot
-restore in both directions. enge still needs to pass each callback's
-final part controls to held voices and new starts, preserve the resolved
-geometry across partial callbacks and snapshots, and qualify the audio
-on all playback paths. safaz still diagnoses these opcodes pending that
-integration.
+restore in both directions. enge `d2f8181` applies the final part controls
+in both offline backends using a declared callback end and its complete
+action batch. The render tests verify collapse and reopening, clipped
+pre-entry fades, loops before the authored onset, carried values after a
+callback without CC changes, and sample-exact replay after an
+in-progress callback is restored. Native live scheduling, SFZ import
+and export, and direct moving-waveform comparison against pinned sfizz
+remain open.
 [Live loop-point reference](../reference_test/test_sample_cc_bounds_edges_source.py)
 
 ### Remaining playback and conversion contracts
