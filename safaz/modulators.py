@@ -372,7 +372,8 @@ def numbered_lfos(
             _add_unimplemented(
                 unimplemented,
                 amplitude[0],
-                'Signed SFZ numbered amplitude requires one untimed wave 0 triangle',
+                'Signed SFZ numbered amplitude requires one untimed '
+                'triangle, ramp or saw',
             )
             del depths['amplitude']
         for field in NUMBERED_DEPTH_FIELDS:
@@ -469,7 +470,7 @@ def _fixed_beat_rate(
             _add_unimplemented(
                 unimplemented,
                 wave,
-                'SFZ beat LFO requires a deterministic triangle or pulse wave',
+                'SFZ beat LFO requires an untimed triangle, ramp, saw or pulse',
             )
             return None
     try:
@@ -1215,7 +1216,9 @@ def _numbered_depth_modulation(
             'without delay or fade'
         )
     elif amplitude and not signed_numbered_amplitude(body):
-        reason = 'SFZ numbered amplitude depth requires one untimed wave 0 triangle'
+        reason = (
+            'SFZ numbered amplitude depth requires one untimed triangle, ramp or saw'
+        )
     elif amplitude and any(lo < 0 for lo, _ in ranges):
         reason = 'SFZ numbered amplitude depth requires nonnegative factors'
     elif scale is None:
@@ -2043,7 +2046,7 @@ def signed_numbered_amplitude(body: envelfo.LFO | envelfo.Patch) -> bool:
     return (
         isinstance(body, envelfo.LFO)
         and body.shape == envelfo.Waveform.triangle
-        and body.duty_cycle == Fraction(1, 2)
+        and body.duty_cycle in TRIANGLE_WIDTHS.values()
         and body.center == 0
         and body.depth == 1
         and not (body.delay or body.fade_in)

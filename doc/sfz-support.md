@@ -24,11 +24,11 @@ Numbered `lfoN_pitch` and `lfoN_volume` routes use the same explicit waveform ch
 
 `lfo_depth_response="portable_step"` maps legacy depth CCs and pressure for `amplfo`, `pitchlfo`, and `fillfo` with a single zero-centered wave without delay or fade. It applies additive event-timed dB or cents changes through zero, including a zero base depth. First-filter cutoff keeps the verified bounds.
 The same profile maps independent numbered `lfoN_pitch_onccX`, `lfoN_volume_onccX`, and `lfoN_pan_onccX` depths on a shared zero-centered single wave, including an omitted base and changes crossing zero.
-Plain `lfoN_amplitude_onccX` depths multiply the authored base on an untimed wave 0 triangle. A zero factor or omitted base silences the route.
+Plain `lfoN_amplitude_onccX` depths multiply the authored base on an untimed triangle, ramp or saw. A zero factor or omitted base silences the route.
 Plain `lfoN_resonance_onccX` and `lfoN_resonance2_onccX` add depth independently on both filters within the verified Q range.
 Plain `lfoN_eqXfreq_onccN`, `lfoN_eqXgain_onccN`, and `lfoN_eqXbw_onccN` add independent depths within the verified EQ bounds.
 
-`lfo_beat_response="portable_transport"` maps fixed positive `lfoN_beats` periods for numbered pitch, volume, linear amplitude, pan, filter cutoff, resonance, and EQ frequency, gain and bandwidth on an untimed triangle or pulse wave with the corresponding waveform profiles. A host tempo map supplies playing phase. `lfoN_freq` supplies the per-voice Hz fallback while stopped and defaults to zero.
+`lfo_beat_response="portable_transport"` maps fixed positive `lfoN_beats` periods for numbered pitch, volume, linear amplitude, pan, filter cutoff, resonance, and EQ frequency, gain and bandwidth on an untimed triangle, ramp, saw or pulse with the corresponding waveform profiles. A host tempo map supplies playing phase. `lfoN_freq` supplies the per-voice Hz fallback while stopped and defaults to zero.
 
 Pitch bend requires an explicit MIDI binding and `pitch_bend_response="sfizz_symmetric"`. `bend_up` and `bend_down` map signed cents with center zero; the bottom two MIDI wheel values share the negative endpoint, matching sfizz. Unsmoothed continuous bend (`bend_smooth=0`, `bend_step=1`) is supported. `pitch_bend_response="portable_ramp"` accepts integer `bend_smooth` times in milliseconds using a linear ramp in wheel position. This profile also truncates cents toward zero for `bend_step` above one. Nonordinary triggers and mixed channel ranges remain diagnosed. No bend is added to instruments without explicit bend declarations.
 Export with the MIDI binding preserves the verified bend curve.

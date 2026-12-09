@@ -1175,7 +1175,9 @@ def test_numbered_pitch_and_volume_share_wave_and_round_trip_with_legacy_gain() 
     assert restored.instrument.body.slots[0].modulation == slot.modulation
 
 
-@pytest.mark.parametrize(('wave', 'depth'), [(3, 0), (3, 62.5), (0, 62.5)])
+@pytest.mark.parametrize(
+    ('wave', 'depth'), [(3, 0), (3, 62.5), (0, 62.5), (6, 62.5), (7, 62.5)]
+)
 def test_numbered_linear_amplitude_round_trips_alongside_volume(
     wave: int, depth: float
 ) -> None:
@@ -1186,7 +1188,7 @@ def test_numbered_linear_amplitude_round_trips_alongside_volume(
     )
     assert original.complete and original.instrument is not None
     slot = original.instrument.body.slots[0]
-    signals = (-1.0, -0.5, 0.0, 0.5, 1.0) if wave == 0 else (0.0, 0.5, 1.0)
+    signals = (-1.0, -0.5, 0.0, 0.5, 1.0) if wave in (0, 6, 7) else (0.0, 0.5, 1.0)
     for signal in signals:
         measured = modulation.evaluate(
             slot.modulation, {'numbered-lfo-1': modulation.SourceValue(value=signal)}
@@ -1214,7 +1216,7 @@ def test_composite_bipolar_numbered_amplitude_diagnoses_only_the_signed_gain() -
     issue = result.unimplemented[0]
     assert isinstance(issue.location, SfzLocation)
     assert issue.location.opcode == 'lfo1_amplitude'
-    assert 'one untimed wave 0 triangle' in issue.reason
+    assert 'one untimed triangle, ramp or saw' in issue.reason
 
 
 def test_numbered_cutoff_lfos_round_trip_independent_filters_and_shared_source() -> (

@@ -499,22 +499,23 @@ A numbered LFO can drive pitch and volume from the same oscillator. Export
 writes the oscillator settings once and preserves both destinations.
 
 With the same waveform profiles, numbered `lfoN_amplitude` can multiply
-signed sample gain using one untimed wave-0 triangle. A depth of 50 percent
-scales the centered triangle to −0.5 through +0.5, including during release.
-Export preserves the oscillator and its amplitude depth. Other bipolar
-waveforms and timed or composite bipolar amplitude retain diagnostics.
+signed sample gain using one untimed triangle, ramp, or saw (waves 0, 6,
+and 7). A depth of 50 percent scales the centered signal to −0.5 through
++0.5, including during release. Export preserves the oscillator and its
+amplitude depth. Parabolic, timed, and composite bipolar amplitude retain
+diagnostics.
 
 `lfo_beat_response="portable_transport"` uses fixed positive `lfoN_beats`
 periods for numbered pitch, volume, linear amplitude, pan, stereo width,
 output position, cutoff, resonance, and EQ frequency, gain and bandwidth
-on an untimed triangle or pulse with
+on an untimed triangle, ramp, saw, or pulse with
 the matching waveform profile. A host tempo map supplies
 the playing phase. The voice advances its separate `lfoN_freq` phase while
 transport is stopped and resumes it after subsequent stops. The stopped rate
 defaults to zero. Pass the same predeclared `TempoMap` to enge's offline
 or persistent sampler. Native live playback applies the scheduled play,
 stop, and seek points at their exact frames. Linear amplitude uses signed
-gain on the wave 0 triangle and unipolar gain on pulse waves.
+gain on the triangle, ramp, and saw, and unipolar gain on pulse waves.
 
 With a shared MIDI binding, `lfo_rate_response="portable_step"` imports plain
 `lfoN_freq_onccK`, `amplfo_freq_onccK`, `pitchlfo_freq_onccK`, and
@@ -603,10 +604,10 @@ across snapshot restore.
 `lfoN_amplitude` uses the same amplitude response profiles and takes a depth
 of 0–10,000 percent. Its linear gain is `depth / 100 * signal` and multiplies
 with velocity gain and the dB-based volume LFO. Zero depth silences the region.
-One untimed bipolar wave 0 triangle can produce signed gain. Other supported
-generators require a nonnegative signal.
+One untimed bipolar triangle, ramp, or saw can produce signed gain. Other
+supported generators require a nonnegative signal.
 
-With that triangle and `lfo_depth_response="portable_step"`, plain
+With one of those waveforms and `lfo_depth_response="portable_step"`, plain
 `lfoN_amplitude_onccK` controls multiply the authored depth. Each factor is its
 amount (0–10,000 percent) times the normalized CC value. An omitted base or a
 zero factor silences the route. The portable profile applies each CC change on

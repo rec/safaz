@@ -37,11 +37,29 @@ ONSET, PLAY, SEEK_PLAYING, STOP, SEEK_STOPPED, RESUME = (
 
 @pytest.mark.parametrize(
     'destination',
-    ['volume', 'pan', 'pulse', 'position', 'amplitude', 'amplitude-pulse'],
+    [
+        'volume',
+        'pan',
+        'pulse',
+        'position',
+        'amplitude',
+        'amplitude-pulse',
+        'amplitude-ramp',
+        'amplitude-saw',
+        'volume-parabolic',
+    ],
 )
 def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
     destination: Literal[
-        'volume', 'pan', 'pulse', 'position', 'amplitude', 'amplitude-pulse'
+        'volume',
+        'pan',
+        'pulse',
+        'position',
+        'amplitude',
+        'amplitude-pulse',
+        'amplitude-ramp',
+        'amplitude-saw',
+        'volume-parabolic',
     ],
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
@@ -73,6 +91,9 @@ def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
             'pulse': 'lfo1_wave=3 pan=-100 lfo1_volume=6\n',
             'amplitude': 'lfo1_wave=0 pan=-100 lfo1_amplitude=50\n',
             'amplitude-pulse': 'lfo1_wave=3 pan=-100 lfo1_amplitude=50\n',
+            'amplitude-ramp': 'lfo1_wave=6 pan=-100 lfo1_amplitude=50\n',
+            'amplitude-saw': 'lfo1_wave=7 pan=-100 lfo1_amplitude=50\n',
+            'volume-parabolic': 'lfo1_wave=1 pan=-100 lfo1_volume=6\n',
         }[destination]
     )
     # Every transport event is at the first frame of a probe render block.
@@ -92,8 +113,24 @@ def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
         10 ** (6 / 20) / 2**0.5 if destination == 'position' else 10 ** (3 / 20)
     )
     level = amplitude * compensation * harness.MASTER_GAIN
-    if destination in ('volume', 'pulse', 'amplitude', 'amplitude-pulse'):
-        shape = _seek_triangle(frames)
+    compare = np.ones(len(frames), dtype=bool)
+    if destination in ('volume', 'volume-parabolic', 'pulse') or destination.startswith(
+        'amplitude'
+    ):
+        wave = {'amplitude-ramp': 6, 'amplitude-saw': 7, 'volume-parabolic': 1}.get(
+            destination, 0
+        )
+        shape = _seek_wave(frames, wave)
+        if wave in (6, 7):
+            # The pinned float accumulator can send a wrap a frame later.
+            # Verify the wrap positions separately and compare both slopes.
+            wraps = np.flatnonzero(np.abs(np.diff(shape)) > 1.8)
+            actual_wraps = np.flatnonzero(
+                np.abs(np.diff(audio[frames, 0])) > 0.9 * level
+            )
+            np.testing.assert_allclose(actual_wraps, wraps, rtol=0, atol=2)
+            for wrap in wraps:
+                compare[max(0, wrap - 1) : wrap + 3] = False
         if destination in ('pulse', 'amplitude-pulse'):
             pulse = _seek_pulse(frames)
             threshold = (
@@ -123,7 +160,10 @@ def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
         angle = np.pi * (1 + _seek_triangle(frames) / 2) / 4
         expected = np.column_stack((np.cos(angle), np.sin(angle)))
     np.testing.assert_allclose(
-        audio[frames], expected * level, rtol=0, atol=harness.PCM_ERROR
+        audio[frames[compare]],
+        expected[compare] * level,
+        rtol=0,
+        atol=harness.PCM_ERROR,
     )
     if destination not in ('pulse', 'amplitude-pulse'):
         assert (
@@ -164,8 +204,11 @@ def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
         )
 
 
-@pytest.mark.parametrize('wave', [0, 3], ids=['triangle', 'square'])
-@pytest.mark.parametrize('target', ['pan', 'position', 'width', 'amplitude'])
+@pytest.mark.parametrize(
+    ('wave', 'target'),
+    [(w, t) for w in (0, 3) for t in ('pan', 'position', 'width', 'amplitude')]
+    + [(6, 'amplitude'), (7, 'amplitude')],
+)
 def test_fixed_beat_lfo_shares_seeks_across_pitch_volume_and_spatial_stages(
     reference_output: Path,
     wave: int,
@@ -219,7 +262,7 @@ def test_fixed_beat_lfo_shares_seeks_across_pitch_volume_and_spatial_stages(
 
     end = RESUME + 8192
     frames = np.arange(ONSET, end)
-    shape = _seek_triangle(frames) if wave == 0 else _seek_pulse(frames).astype(float)
+    shape = _seek_wave(frames, wave)
     step = 2 ** (75 * shape / 1200)
     position = np.r_[0, np.cumsum(step[:-1])]
     center_gain = 10 ** (6 / 20) / 2
@@ -460,6 +503,19 @@ def _seek_triangle(frames: np.ndarray) -> np.ndarray:
 
 def _seek_pulse(frames: np.ndarray) -> np.ndarray:
     return _seek_phase_numerator(frames) % harness.RATE < harness.RATE // 2
+
+
+def _seek_wave(frames: np.ndarray, wave: int) -> np.ndarray:
+    if wave == 0:
+        return _seek_triangle(frames)
+    if wave == 3:
+        return _seek_pulse(frames).astype(float)
+    phase = (_seek_phase_numerator(frames) % harness.RATE) / harness.RATE
+    if wave == 1:
+        centered = 2 * phase - 1
+        return -4 * centered * (1 - np.abs(centered))
+    ramp = 2 * phase - 1
+    return ramp if wave == 6 else -ramp
 
 
 def _seek_phase_numerator(frames: np.ndarray) -> np.ndarray:

@@ -47,11 +47,15 @@ additional converter or playback support.
 | Vendor directives and opcodes | Quoted local includes resolve against the main SFZ directory. The `sfizz_inline` profile qualifies one-word definitions, directives after a space or tab following an opcode, and chained directives on one line. Definitions apply in token order through nested includes. A hash attached to an opcode value stays in the value. Include paths, sample values and compound opcode names use the shortest defined macro prefix. Additional vendor directives and opcodes still need compatibility coverage. |
 | Player-dependent sample units | The `sfizz_stream` reverse profile reflects offsets and explicit loop coordinates, ignores embedded reverse loops, and matches pinned sfizz onsets and settled values across frame-zero loops at 24 and 48 kHz source rates. The `portable_onset` sample-window profile imports and exports `offset_ccN` and `end_ccN` for directional, unlooped note-on regions. Held CC changes apply only to later starts. An empty adjusted window applies its chokes without starting a voice. Directional indefinite continuous loops retain end-only CC depths and use the authored loop through release. Both enge offline backends and native live verify the retained loop through release. Captured bounds on directional loops preserve the complete authored loop. Transient sfizz empty-voice allocation and bounds that cut into the loop remain open. |
 
-The fixed beat LFO profile also supports linear amplitude on the signed
-wave 0 triangle and unipolar pulse waves. Pinned sfizz renders the
-re-exports identically through play, stop, and seeks. Both enge offline
-backends and native live verify amplitude alongside pitch and volume
-on the same oscillator, including snapshot replay.
+The fixed beat LFO profile supports linear amplitude on the signed
+triangle, ramp, and saw waves and on unipolar pulses. Pinned sfizz renders
+the re-exports identically through play, stop, and seeks. The ramp and saw
+checks compare both slopes and locate wraps within two frames of the exact
+phase. Both enge offline backends and native live verify amplitude alongside
+pitch and volume on the same oscillator, including snapshot replay.
+The pinned parabolic fixture verifies both playing and stopped phase through
+the same seek schedule. Portable parabolic playback still needs support for
+the nonlinear shape with a stopped-rate transport oscillator.
 
 Pinned sfizz renders `*tri` and `*triangle` identically. At 440 Hz, the
 triangle, square, and saw fixtures verify signed harmonics and fundamental
@@ -467,9 +471,10 @@ without a terminal hold remain open.
   draws, fade, and snapshot restore across both offline backends and native
   live playback. Numbered linear amplitude modulation combines with dB-based
   volume modulation for nonnegative gain, including explicit zero depth.
-  One untimed wave-0 triangle can apply signed linear amplitude. Pinned
-  sfizz and the portable render both retain polarity through envelope release.
-  Composite or timed bipolar amplitude remains open.
+  An untimed triangle, ramp, or saw can apply signed linear amplitude.
+  enge verifies polarity through envelope release and independent CC factors
+  on the ramp and saw. Parabolic, composite, and timed bipolar amplitude
+  remain open.
   Live pan CCs, numbered pan LFOs and fixed linear pan envelopes use per-frame
   mono pan or stereo balance in enge. Pinned sfizz qualification covers held
   CC values with a moving LFO and linear pan envelope release.

@@ -145,17 +145,33 @@ def test_fixed_beat_lfo_requires_explicit_clock_and_waveform_choices(
     assert not result.instrument.body.slots[0].envelfos
 
 
-def test_beat_lfo_diagnoses_signed_saw_amplitude_without_dropping_volume() -> None:
+@pytest.mark.parametrize('wave', [0, 6, 7])
+def test_beat_lfo_round_trips_signed_amplitude_with_default_stopped_rate(
+    wave: int,
+) -> None:
     result = _compile(
-        '<region> sample=a.wav amp_veltrack=0 lfo1_beats=2 lfo1_wave=6 '
+        f'<region> sample=a.wav amp_veltrack=0 lfo1_beats=2 lfo1_wave={wave} '
         'lfo1_volume=6 lfo1_amplitude=30',
         profile='diagnose',
         beat_profile='portable_transport',
+        bind_midi=False,
     )
-    assert not result.complete and result.instrument is not None
-    assert {d.location.opcode for d in result.unimplemented} == {'lfo1_amplitude'}
+    assert result.complete and result.instrument is not None, result.unimplemented
     slot = result.instrument.body.slots[0]
-    assert [r.name for r in slot.modulation.routes] == ['numbered-lfo-1-volume']
+    rendered = modulation.evaluate(
+        slot.modulation, {'numbered-lfo-1': modulation.SourceValue(value=-1.0)}
+    )
+    assert rendered[0].value == pytest.approx(-0.3 * 10 ** (-6 / 20))
+    written = exporter.write(result.instrument, lfo_beat_response='portable_transport')
+    assert written.complete, written.unimplemented
+    restored = _compile(
+        written.contents,
+        profile='diagnose',
+        beat_profile='portable_transport',
+        bind_midi=False,
+    )
+    assert restored.complete and restored.instrument is not None, restored.unimplemented
+    assert restored.instrument.body == result.instrument.body
 
 
 @pytest.mark.parametrize('volume_base', ['', 'lfo1_volume=0 '])
@@ -220,15 +236,16 @@ def test_numbered_lfo_round_trips_independent_pitch_and_volume_depths(
     assert restored.binding.body == result.binding.body
 
 
+@pytest.mark.parametrize('wave', [0, 6, 7])
 @pytest.mark.parametrize(
     ('base', 'amount'),
     [('', 50), ('lfo1_amplitude=50 ', 0), ('lfo1_amplitude=50 ', 400)],
 )
 def test_numbered_amplitude_depth_round_trips_multiplicative_factors(
-    base: str, amount: int
+    base: str, amount: int, wave: int
 ) -> None:
     result = _compile(
-        '<region> sample=a.wav key=60 lfo1_wave=0 lfo1_freq=12 '
+        f'<region> sample=a.wav key=60 lfo1_wave={wave} lfo1_freq=12 '
         f'{base}lfo1_amplitude_oncc21={amount} lfo1_amplitude_oncc22=100',
         profile='diagnose',
         depth_profile='portable_step',

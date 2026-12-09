@@ -97,9 +97,19 @@ def test_sfizz_signed_amplitude_multiplies_an_independent_release_level(
                 assert audio[release + period // 2, 0] > threshold
 
 
-@pytest.mark.parametrize('source', ['cc', 'cc-ramp', 'lfo', 'lfo-depth'])
+@pytest.mark.parametrize(
+    ('source', 'wave'),
+    [
+        ('cc', 0),
+        ('cc-ramp', 0),
+        ('lfo', 0),
+        ('lfo-depth', 0),
+        ('lfo-depth', 6),
+        ('lfo-depth', 7),
+    ],
+)
 def test_converted_signed_amplitude_survives_release_and_live_restore(
-    source: Literal['cc', 'cc-ramp', 'lfo', 'lfo-depth'], tmp_path: Path
+    source: Literal['cc', 'cc-ramp', 'lfo', 'lfo-depth'], wave: int, tmp_path: Path
 ) -> None:
     rate = harness.RATE
     period = 16_384
@@ -120,9 +130,16 @@ def test_converted_signed_amplitude_survives_release_and_live_restore(
         progress = np.clip((np.arange(rate) - cc_change) / (rate // 100), 0, 1)
         factor = progress[:, None] - 0.5
     else:
-        opcodes = f'lfo1_freq={rate / period} lfo1_wave=0 lfo1_amplitude=50'
+        opcodes = f'lfo1_freq={rate / period} lfo1_wave={wave} lfo1_amplitude=50'
         phases = ((np.arange(rate) - onset) % period) / period
-        factor = (0.5 * (1 - 4 * np.abs((phases + 0.25) % 1 - 0.5)))[:, None]
+        signal = (
+            1 - 4 * np.abs((phases + 0.25) % 1 - 0.5)
+            if wave == 0
+            else 2 * phases - 1
+            if wave == 6
+            else 1 - 2 * phases
+        )
+        factor = (0.5 * signal)[:, None]
         if source == 'lfo-depth':
             opcodes += ' lfo1_amplitude_oncc1=50 lfo1_amplitude_oncc2=100'
             factor *= (0.5 * 64 / 127) * (np.arange(rate) >= cc_change)[:, None]

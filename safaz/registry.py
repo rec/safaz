@@ -404,7 +404,8 @@ def support_table() -> str:
         'zero-centered single wave, '
         'including an omitted base and changes crossing zero.',
         'Plain `lfoN_amplitude_onccX` depths multiply the authored base on an '
-        'untimed wave 0 triangle. A zero factor or omitted base silences the route.',
+        'untimed triangle, ramp or saw. A zero factor or omitted base '
+        'silences the route.',
         'Plain `lfoN_resonance_onccX` and `lfoN_resonance2_onccX` add '
         'depth independently on both filters within the verified Q range.',
         'Plain `lfoN_eqXfreq_onccN`, `lfoN_eqXgain_onccN`, and '
@@ -413,7 +414,8 @@ def support_table() -> str:
         '`lfo_beat_response="portable_transport"` maps fixed positive '
         '`lfoN_beats` periods for numbered pitch, volume, linear amplitude, pan, '
         'filter cutoff, resonance, and EQ frequency, gain and bandwidth on an '
-        'untimed triangle or pulse wave with the corresponding waveform profiles. '
+        'untimed triangle, ramp, saw or pulse with the corresponding waveform '
+        'profiles. '
         'A host tempo map supplies playing phase. `lfoN_freq` supplies the '
         'per-voice Hz fallback while stopped and defaults to zero.',
         '',

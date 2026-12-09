@@ -983,6 +983,7 @@ def _region(
             direct_key_pressure_response=direct_key_pressure_response,
             lfo_depth_response=lfo_depth_response,
             active_lfo_rates=lfo_rates.keys(),
+            beat_lfos=lfo_beats.keys(),
             lfo_inputs=lfo_inputs,
         )
         if o not in filters and o not in equalizer and o not in envelopes
@@ -3101,6 +3102,7 @@ def _lfo_export(
     | None = None,
     eq_destination: str | None = None,
     allow_zero_rate: bool = False,
+    beat_lfo: bool = False,
 ) -> tuple[dict[str, str], str, float] | None:
     numbered = prefix.startswith('lfo')
     if (
@@ -3244,14 +3246,14 @@ def _lfo_export(
     values = lfo_values(
         body, prefix, output_rate, extent=extent, allow_zero_rate=allow_zero_rate
     )
-    if values is None or (
-        amplitude
-        and (
-            signed != (bool(depth) and numbered_signal_minimum(body) < 0)
-            or (signed and not signed_numbered_amplitude(body))
-        )
-    ):
+    if values is None:
         return None
+    if amplitude:
+        signed_waveform = signed_numbered_amplitude(body)
+        # A stopped-Hz copy can look constant while the playing oscillator is bipolar.
+        bipolar = numbered_signal_minimum(body) < 0 or beat_lfo and signed_waveform
+        if signed != (bool(depth) and bipolar) or (signed and not signed_waveform):
+            return None
     suffix = (
         filter_destination
         or eq_destination
@@ -3716,6 +3718,7 @@ def _numbered_lfo_export(
     filter_destination: Literal['cutoff', 'cutoff2', 'resonance', 'resonance2']
     | None = None,
     eq_destination: str | None = None,
+    beat_lfo: bool = False,
 ) -> tuple[dict[str, str], str] | None:
     number = route.source.removeprefix('numbered-lfo-')
     if (
@@ -3742,6 +3745,7 @@ def _numbered_lfo_export(
             output_rate,
             filter_destination=filter_destination,
             eq_destination=eq_destination,
+            beat_lfo=beat_lfo,
         )
     ) is None:
         return None
@@ -3760,6 +3764,7 @@ def _numbered_audio_lfo_export(
     filter_destination: Literal['cutoff', 'cutoff2', 'resonance', 'resonance2']
     | None = None,
     eq_destination: str | None = None,
+    beat_lfo: bool = False,
 ) -> tuple[dict[str, str], str, list[modulation.Route]] | None:
     name = f'route-{carrier.name}'
     parameter = next(
@@ -3777,6 +3782,7 @@ def _numbered_audio_lfo_export(
             output_rate,
             filter_destination=filter_destination,
             eq_destination=eq_destination,
+            beat_lfo=beat_lfo,
         )
         return (*static, []) if static is not None else None
     linear_amplitude = carrier.name == f'{carrier.source}-amplitude'
@@ -4522,6 +4528,7 @@ def _amplitude_lfo_export(
     direct_key_pressure_response: DirectKeyPressureResponse,
     allow_zero_rate: bool,
     lfo_inputs: Mapping[str, LfoControlInput],
+    beat_lfos: Collection[str],
 ) -> tuple[dict[str, str], list[modulation.Route], set[str]]:
     target = modulation.Target(name='processing', parameter='amplitude')
     routes = [r for r in slot.modulation.routes if r.target == target]
@@ -4600,6 +4607,7 @@ def _amplitude_lfo_export(
                     lfo_depth_response,
                     lfo_inputs,
                     pending_curves,
+                    beat_lfo=route.source in beat_lfos,
                 )
             ) is None:
                 return {}, [], set()
@@ -4805,6 +4813,7 @@ def _modulation_opcodes(
     direct_key_pressure_response: DirectKeyPressureResponse = 'diagnose',
     lfo_depth_response: LfoDepthResponse = 'diagnose',
     active_lfo_rates: Collection[str] = (),
+    beat_lfos: Collection[str] = (),
     lfo_inputs: Mapping[str, LfoControlInput] | None = None,
 ) -> list[Opcode]:
     supported: list[modulation.Route] = []
@@ -4832,6 +4841,7 @@ def _modulation_opcodes(
         key_pressure_control=key_pressure_control,
         direct_key_pressure_response=direct_key_pressure_response,
         allow_zero_rate=AMPLFO_REFERENCE in active_lfo_rates,
+        beat_lfos=beat_lfos,
         lfo_inputs=controllers if lfo_inputs is None else lfo_inputs,
     )
     spatial, spatial_routes, spatial_generators = _spatial_modulation_export(
