@@ -205,9 +205,15 @@ move both loop points with the same CC that adjusts the onset offset.
 The offset captures the value at note-on, and the loop geometry uses the
 last value for the callback. A wrap can read before the captured offset,
 including on the first frame if the moved loop ends before the onset.
+Finite and sustain loops also combine moving points with a captured terminal
+frame using `portable_hold`. The current loop can extend beyond the
+terminal. On exit, the portable cursor holds that frame and starts fast
+retirement. Pinned sfizz's finite case holds the frame at full gain
+until the next callback. The forward and reverse fixtures compare both
+responses after moving the loop and restoring the end CC.
 Exact sfizz wrap-count and release timing, moving pitch ratios beyond the
-tested steps, and composition with onset windows that change the end
-remain open.
+tested steps, and combining moving points with a narrowed playback end
+without a terminal hold remain open.
 [Live loop-point reference](../reference_test/test_sample_cc_bounds_edges_source.py)
 
 ### Remaining playback and conversion contracts

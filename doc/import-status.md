@@ -56,6 +56,10 @@ compare these transitions to pinned sfizz's callback behavior.
 On indefinite continuous loops, both callback profiles also compose
 with controller-adjusted onset offsets. The offset captures the value
 at note-on, and the loop uses the final values for each callback.
+Finite and sustain loops can retain a separate captured terminal frame
+with `portable_hold`. A moving loop continues past that frame while
+active. After loop exit, the portable cursor holds it and starts fast
+retirement once the cursor reaches or passes the terminal entry.
 SFZ `delay` maps to a native delayed voice start distinct from envelope delay;
 one-shot note-off behavior that varies by player remains diagnosed.
 The explicit `portable_seeded` profile imports bounded random gain, pitch,

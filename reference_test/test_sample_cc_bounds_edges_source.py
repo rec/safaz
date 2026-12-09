@@ -15,7 +15,7 @@ from ufor.interface import ScoreReference
 from safaz.exporter import write
 from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
-from safaz.release import LoopPointResponse, SampleWindowResponse
+from safaz.release import LoopPointResponse, SampleEndResponse, SampleWindowResponse
 
 
 @pytest.mark.parametrize(
@@ -852,6 +852,81 @@ def test_pinned_moving_loop_combines_with_a_captured_offset(
         )
 
 
+@pytest.mark.parametrize(
+    ('loop', 'pinned_hold', 'pinned_fade', 'portable_hold'),
+    [
+        pytest.param(
+            'loop_mode=loop_continuous loop_count=1', 1360, 1536, 1344, id='finite'
+        ),
+        pytest.param('loop_mode=loop_sustain', 2048, 2048, 2048, id='sustain'),
+    ],
+)
+@pytest.mark.parametrize('direction', ['forward', 'reverse'])
+def test_pinned_moving_loop_uses_captured_end_after_loop_exit(
+    loop: str,
+    pinned_hold: int,
+    pinned_fade: int,
+    portable_hold: int,
+    direction: str,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Live loop points require the pinned sfizz probe')
+    folder = reference_paths[3] / f'live-loop-terminal-{request.node.callspec.id}'
+    folder.mkdir()
+    rate = harness.RATE
+    phase = np.arange(rate) % 4096
+    source = np.column_stack((phase / 8192, np.full(rate, 0.125)))
+    source[639] = (0.25, 0)
+    if direction == 'reverse':
+        source = source[::-1].copy()
+    soundfile.write(folder / 'sample.wav', source, rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127 hint_ram_based=1\n'
+        '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
+        f'direction={direction} {loop} offset=128 end=2047 ampeg_release=0.1 '
+        'loop_start=768 loop_end=1279 loop_end_oncc22=-64 end_oncc21=-1408\n'
+    )
+    events = '256 n 60 127\n700 c 21 0\n1088 c 22 127\n2048 f 60 0\n2360 c 22 0\n'
+    shortened = _render(probe, sfz, '0 c 21 127\n' + events, 'shortened')
+    full = _render(probe, sfz, events, 'full')
+    np.testing.assert_array_equal(shortened[:portable_hold], full[:portable_hold])
+    assert np.min(full[pinned_hold : pinned_hold + 16, 1]) > 0
+    held = shortened[pinned_hold : pinned_hold + 16]
+    assert np.max(np.abs(held[:, 1])) < harness.PCM_ERROR
+    assert np.min(held[:, 0]) > 0
+    fade = shortened[pinned_fade : pinned_fade + 16, 0]
+    expected_fade = np.exp(-9 * np.arange(16) / (0.006 * rate))
+    np.testing.assert_allclose(fade / fade[0], expected_fade, atol=1e-6, rtol=0)
+    portable = _render_callback_loop_points(
+        sfz,
+        source,
+        [
+            (0, 0, ControlChange(channel=1, controller=21, value=127)),
+            (256, 0, NoteOn(channel=1, note=60, velocity=127)),
+            (700, 0, ControlChange(channel=1, controller=21, value=0)),
+            (1088, 0, ControlChange(channel=1, controller=22, value=127)),
+            (2048, 0, NoteOff(channel=1, note=60, velocity=0)),
+            (2360, 0, ControlChange(channel=1, controller=22, value=0)),
+        ],
+        block=256,
+        reexport=(probe, '0 c 21 127\n' + events, shortened),
+        response='portable_callback',
+        sample_window_response='portable_onset',
+        sample_end_response='portable_hold',
+    )
+    assert portable[portable_hold - 1, 1] > 0
+    terminal = portable[portable_hold : portable_hold + 16]
+    np.testing.assert_array_equal(terminal[:, 1], 0)
+    assert np.min(terminal[:, 0]) > 0
+    np.testing.assert_allclose(
+        terminal[:, 0] / terminal[0, 0], expected_fade, atol=1e-8, rtol=0
+    )
+
+
 def _render_callback_loop_points(
     sfz: Path,
     source: np.ndarray,
@@ -861,6 +936,7 @@ def _render_callback_loop_points(
     reexport: tuple[str, str, np.ndarray],
     response: LoopPointResponse = 'sfizz_callback',
     sample_window_response: SampleWindowResponse = 'diagnose',
+    sample_end_response: SampleEndResponse = 'source_exhaustion',
 ) -> np.ndarray:
     portable = sfz.with_name('portable.sfz')
     portable.write_text(sfz.read_text().replace(' hint_ram_based=1', ''))
@@ -868,6 +944,7 @@ def _render_callback_loop_points(
         portable,
         loop_point_response=response,
         sample_window_response=sample_window_response,
+        sample_end_response=sample_end_response,
         reverse_coordinates='sfizz_stream',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
@@ -885,6 +962,7 @@ def _render_callback_loop_points(
         midi_binding=imported.binding,
         loop_point_response=response,
         sample_window_response=sample_window_response,
+        sample_end_response=sample_end_response,
         reverse_coordinates='sfizz_stream',
     )
     assert exported.complete, exported.unimplemented

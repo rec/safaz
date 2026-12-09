@@ -142,8 +142,15 @@ On indefinite continuous loops, either callback profile can be combined
 with `sample_window_response="portable_onset"`. The voice captures its
 offset at note-on. It retains the authored end, and later callbacks can
 move the loop before the captured offset. The onset window must keep the
-complete authored loop. Other controller-adjusted onset windows require
-a separate contract.
+complete authored loop. On finite and sustain loops, combine
+`portable_callback`, `portable_onset`, and `sample_end_response="portable_hold"`
+to capture a terminal frame independently of the moving loop. The cursor
+keeps the authored playback end while looping. After loop exit it applies the
+captured terminal hold and fast retirement when the cursor reaches or passes
+the terminal entry. This preserves the
+portable retirement timing when pinned sfizz defers its fade to the next
+callback. Onset windows that apply a narrowed end during playback remain
+diagnosed with moving loop points.
 
 `sample_sync_response="portable_grid"` imports and exports `sync_beats`
 and `sync_offset` as exact decimal beats from 0 to 32. A zero period
