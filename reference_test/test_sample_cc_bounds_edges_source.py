@@ -15,6 +15,7 @@ from ufor.interface import ScoreReference
 from safaz.exporter import write
 from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
+from safaz.release import LoopPointResponse
 
 
 @pytest.mark.parametrize(
@@ -694,19 +695,100 @@ def test_pinned_crossed_loop_points_collapse_to_one_sample_and_reopen(
     )
 
 
+@pytest.mark.parametrize(
+    ('loop', 'pinned_start', 'portable_start', 'portable_later'),
+    [
+        pytest.param(
+            'loop_mode=loop_continuous loop_count=1', 511, 704, 832, id='finite'
+        ),
+        pytest.param('loop_mode=loop_sustain', 895, 512, 448, id='sustain'),
+    ],
+)
+@pytest.mark.parametrize('direction', ['forward', 'reverse'])
+def test_moving_loop_retirement_uses_the_portable_wrap_and_release_rules(
+    loop: str,
+    pinned_start: int,
+    portable_start: int,
+    portable_later: int,
+    direction: str,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Live loop points require the pinned sfizz probe')
+    folder = reference_paths[3] / f'live-loop-exit-{request.node.callspec.id}'
+    folder.mkdir()
+    rate = harness.RATE
+    phase = np.arange(rate) % 4096
+    source = np.column_stack((phase / 8192, np.full(rate, 0.125)))
+    if direction == 'reverse':
+        source = source[::-1].copy()
+    soundfile.write(folder / 'sample.wav', source, rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127 hint_ram_based=1\n'
+        '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
+        f'direction={direction} {loop} end=4095 ampeg_release=0.1 '
+        'loop_start=384 loop_end=1535 loop_end_oncc21=-960\n'
+    )
+    sustain = loop == 'loop_mode=loop_sustain'
+    events = '256 n 60 127\n1192 c 21 127\n'
+    messages: list[tuple[int, int, NoteOn | NoteOff | ControlChange]] = [
+        (256, 0, NoteOn(channel=1, note=60, velocity=127)),
+        (1192, 0, ControlChange(channel=1, controller=21, value=127)),
+    ]
+    if sustain:
+        events += '1220 f 60 0\n'
+        messages.append((1220, 0, NoteOff(channel=1, note=60, velocity=0)))
+    events += '1330 c 21 0\n'
+    messages.append((1330, 0, ControlChange(channel=1, controller=21, value=0)))
+    pinned = _render(probe, sfz, events, 'pinned', block_frames=128)
+    portable = _render_callback_loop_points(
+        sfz,
+        source,
+        messages,
+        block=128,
+        reexport=(probe, events, pinned),
+        response='portable_callback',
+    )
+    # Calibrate the pinned stereo gain on a dry frame before the CC.
+    pinned_balance = (pinned[768, 0] / pinned[768, 1]) / (511 / 1024)
+    assert abs(pinned_balance - 1) < 0.001
+    for audio, start, phase_start, balance in (
+        (pinned, 1152, pinned_start, pinned_balance),
+        (portable, 1152, portable_start, 1),
+        (portable, 1280, portable_later, 1),
+    ):
+        left, right = audio[start : start + 16].T
+        # The channel ratio follows the source position through gain changes.
+        np.testing.assert_allclose(
+            left / (right * balance),
+            np.arange(phase_start, phase_start + 16) / 1024,
+            atol=2e-6,
+            rtol=0,
+        )
+    if sustain:
+        left, right = portable[1220:1236].T
+        np.testing.assert_allclose(
+            left / right, np.arange(388, 404) / 1024, atol=1e-12, rtol=0
+        )
+
+
 def _render_callback_loop_points(
     sfz: Path,
     source: np.ndarray,
-    messages: list[tuple[int, int, NoteOn | ControlChange]],
+    messages: list[tuple[int, int, NoteOn | NoteOff | ControlChange]],
     *,
     block: int,
     reexport: tuple[str, str, np.ndarray],
+    response: LoopPointResponse = 'sfizz_callback',
 ) -> np.ndarray:
     portable = sfz.with_name('portable.sfz')
     portable.write_text(sfz.read_text().replace(' hint_ram_based=1', ''))
     imported = read(
         portable,
-        loop_point_response='sfizz_callback',
+        loop_point_response=response,
         reverse_coordinates='sfizz_stream',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
@@ -722,7 +804,7 @@ def _render_callback_loop_points(
     exported = write(
         score,
         midi_binding=imported.binding,
-        loop_point_response='sfizz_callback',
+        loop_point_response=response,
         reverse_coordinates='sfizz_stream',
     )
     assert exported.complete, exported.unimplemented
@@ -750,16 +832,30 @@ def _render_callback_loop_points(
     }
     rate = harness.RATE
     outputs = {b: np.zeros((rate, 2)) for b in ('numpy', 'native', 'native-live')}
+    last_change_callback = messages[-1][0] // block * block
     for start in range(0, rate, block):
         end = min(start + block, rate)
         batch = [a for a in actions if start <= a.tick < end]
+        live_snapshot = live.snapshot() if start == last_change_callback else None
         live.advance_into(
             {'sampler': batch}, [], start, end, outputs['native-live'][start:end]
         )
+        if live_snapshot is not None:
+            live.restore(live_snapshot)
+            replay = np.empty((end - start, 2))
+            live.advance_into({'sampler': batch}, [], start, end, replay)
+            np.testing.assert_array_equal(replay, outputs['native-live'][start:end])
         for backend, renderer in offline.items():
+            saved = renderer.snapshot() if start == last_change_callback else None
             outputs[backend][start:end] = renderer.advance(
                 batch, start, end, callback_end=end
             )
+            if saved is not None:
+                renderer.restore(saved)
+                np.testing.assert_array_equal(
+                    renderer.advance(batch, start, end, callback_end=end),
+                    outputs[backend][start:end],
+                )
     for backend, audio in outputs.items():
         np.testing.assert_allclose(audio, outputs['numpy'], atol=1e-12, rtol=0)
         soundfile.write(

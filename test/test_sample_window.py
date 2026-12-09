@@ -458,8 +458,8 @@ def test_callback_loop_points_round_trip_with_unclipped_fade(direction: str) -> 
         ('diagnose', True, '', 'loop_point_response'),
         ('sfizz_callback', False, '', '7-bit MIDI'),
         ('sfizz_callback', True, 'direction=reverse', 'sfizz_stream'),
-        ('sfizz_callback', True, 'loop_mode=loop_sustain', 'indefinite directional'),
-        ('sfizz_callback', True, 'loop_count=1', 'indefinite directional'),
+        ('sfizz_callback', True, 'loop_mode=loop_sustain', 'portable_callback'),
+        ('sfizz_callback', True, 'loop_count=1', 'portable_callback'),
         ('sfizz_callback', True, 'offset_oncc21=1', 'without controller-adjusted'),
     ],
 )

@@ -552,6 +552,10 @@ def support_table() -> str:
         '`sfizz_stream`. The final controller values in each callback resolve '
         'the loop and its pre-entry fade for the whole callback.',
         '',
+        '`loop_point_response="portable_callback"` also supports finite '
+        'wrap counts and sustain loops. The cursor applies the remaining '
+        'wrap count per frame and enters release at the note-off frame.',
+        '',
         '`sample_sync_response="portable_grid"` round-trips `sync_beats` and '
         '`sync_offset` on file-backed note-on regions without start delays or '
         'controller-dependent source windows. Playback requires a predeclared '

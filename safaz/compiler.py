@@ -323,7 +323,7 @@ def compile_instrument(
         raise ValueError(
             f'Unknown SFZ sample window response: {sample_window_response}'
         )
-    if loop_point_response not in ('diagnose', 'sfizz_callback'):
+    if loop_point_response not in ('diagnose', 'sfizz_callback', 'portable_callback'):
         raise ValueError(f'Unknown SFZ loop point response: {loop_point_response}')
     if cc_crossfade_response not in ('diagnose', 'portable_ramp', 'sfizz_endpoints'):
         raise ValueError(f'Unknown SFZ CC crossfade response: {cc_crossfade_response}')
@@ -439,7 +439,7 @@ def compile_instrument(
             for d in r.opcodes
             if (m := SAMPLE_WINDOW_CC.fullmatch(d.opcode)) and int(m[2]) <= 127
         )
-    if loop_point_response == 'sfizz_callback':
+    if loop_point_response != 'diagnose':
         sfizz_cc_numbers.update(
             int(m[1])
             for r in source.regions
@@ -2905,7 +2905,7 @@ def _callback_loop_controls(
     direction = settings.direction or enums.Direction.forward
     reason = None
     if response == 'diagnose':
-        reason = 'CC loop points require loop_point_response="sfizz_callback"'
+        reason = 'CC loop points require an explicit loop_point_response'
     elif not midi_available or any(n > 127 for _, n in declarations):
         reason = 'CC loop points require a shared binding for 7-bit MIDI controllers'
     elif direction == enums.Direction.backward and not sfizz_reverse_coordinates:
@@ -2916,12 +2916,17 @@ def _callback_loop_controls(
         or direction == enums.Direction.mirror
         or loop is None
         or loop.direction != direction
-        or loop.mode != enums.LoopMode.through_release
-        or loop.repeat_count is not None
     ):
         reason = (
-            'CC loop points require an indefinite directional continuous note-on '
+            'CC loop points require a directional note-on '
             'loop without controller-adjusted onset bounds'
+        )
+    elif response == 'sfizz_callback' and (
+        loop.mode != enums.LoopMode.through_release or loop.repeat_count is not None
+    ):
+        reason = (
+            'CC loop points with finite wrap counts or sustain release require '
+            'loop_point_response="portable_callback"'
         )
     if reason is not None:
         for d in declarations.values():

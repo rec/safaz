@@ -49,6 +49,10 @@ callback. Forward and reverse reference cases compare the collapsed loop and
 its reopening against pinned sfizz. They also verify moving fades and wraps
 at 24 and 48 kHz source rates with 128- and 256-frame callbacks. Canonical
 re-exports reproduce the pinned renders.
+The `portable_callback` loop-point profile adds finite wrap counts and
+sustain release. It caps wraps on each output frame and disables sustain
+wraps at the release frame. The forward and reverse reference cases
+compare these transitions to pinned sfizz's callback behavior.
 SFZ `delay` maps to a native delayed voice start distinct from envelope delay;
 one-shot note-off behavior that varies by player remains diagnosed.
 The explicit `portable_seeded` profile imports bounded random gain, pitch,

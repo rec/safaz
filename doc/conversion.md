@@ -131,8 +131,15 @@ and clips the pre-entry fade to the available audio at the new loop entry.
 The profile preserves the full authored fade width even when the static
 entry clips it. Offline renders pass the complete action batch and
 `callback_end` to `OfflineSampler.advance` at each callback start.
-Finite wraps, sustain-loop release, and controller-adjusted onset windows
-remain diagnosed in this profile.
+`loop_point_response="portable_callback"` uses the same geometry for
+directional continuous and sustain loops, including finite repeat counts.
+The portable cursor consumes at most the remaining number of wraps, even
+when a late controller forces multiple wraps at the start of a callback.
+It disables sustain wrapping and the pre-entry fade on the release frame.
+Pinned sfizz can consume several wraps before testing the count, and it
+can disable sustain wrapping from the start of the release callback.
+Combining moving loop points with controller-adjusted onset windows
+requires a separate contract.
 
 `sample_sync_response="portable_grid"` imports and exports `sync_beats`
 and `sync_offset` as exact decimal beats from 0 to 32. A zero period

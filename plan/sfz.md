@@ -191,9 +191,17 @@ enge renderers through the moved fade and wrap, including fractional
 source positions at the half rate.
 The comparison aligns the source phase after sfizz's first held render
 frame and measures gain in the dry interval before the CC. It allows
-the pinned cosine-table interpolation error. Moving pitch ratios beyond
-the tested unity and half-rate steps, finite wrap counts, sustain release,
-and composition with controller-adjusted onset windows remain open.
+the pinned cosine-table interpolation error.
+The `portable_callback` profile also imports and exports moving points
+on finite and sustain loops. The forward and reverse fixtures verify that
+the portable cursor honors the wrap budget when shortening a loop would
+require multiple wraps in one frame, and disables sustain wrapping at
+the release frame. Pinned sfizz can exceed the wrap budget at callback
+entry and can disable sustain wrapping from the start of the callback
+that contains the release. Canonical re-export matches the pinned renders.
+Exact sfizz wrap-count and release timing, moving pitch ratios beyond the
+tested steps, and composition with controller-adjusted onset windows
+remain open.
 [Live loop-point reference](../reference_test/test_sample_cc_bounds_edges_source.py)
 
 ### Remaining playback and conversion contracts

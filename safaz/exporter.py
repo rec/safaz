@@ -220,7 +220,7 @@ def write(
         raise ValueError(
             f'Unknown SFZ sample window response: {sample_window_response}'
         )
-    if loop_point_response not in ('diagnose', 'sfizz_callback'):
+    if loop_point_response not in ('diagnose', 'sfizz_callback', 'portable_callback'):
         raise ValueError(f'Unknown SFZ loop point response: {loop_point_response}')
     issues: list[UnimplementedFeature] = []
     effects, sends = export_effects(
@@ -1922,17 +1922,21 @@ def _playback_opcodes(
             names = points.start_depths.keys() | points.end_depths.keys()
             reason = None
             if loop_point_response == 'diagnose':
-                reason = 'CC loop points require loop_point_response="sfizz_callback"'
+                reason = 'CC loop points require an explicit loop_point_response'
             elif not stream_loop:
                 reason = (
                     'Reverse CC loop points require reverse_coordinates="sfizz_stream"'
                 )
-            elif (
+            elif slot.control_trigger is not None:
+                reason = 'CC loop points require an ordinary note-on loop'
+            elif loop_point_response == 'sfizz_callback' and (
                 loop.mode != enums.LoopMode.through_release
                 or loop.repeat_count is not None
-                or slot.control_trigger is not None
             ):
-                reason = 'CC loop points require an indefinite continuous note-on loop'
+                reason = (
+                    'CC loop points with finite wrap counts or sustain release require '
+                    'loop_point_response="portable_callback"'
+                )
             elif any(not 0 <= controllers.get(n, -1) <= 127 for n in names) or len(
                 {controllers[n] for n in names}
             ) != len(names):
