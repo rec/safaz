@@ -13,6 +13,7 @@ from enge.sample_instrument import (
     prepare,
     prepare_trace,
 )
+from filter_oracle import FilterSpec, apply_filters
 from middy.messages import ChannelPressure, ControlChange, NoteOff, NoteOn, PolyPressure
 from ufor.interface import ScoreReference
 
@@ -393,23 +394,41 @@ def test_numbered_lfo_rate_uses_the_first_requesting_key(
         np.testing.assert_allclose(actual[:4096], audio[:4096], rtol=0, atol=3e-6)
 
 
-@pytest.mark.parametrize('cc', [21, 129], ids=['cc', 'channel-pressure'])
-@pytest.mark.parametrize('prefix', ['lfo1', 'amplfo'], ids=['numbered', 'legacy'])
+@pytest.mark.parametrize(
+    ('prefix', 'crosses_zero', 'cc'),
+    [
+        pytest.param('lfo1', False, 21, id='numbered-cc'),
+        pytest.param('lfo1', False, 129, id='numbered-pressure'),
+        pytest.param('amplfo', False, 21, id='legacy-cc'),
+        pytest.param('amplfo', False, 129, id='legacy-pressure'),
+        pytest.param('amplfo', True, 21, id='signed-volume-cc'),
+        pytest.param('amplfo', True, 129, id='signed-volume-pressure'),
+        pytest.param('pitchlfo', True, 21, id='signed-pitch-cc'),
+        pytest.param('pitchlfo', True, 129, id='signed-pitch-pressure'),
+        pytest.param('fillfo', True, 129, id='signed-filter-pressure'),
+    ],
+)
 def test_lfo_part_controls_preserve_callback_timing(
     cc: int,
     prefix: str,
+    crosses_zero: bool,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
         pytest.skip('LFO qualification requires the pinned sfizz probe')
-    folder = reference_paths[3] / f'{prefix}-rate-depth-cc{cc}'
+    folder = reference_paths[3] / f'{prefix}-rate-depth-cc{cc}-{crosses_zero}'
     folder.mkdir()
     rate = harness.RATE
-    soundfile.write(
-        folder / 'sample.wav', np.full(rate, 0.0625), rate, subtype='PCM_16'
-    )
+    settings = ''
+    source = np.full(rate, 0.0625)
+    if prefix == 'pitchlfo':
+        source = 0.0625 + np.arange(rate) / (8 * rate)
+    elif prefix == 'fillfo':
+        settings = 'cutoff=2000 fil_type=lpf_2p'
+        source = 0.0625 * np.sin(2 * np.pi * 2000 * np.arange(rate) / rate)
+    soundfile.write(folder / 'sample.wav', source, rate, subtype='PCM_16')
     sfz = folder / 'instrument.sfz'
     controls = 'set_cc21=25' if cc == 21 else ''
     knots = (
@@ -417,22 +436,27 @@ def test_lfo_part_controls_preserve_callback_timing(
         if cc == 21
         else 'v000=0.375 v064=0.125 v127=0.25'
     )
-    depth = 'depth' if prefix == 'amplfo' else 'volume'
-    if prefix == 'amplfo' and cc == 129:
-        modulation = 'amplfo_freqchanaft=24 amplfo_depthchanaft=-12'
-        base = -6
+    depth = 'volume' if prefix == 'lfo1' else 'depth'
+    base = 600 if prefix in ('pitchlfo', 'fillfo') else 6
+    if prefix != 'lfo1' and cc == 129:
+        modulation = f'{prefix}_freqchanaft=24 {prefix}_depthchanaft={-2 * base}'
+        if not crosses_zero:
+            base = -base
     else:
+        amount = -2 * base if crosses_zero else 2 * base
+        curve = 0 if crosses_zero else 7
         modulation = (
             f'{prefix}_freq_oncc{cc}=24 {prefix}_freq_stepcc{cc}=6 '
-            f'{prefix}_freq_curvecc{cc}=7 {prefix}_freq_smoothcc{cc}=4 '
-            f'{prefix}_{depth}_oncc{cc}=12 {prefix}_{depth}_stepcc{cc}=3 '
-            f'{prefix}_{depth}_curvecc{cc}=7 {prefix}_{depth}_smoothcc{cc}=4'
+            f'{prefix}_freq_curvecc{cc}={curve} {prefix}_freq_smoothcc{cc}=4 '
+            f'{prefix}_{depth}_oncc{cc}={amount} '
+            f'{prefix}_{depth}_curvecc{cc}={curve} {prefix}_{depth}_smoothcc{cc}=4'
         )
-        base = 6
+        if not crosses_zero:
+            modulation += f' {prefix}_{depth}_stepcc{cc}=3'
     sfz.write_text(
         f'<control> set_cc7=127 {controls}\n'
         f'<curve> curve_index=7 {knots}\n'
-        '<global> sample=sample.wav amp_veltrack=0 '
+        f'<global> sample=sample.wav amp_veltrack=0 pitch_keytrack=0 {settings} '
         f'{prefix}_wave=0 {prefix}_{depth}={base} {prefix}_freq=0 {modulation}\n'
         '<region> key=60 pan=-100\n'
         '<region> key=61 pan=100\n'
@@ -445,14 +469,36 @@ def test_lfo_part_controls_preserve_callback_timing(
         (t, 'p', v, 0) if cc == 129 else (t, 'c', cc, v)
         for t, v in [(639, 96), (716, 127), (1974, 0)]
     )
+    # Finish before the unpaced probe needs background sample streaming.
+    timeline.extend([(4608, 'f', 60, 0), (4608, 'f', 61, 0)])
     events = folder / 'events.txt'
     events.write_text(''.join(f'{t} {m} {k} {v}\n' for t, m, k, v in timeline))
     raw = folder / 'reference.f32'
     subprocess.run([probe, str(sfz), str(events), str(raw)], check=True, timeout=120)
     audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
     soundfile.write(raw.with_suffix('.wav'), audio, rate, subtype='FLOAT')
-    assert np.ptp(audio[800:1900, 0]) > 0.02
+    if prefix != 'pitchlfo':
+        assert np.ptp(audio[800:1900, 0]) > 0.02
     np.testing.assert_array_equal(audio[256:4096, 0], audio[256:4096, 1])
+    expected = audio[:4096]
+    if prefix == 'fillfo':
+        # Compare moving filter coefficients against the portable filter topology.
+        # The SFZ round-trip separately checks pinned sfizz's moving filter.
+        frames = np.arange(256, 4096)
+        pressure = np.interp(
+            frames, [512, 639, 716, 1792, 1974], [0, 96 / 127, 1, 1, 0]
+        )
+        phase = (0.25 + np.r_[0, np.cumsum(24 * pressure[:-1]) / rate]) % 1
+        triangle = 1 - 4 * np.abs(phase - 0.5)
+        cutoffs = 2000 * 2 ** ((600 - 1200 * pressure) * triangle / 1200)
+        decoded, _ = soundfile.read(
+            folder / 'sample.wav', frames=len(frames), always_2d=True
+        )
+        filtered = apply_filters(
+            decoded, [FilterSpec(response='lpf_2p')], [cutoffs], rate
+        )
+        expected = np.zeros_like(expected)
+        expected[256:] = filtered * (10 ** (3 / 20) * harness.MASTER_GAIN)
     for actual in _render_callback_pressure(
         sfz,
         events,
@@ -463,9 +509,23 @@ def test_lfo_part_controls_preserve_callback_timing(
         lfo_depth_response='sfizz_callback',
         replay_from=1792,
     ):
-        np.testing.assert_allclose(
-            actual[:4096], audio[:4096], rtol=0, atol=3 * harness.FLOAT_ERROR
+        tolerance = (
+            harness.PCM_ERROR
+            if prefix in ('pitchlfo', 'fillfo')
+            else 3 * harness.FLOAT_ERROR
         )
+        if prefix == 'amplfo' and crosses_zero and cc == 21:
+            # A downward CC ramp leaves a binary32 endpoint residual in sfizz.
+            # It retargets the smoother at 2048 and settles by the next block.
+            np.testing.assert_allclose(
+                actual[:2048], expected[:2048], rtol=0, atol=tolerance
+            )
+            np.testing.assert_allclose(
+                actual[2304:4096], expected[2304:], rtol=0, atol=tolerance
+            )
+            assert np.max(np.abs(actual[2048:2304] - expected[2048:2304])) <= 0.0035
+        else:
+            np.testing.assert_allclose(actual[:4096], expected, rtol=0, atol=tolerance)
 
 
 def _render_callback_pressure(
@@ -489,6 +549,9 @@ def _render_callback_pressure(
         lfo_rate_response=lfo_rate_response,
         lfo_depth_response=lfo_depth_response,
         amplitude_lfo_response='sfizz_waveforms',
+        pitch_lfo_response='sfizz_waveforms',
+        filter_lfo_response='sfizz_waveforms',
+        filter_response='sfizz_rbj',
         pitch_cc_response='portable_ramp',
         volume_cc_response='portable_ramp',
         amplitude_cc_response='portable_ramp',
@@ -523,7 +586,13 @@ def _render_callback_pressure(
     soundfile.write(
         roundtrip_raw.with_suffix('.wav'), roundtrip_audio, rate, subtype='FLOAT'
     )
-    np.testing.assert_array_equal(roundtrip_audio, audio)
+    # The unpaced probe can exhaust its preloaded frames on either render.
+    # Every event in these fixtures occurs inside the preloaded window.
+    preloaded_frames = 8192
+    assert all(t < preloaded_frames for t, _, _, _ in timeline)
+    np.testing.assert_array_equal(
+        roundtrip_audio[:preloaded_frames], audio[:preloaded_frames]
+    )
     restored = read(roundtrip, **options)
     assert restored.complete and restored.instrument and restored.binding, (
         restored.unimplemented

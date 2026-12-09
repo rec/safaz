@@ -2117,9 +2117,11 @@ def _slot(
         if live_filter is not None:
             _, live_modulation, live_bindings = live_filter
             assert isinstance(oscillator, envelfo.LFO)
-            oscillator = oscillator.model_copy(
-                update={'depth': live_modulation.parameters[0].default}
-            )
+            depth_parameter = live_modulation.parameters[0]
+            if depth_parameter.target.is_lfo_parameter():
+                oscillator = oscillator.model_copy(
+                    update={'depth': depth_parameter.default}
+                )
             sources.extend(live_modulation.sources)
             routes.extend(live_modulation.routes)
             parameters.extend(live_modulation.parameters)
@@ -2228,9 +2230,11 @@ def _slot(
         ):
             assert isinstance(oscillator, envelfo.LFO)
             depth, live_modulation, live_bindings = live
-            oscillator = oscillator.model_copy(
-                update={'depth': live_modulation.parameters[0].default}
-            )
+            depth_parameter = live_modulation.parameters[0]
+            if depth_parameter.target.is_lfo_parameter():
+                oscillator = oscillator.model_copy(
+                    update={'depth': depth_parameter.default}
+                )
             sources.extend(live_modulation.sources)
             routes.extend(live_modulation.routes)
             parameters.extend(live_modulation.parameters)

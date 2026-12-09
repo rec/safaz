@@ -362,6 +362,8 @@ def test_numbered_lfo_rate_round_trips_shared_pitch_and_volume(
         (2, 4, 0.25, (0.25, 0.75)),
         (-2, -4, 0.25, (0.25, 0.75)),
         (-4, 4, 1, (0, 1)),
+        (-2, 4, -1, (-1, 1)),
+        (2, -4, 1, (-1, 1)),
         (0, 6, 0, (0, 0.75)),
         (3, 40, 3 / 64, (3 / 64, 43 / 64)),
     ],
@@ -387,11 +389,16 @@ def test_amplfo_depth_cc_round_trips_with_live_rate(
     )
     slot = result.instrument.body.slots[0]
     body = slot.envelfos['sfz-amplitude-lfo']
-    assert isinstance(body, envelfo.LFO) and body.depth == normalized
+    crosses_zero = limits[0] < 0
+    assert isinstance(body, envelfo.LFO)
+    assert body.depth == (1 if crosses_zero else normalized)
     parameter = next(
         p for p in slot.modulation.parameters if p.target.parameter == 'depth'
     )
     assert parameter.unit == modulation.Unit.ratio
+    assert parameter.target.name == (
+        'route-amplitude-lfo' if crosses_zero else 'envelfo-sfz-amplitude-lfo'
+    )
     assert (parameter.minimum, parameter.maximum, parameter.default) == (
         *limits,
         normalized,
@@ -431,9 +438,6 @@ def test_amplfo_depth_cc_round_trips_with_live_rate(
 @pytest.mark.parametrize(
     ('suffix', 'reason'),
     [
-        ('amplfo_depth_oncc20=-4', 'side of zero'),
-        ('amplfo_depth_oncc20=-1.25 amplfo_depth_oncc21=-1.25', 'side of zero'),
-        ('amplfo_depthchanaft=-1.25 amplfo_depth_oncc21=-1.25', 'side of zero'),
         ('amplfo_wave=3 amplfo_depth_oncc20=4', 'zero-centered'),
         ('amplfo_delay=1 amplfo_depth_oncc20=4', 'without delay or fade'),
         ('amplfo_depth_oncc20=4 amplfo_depth_stepcc20=1', 'no curve'),

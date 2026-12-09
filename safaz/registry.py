@@ -389,8 +389,8 @@ def support_table() -> str:
         '`lfo_depth_response="portable_step"` maps legacy depth CCs and '
         'pressure for `amplfo`, `pitchlfo`, and `fillfo` with a single '
         'zero-centered wave without delay or fade. It applies additive '
-        'event-timed dB or cents changes on one side of zero, including '
-        'a zero base depth. First-filter cutoff keeps the verified bounds.',
+        'event-timed dB or cents changes through zero, including a zero base '
+        'depth. First-filter cutoff keeps the verified bounds.',
         'The same profile maps independent numbered `lfoN_pitch_onccX`, '
         '`lfoN_volume_onccX`, and `lfoN_pan_onccX` depths on a shared '
         'zero-centered single wave, '

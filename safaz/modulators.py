@@ -797,7 +797,7 @@ def lfo_rate_modulation(
 
 def legacy_lfo_depth_scale(
     prefix: str, base: float, ranges: list[tuple[float, float]]
-) -> float | None:
+) -> tuple[float, bool] | None:
     low = base + sum(a for a, _ in ranges)
     high = base + sum(b for _, b in ranges)
     extent = max(abs(low), abs(high))
@@ -806,12 +806,14 @@ def legacy_lfo_depth_scale(
         if prefix == 'amplfo'
         else PITCH_FILTER_DEPTH_SCALE_LIMIT
     )
-    if low < 0 < high or not 0 < extent <= limit:
+    if not 0 < extent <= limit:
         return None
     # A power of two preserves authored binary float amounts across normalization.
     fraction, exponent = frexp(extent)
     exponent -= fraction == 0.5
-    return copysign(2.0 ** max(0, exponent), low or high)
+    scale = 2.0 ** max(0, exponent)
+    signed_route = low < 0 < high
+    return (scale if signed_route else copysign(scale, low or high)), signed_route
 
 
 def legacy_lfo_depth_route(prefix: str, depth: float) -> modulation.Route:
@@ -897,16 +899,16 @@ def legacy_lfo_depth_modulation(
         return None
     reference = f'sfz-{LEGACY_LFO_SOURCES[prefix]}'
     ranges = [_lfo_depth_range(a, b) for _, _, a, _, b in admitted]
-    scale = legacy_lfo_depth_scale(prefix, base, ranges)
-    if scale is None:
+    basis = legacy_lfo_depth_scale(prefix, base, ranges)
+    if basis is None:
         for _, declaration, _, _, _ in admitted:
             _add_unimplemented(
                 unimplemented,
                 declaration,
-                f'Combined SFZ {feature} must stay on one side of zero '
-                'and fit the finite modulation basis',
+                f'Combined SFZ {feature} must fit the finite modulation basis',
             )
         return None
+    scale, signed_route = basis
     depth = base / scale
     normalized = [a / scale for _, _, a, _, _ in admitted]
     if depth * scale != base or any(
@@ -917,6 +919,10 @@ def legacy_lfo_depth_modulation(
                 unimplemented, declaration, f'SFZ {feature} loses precision'
             )
         return None
+    if signed_route:
+        field = {'amplfo': 'volume', 'pitchlfo': 'pitch', 'fillfo': 'cutoff'}[prefix]
+        carrier = legacy_lfo_depth_route(prefix, scale)
+        return _controlled_route_depth(carrier.name, field, base, scale, admitted)
     routes = [
         lfo_control_route(reference, 'depth', c, n, callback=b)
         for n, (c, _, _, _, b) in zip(normalized, admitted, strict=True)
@@ -1189,6 +1195,17 @@ def _numbered_depth_modulation(
             _add_unimplemented(unimplemented, declaration, reason)
         return None
     assert scale is not None
+    return _controlled_route_depth(name, field, base, scale, admitted)
+
+
+def _controlled_route_depth(
+    name: str,
+    field: str,
+    base: float,
+    scale: float,
+    admitted: list[AdmittedLfoControl],
+) -> RouteDepthModulation:
+    amplitude = field == 'amplitude'
     operation = modulation.Operation.multiply if amplitude else modulation.Operation.add
     divisor = 100 if amplitude else scale
     controls = []

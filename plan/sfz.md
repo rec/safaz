@@ -304,8 +304,14 @@ need separate rules for the effective end when the voice exits the loop.
   named channel pressure. The amplifier fixtures cover a curved, stepped
   and smoothed CC and raw channel pressure on a negative depth. Named
   polyphonic pressure still needs per-key callback interpolation. Legacy
-  sign crossings and qualification of callback pitch and filter depth
-  remain open.
+  depth can cross zero by scaling the destination route independently of
+  the oscillator. The moving pitch and named channel volume fixtures
+  match pinned sfizz within tolerance. The smoothed ordinary CC fixture
+  matches before and after the callback in which sfizz retargets from an
+  accumulated binary32 ramp endpoint. Exact smoothing at that boundary
+  remains open. The cutoff fixture checks signed callback depth against
+  the portable filter equations and re-exports sample for sample in
+  pinned sfizz. Full moving-filter waveform parity remains open.
   Up to eight deterministic subwaves combine with per-wave frequency ratios,
   output scales and offsets before the shared delay and fade. A pinned sfizz
   fixture checks a static sum above unity against both enge backends. A second

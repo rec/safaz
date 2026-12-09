@@ -3507,14 +3507,29 @@ def _legacy_lfo_depth_export(
     scale = math.copysign(2.0 ** round(math.log2(abs(estimate))), estimate)
     if carrier != legacy_lfo_depth_route(prefix, scale):
         return None
-    target = modulation.Target(name=f'envelfo-{reference}', parameter='depth')
+    target = modulation.Target(name=f'route-{carrier.name}', parameter='depth')
+    signed_parameter = next(
+        (p for p in slot.modulation.parameters if p.target == target), None
+    )
+    if signed_parameter is None:
+        target = modulation.Target(name=f'envelfo-{reference}', parameter='depth')
+        normalized_base = body.depth
+    else:
+        if (
+            body.depth != 1
+            or signed_parameter.scope != 'voice'
+            or signed_parameter.unit != modulation.Unit.ratio
+            or (signed_parameter.minimum, signed_parameter.maximum) != (-1, 1)
+        ):
+            return None
+        normalized_base = signed_parameter.default
     routes = [r for r in slot.modulation.routes if r.target == target]
-    if (
-        not routes
-        or additive_parameter(routes, body.depth) not in slot.modulation.parameters
+    if not routes or (
+        signed_parameter is None
+        and additive_parameter(routes, body.depth) not in slot.modulation.parameters
     ):
         return None
-    base = body.depth * scale
+    base = normalized_base * scale
     base_limit = 10 if prefix == 'amplfo' else 1200
     if not -base_limit <= base <= base_limit:
         return None
@@ -3526,17 +3541,14 @@ def _legacy_lfo_depth_export(
     low, high = (-144, 48) if prefix == 'amplfo' else (-12000, 12000)
     for route in routes:
         control_binding = next(b for b in slot.bindings if b.name == route.source)
-        if (
-            isinstance(control_binding, processing.ControlBinding)
-            and control_binding.callback
-        ):
-            control = inputs.get(control_binding.control)
-            if (
-                not callback_cc
-                or control is None
-                or control == 'polyaft'
-                or control in seen
-            ):
+        if not isinstance(control_binding, processing.ControlBinding):
+            return None
+        callback = control_binding.callback
+        control = inputs.get(control_binding.control)
+        if control is None or control in seen:
+            return None
+        if callback is not None:
+            if not callback_cc or control == 'polyaft':
                 return None
             mapped = _lfo_callback_control_export(
                 slot,
@@ -3551,37 +3563,35 @@ def _legacy_lfo_depth_export(
             if mapped is None:
                 return None
             amount = float(mapped[_lfo_control_opcode(opcode, control)])
-            if not amount or route != lfo_control_route(
-                reference,
-                'depth',
-                control,
-                amount / scale,
-                callback=control_binding.callback,
-            ):
-                return None
             control_opcodes.update(mapped)
         else:
-            control = _lfo_control_input(slot, route, inputs)
-            if (
-                control is None
-                or control in seen
-                or (callback_cc and control != 'polyaft')
+            if _lfo_control_input(slot, route, inputs) is None or (
+                callback_cc and control != 'polyaft'
             ):
                 return None
             normalized = route.points[-1].amount
             amount = normalized * scale
-            if (
-                not amount
-                or not low <= amount <= high
-                or amount / scale != normalized
-                or route != lfo_control_route(reference, 'depth', control, normalized)
-            ):
+            if not low <= amount <= high or amount / scale != normalized:
                 return None
             control_opcodes[_lfo_control_opcode(opcode, control)] = _number_text(amount)
+        expected = (
+            lfo_control_route(
+                reference, 'depth', control, amount / scale, callback=callback
+            )
+            if signed_parameter is None
+            else route_depth_control(
+                carrier.name, control, amount / scale, callback=callback
+            )
+        )
+        if not amount or route != expected:
+            return None
         seen.add(control)
         amounts = [p.amount * scale for p in route.points]
         ranges.append((min(0, *amounts), max(0, *amounts)))
-    if legacy_lfo_depth_scale(prefix, base, ranges) != scale:
+    if legacy_lfo_depth_scale(prefix, base, ranges) != (
+        scale,
+        signed_parameter is not None,
+    ):
         return None
     normalized_body = body.model_copy(update={'depth': 1.0})
     values = lfo_values(

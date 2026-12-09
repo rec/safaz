@@ -514,16 +514,16 @@ curve, step, and smoothing.
 control adds its normalized value times the authored amount. Amplifier
 modifiers range from −144 to +48 dB. Pitch and filter modifiers range from
 −12,000 to +12,000 cents.
-Omitted depth starts at zero. The entire reachable interval must lie on one
-side of zero, including zero, and fit a finite gain ratio basis. This profile
-uses the selected zero-centered wave without delay or fade. It changes the
-destination depth at the event frame and preserves oscillator phase. The
-pitch route adds cents, the amplifier route changes volume in dB, and the
+Omitted depth starts at zero. The reachable interval can cross zero within
+the finite modulation range. For a crossing, the depth scales the
+destination's modulation route while the oscillator continues at unit depth.
+This profile uses the selected zero-centered wave without delay or fade.
+It changes the destination depth at the event frame and preserves oscillator
+phase. The pitch route adds cents, the amplifier route changes volume in dB, and the
 filter route changes the first cutoff by the corresponding cents ratio.
 The filter modulation basis must fit the verified unclamped cutoff range.
 Rate and depth controls can share the oscillator. Export with the same
-profile preserves the amounts. Legacy depths that cross zero retain
-diagnostics.
+profile preserves the amounts.
 
 The `sfizz_callback` rate and depth profiles also apply callback timing to
 legacy LFO MIDI controllers 0 through 127 and named channel pressure
