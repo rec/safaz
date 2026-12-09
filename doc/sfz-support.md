@@ -355,10 +355,10 @@ With `pan_cc_response="portable_ramp"`, mono pan and all three independent stere
 | Opcode | `loop_count` | SFZ v2 | supported |
 | Opcode | `loop_crossfade` | SFZ v2 | supported |
 | Opcode | `loop_end` | SFZ v1 | asset_metadata |
-| Opcode | `loop_lengthccN` | SFZ v2 | controller_binding |
+| Opcode | `loop_lengthccN` | SFZ v2 | new_model |
 | Opcode | `loop_mode` | SFZ v1 | asset_metadata |
 | Opcode | `loop_start` | SFZ v1 | asset_metadata |
-| Opcode | `loop_startccN` | SFZ v2 | controller_binding |
+| Opcode | `loop_startccN` | SFZ v2 | new_model |
 | Opcode | `loop_tune` | SFZ v2 | new_model |
 | Opcode | `loop_type` | SFZ v2 | supported |
 | Opcode | `lopolyaft` | SFZ v1 | controller_binding |

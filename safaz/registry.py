@@ -29,6 +29,12 @@ class Support(StrEnum):
 
 def opcode_support(name: str) -> tuple[Support, str | None, str | None]:
     """Classify a concrete opcode and return support, version, and category."""
+    if LOOP_POINT_CC.fullmatch(name):
+        standard = (
+            'loop_startccN' if name.startswith('loop_start') else 'loop_lengthccN'
+        )
+        version, category = STANDARD_OPCODES[standard]
+        return Support.new_model, version, category
     canonical = OPCODE_ALIASES.get(name, name)
     entry = STANDARD_OPCODES.get(name)
     if entry is None:
@@ -190,6 +196,8 @@ def diagnostic_reason(name: str, *, header: bool = False) -> str:
         return 'SFZ effect header requires effect routing support'
     if header and name == 'sample':
         return 'SFZ sample header requires sample-definition support'
+    if not header and LOOP_POINT_CC.fullmatch(name):
+        return 'SFZ loop-point controls require live loop updates at render callbacks'
     status = header_support(name) if header else opcode_support(name)[0]
     if status == Support.controller_binding:
         return 'SFZ construct requires an external controller binding'
@@ -816,6 +824,9 @@ CONTINUOUS_CC = re.compile(
     r'(oncc|cc|curvecc|smoothcc|stepcc)(\d+)'
 )
 SAMPLE_WINDOW_CC = re.compile(r'(offset|end)_(?:oncc|cc)(\d+)')
+LOOP_POINT_CC = re.compile(
+    r'loop_(?:(?:start|end|length)_(?:oncc|cc)|(?:start|length)cc)(?:\d+|N)'
+)
 EFFECT_SEND = re.compile(r'effect([0-9]+)')
 CONTINUOUS_CC_ALIASES = {
     'tune': 'pitch',

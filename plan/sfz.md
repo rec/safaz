@@ -147,9 +147,28 @@ Exact sfizz callback-dependent retirement remains open. The portable
 profile requires a valid terminal sample inside the authored slice.
 
 Alternating loops and whole-sample repetitions with moving bounds remain
-open. The loop-bound controllers `loop_start_onccN` and `loop_end_onccN`
-also remain open. Pinned sfizz refreshes their endpoints and pre-entry
-fade geometry during each render callback, including on held notes.
+open.
+
+Pinned sfizz uses the final queued value of each `loop_start_onccN` or
+`loop_end_onccN` controller for the entire render callback. The 128- and
+256-frame fixtures verify that a late CC can change earlier playback in
+that callback. An earlier value for the same controller has no effect
+when a later value replaces it in the same callback. The changed loop
+entry affects the pre-entry fade, and a shorter loop end wraps the
+running cursor as soon as its index exceeds the new end. The changes
+persist across later callbacks. Both directions are qualified.
+
+Independent start and end CCs can cross. Pinned sfizz raises the inclusive
+end to the resolved start, producing a one-frame loop. Reopening the
+loop resumes from the held cursor. Pinned source computes each signed
+depth contribution in playback-order frames, truncates toward zero
+before adding it, and clamps the result to the authored end. The
+legacy `loop_startccN` and
+`loop_lengthccN` spellings produce the same audio as their modern
+aliases. safaz diagnoses the family as a missing playback model. The
+implementation still needs callback-local loop bounds, pre-entry fade
+geometry, and cursor continuation across snapshots.
+[Live loop-point reference](../reference_test/test_sample_cc_bounds_edges_source.py)
 
 ### Remaining playback and conversion contracts
 

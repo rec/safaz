@@ -496,11 +496,167 @@ def test_pinned_crossed_end_takes_effect_only_after_leaving_loop(
         )
 
 
-def _render(probe: str, sfz: Path, event_text: str, name: str) -> np.ndarray:
+@pytest.mark.parametrize(
+    ('bounds', 'changed', 'event', 'before_event'),
+    [
+        pytest.param(
+            'loop_start=16 loop_end=1279 loop_start_oncc21=368',
+            'loop_start=384 loop_end=1279',
+            1520,
+            1504,
+            id='loop-entry-and-fade',
+        ),
+        pytest.param(
+            'loop_start=384 loop_end=1279 loop_end_oncc21=-432',
+            'loop_start=384 loop_end=847',
+            1192,
+            1160,
+            id='loop-end-and-wrap',
+        ),
+    ],
+)
+@pytest.mark.parametrize('block', [128, 256])
+@pytest.mark.parametrize('direction', ['forward', 'reverse'])
+def test_pinned_live_loop_points_use_the_last_cc_for_the_whole_callback(
+    bounds: str,
+    changed: str,
+    event: int,
+    before_event: int,
+    block: int,
+    direction: str,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Live loop points require the pinned sfizz probe')
+    folder = reference_paths[3] / f'live-loop-points-{request.node.callspec.id}'
+    folder.mkdir()
+    rate = harness.RATE
+    phase = np.arange(rate)
+    source = np.column_stack(((phase % 4096) / 8192, (phase % 127) / 256))
+    if direction == 'reverse':
+        source = source[::-1].copy()
+    soundfile.write(folder / 'sample.wav', source, rate, subtype='PCM_16')
+    region = (
+        '<control> set_cc7=127 hint_ram_based=1\n'
+        '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
+        f'direction={direction} loop_mode=loop_continuous end=4095 '
+    )
+    controlled = folder / 'controlled.sfz'
+    controlled.write_text(region + bounds + '\n')
+    static = folder / 'changed.sfz'
+    static.write_text(region + changed + '\n')
+    note = '256 n 60 127\n'
+    callback = event // block * block
+    baseline = _render(probe, controlled, note, 'baseline', block_frames=block)
+    moved = _render(
+        probe, controlled, note + f'{event} c 21 127\n', 'moved', block_frames=block
+    )
+    from_start = _render(
+        probe,
+        controlled,
+        note + f'{callback} c 21 127\n',
+        'callback-start',
+        block_frames=block,
+    )
+    multiple = _render(
+        probe,
+        controlled,
+        note + f'{callback} c 21 64\n{event} c 21 127\n',
+        'multiple',
+        block_frames=block,
+    )
+    fixed = _render(probe, static, note, 'fixed', block_frames=block)
+    np.testing.assert_array_equal(moved[:callback], baseline[:callback])
+    np.testing.assert_array_equal(moved, from_start)
+    np.testing.assert_array_equal(moved, multiple)
+    assert (
+        np.max(np.abs(moved[before_event:event] - baseline[before_event:event])) > 0.02
+    )
+    # Once the new loop is traversed, it retains the changed geometry until
+    # another CC arrives. Compare well into the following callback.
+    np.testing.assert_allclose(
+        moved[1792:2048], fixed[1792:2048], atol=harness.PCM_ERROR, rtol=0
+    )
+
+
+@pytest.mark.parametrize('direction', ['forward', 'reverse'])
+def test_pinned_crossed_loop_points_collapse_to_one_sample_and_reopen(
+    direction: str,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Live loop points require the pinned sfizz probe')
+    folder = reference_paths[3] / f'crossed-live-loop-points-{direction}'
+    folder.mkdir()
+    rate = harness.RATE
+    phase = np.arange(rate) % 4096
+    source = np.column_stack((phase / 8192, phase / 16384))
+    if direction == 'reverse':
+        source = source[::-1].copy()
+    soundfile.write(folder / 'sample.wav', source, rate, subtype='PCM_16')
+    region = (
+        '<control> set_cc7=127 hint_ram_based=1\n'
+        '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
+        f'direction={direction} loop_mode=loop_continuous end=4095 '
+    )
+    controlled = folder / 'controlled.sfz'
+    controlled.write_text(
+        region + 'loop_start=256 loop_end=1535 '
+        'loop_start_oncc21=512 loop_end_oncc22=-1024\n'
+    )
+    fixed = folder / 'collapsed.sfz'
+    fixed.write_text(region + 'loop_start=768 loop_end=768\n')
+    legacy = folder / 'legacy.sfz'
+    legacy.write_text(
+        controlled.read_text()
+        .replace('loop_start_oncc', 'loop_startcc')
+        .replace('loop_end_oncc', 'loop_lengthcc')
+    )
+    note = '256 n 60 127\n'
+    events = note + '1285 c 21 127\n1400 c 22 127\n1600 c 21 0\n1600 c 22 0\n'
+    dynamic = _render(
+        probe,
+        controlled,
+        events,
+        'dynamic',
+    )
+    np.testing.assert_array_equal(
+        dynamic, _render(probe, legacy, events, 'legacy-bounds')
+    )
+    collapsed = _render(probe, fixed, note, 'static')
+    np.testing.assert_array_equal(dynamic[1280:1536], collapsed[1280:1536])
+    assert np.max(np.ptp(dynamic[1280:1536], axis=0)) < harness.PCM_ERROR
+    # Reopening continues from the old held position, rather than resetting
+    # to the new loop's entry or the note's original source position.
+    gain = (10 ** (6 / 20) / 2) * harness.MASTER_GAIN
+    np.testing.assert_allclose(
+        dynamic[1536:1568, 0],
+        np.arange(768, 800) / 8192 * gain,
+        atol=harness.PCM_ERROR,
+        rtol=0,
+    )
+
+
+def _render(
+    probe: str,
+    sfz: Path,
+    event_text: str,
+    name: str,
+    *,
+    block_frames: int = 256,
+) -> np.ndarray:
     events = sfz.with_name(f'{name}.txt')
     events.write_text(event_text)
     raw = sfz.with_name(f'{name}.f32')
-    subprocess.run([probe, str(sfz), str(events), str(raw)], check=True, timeout=120)
+    subprocess.run(
+        [probe, str(sfz), str(events), str(raw), '2', str(block_frames)],
+        check=True,
+        timeout=120,
+    )
     audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
     soundfile.write(raw.with_suffix('.wav'), audio, harness.RATE, subtype='FLOAT')
     return audio
