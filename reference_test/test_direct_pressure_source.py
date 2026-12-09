@@ -440,7 +440,9 @@ def test_numbered_lfo_rate_uses_the_first_requesting_key(
         pytest.param('amplfo', True, 129, id='signed-volume-pressure'),
         pytest.param('pitchlfo', True, 21, id='signed-pitch-cc'),
         pytest.param('pitchlfo', True, 129, id='signed-pitch-pressure'),
+        pytest.param('pitchlfo', True, 130, id='signed-pitch-key-pressure'),
         pytest.param('fillfo', True, 129, id='signed-filter-pressure'),
+        pytest.param('fillfo', True, 130, id='signed-filter-key-pressure'),
     ],
 )
 def test_lfo_part_controls_preserve_callback_timing(
@@ -473,8 +475,9 @@ def test_lfo_part_controls_preserve_callback_timing(
     )
     depth = 'volume' if prefix == 'lfo1' else 'depth'
     base = 600 if prefix in ('pitchlfo', 'fillfo') else 6
-    if prefix != 'lfo1' and cc == 129:
-        modulation = f'{prefix}_freqchanaft=24 {prefix}_depthchanaft={-2 * base}'
+    if prefix != 'lfo1' and cc in (129, 130):
+        suffix = 'chanaft' if cc == 129 else 'polyaft'
+        modulation = f'{prefix}_freq{suffix}=24 {prefix}_depth{suffix}={-2 * base}'
         if not crosses_zero:
             base = -base
     else:
@@ -500,10 +503,13 @@ def test_lfo_part_controls_preserve_callback_timing(
         (256, 'n', 60, 127),
         (256, 'n', 61, 127),
     ]
-    timeline.extend(
-        (t, 'p', v, 0) if cc == 129 else (t, 'c', cc, v)
-        for t, v in [(639, 96), (716, 127), (1974, 0)]
-    )
+    for frame, value in [(639, 96), (716, 127), (1974, 0)]:
+        if cc == 130:
+            timeline.extend((frame, 'k', key, value) for key in (60, 61))
+        else:
+            timeline.append(
+                (frame, 'p', value, 0) if cc == 129 else (frame, 'c', cc, value)
+            )
     # Finish before the unpaced probe needs background sample streaming.
     timeline.extend([(4608, 'f', 60, 0), (4608, 'f', 61, 0)])
     events = folder / 'events.txt'
@@ -598,7 +604,7 @@ def test_pinned_legacy_poly_pressure_interpolates_each_held_key(
     )
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
-        '<control> set_cc7=127 hint_ram_based=1\n'
+        '<control> set_cc7=127\n'
         '<global> sample=sample.wav amp_veltrack=0 pitch_keytrack=0 amplfo_wave=0 '
         f'amplfo_freq={base_rate} amplfo_depth={base_depth} '
         f'{rate_opcode} {depth_opcode}\n'
@@ -621,13 +627,7 @@ def test_pinned_legacy_poly_pressure_interpolates_each_held_key(
     timeline.sort(key=lambda e: e[0])
     events.write_text(''.join(f'{t} {m} {k} {v}\n' for t, m, k, v in timeline))
     raw = folder / 'reference.f32'
-    subprocess.run(
-        [probe, str(sfz), str(events), str(raw), '2', str(block)],
-        check=True,
-        timeout=120,
-    )
-    audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
-    soundfile.write(raw.with_suffix('.wav'), audio, rate, subtype='FLOAT')
+    audio = _probe_callback_pressure(sfz, events, raw, probe, block, preload=True)
     for channel, (key, onset) in enumerate(((60, 256), (61, second_onset))):
         ticks = [0]
         values = [0]
@@ -655,6 +655,19 @@ def test_pinned_legacy_poly_pressure_interpolates_each_held_key(
         )
         assert np.ptp(expected) > 0.01
         np.testing.assert_allclose(audio[frames, channel], expected, atol=3e-6, rtol=0)
+    for actual in _render_callback_pressure(
+        sfz,
+        events,
+        timeline,
+        probe,
+        audio,
+        lfo_rate_response='sfizz_callback',
+        lfo_depth_response='sfizz_callback',
+        block=block,
+        replay_from=second_onset // block * block if second_onset > 256 else 1792,
+        preload=True,
+    ):
+        np.testing.assert_allclose(actual[:4096], audio[:4096], atol=3e-6, rtol=0)
 
 
 def _render_callback_pressure(
@@ -668,10 +681,11 @@ def _render_callback_pressure(
     lfo_rate_response: LfoRateResponse = 'diagnose',
     lfo_depth_response: LfoDepthResponse = 'diagnose',
     replay_from: int | None = None,
+    block: int = 256,
+    preload: bool = False,
 ) -> list[np.ndarray]:
     folder = sfz.parent
     rate = harness.RATE
-    block = 256
     options = dict(
         direct_key_pressure_response='sfizz_callback',
         flex_envelope_response=flex_envelope_response,
@@ -706,14 +720,8 @@ def _render_callback_pressure(
     roundtrip = folder / 'roundtrip.sfz'
     roundtrip.write_text(exported.contents)
     roundtrip_raw = folder / 'roundtrip.f32'
-    subprocess.run(
-        [probe, str(roundtrip), str(events), str(roundtrip_raw)],
-        check=True,
-        timeout=120,
-    )
-    roundtrip_audio = np.fromfile(roundtrip_raw, dtype=np.float32).reshape(-1, 2)
-    soundfile.write(
-        roundtrip_raw.with_suffix('.wav'), roundtrip_audio, rate, subtype='FLOAT'
+    roundtrip_audio = _probe_callback_pressure(
+        roundtrip, events, roundtrip_raw, probe, block, preload=preload
     )
     # The unpaced probe can exhaust its preloaded frames on either render.
     # Every event in these fixtures occurs inside the preloaded window.
@@ -783,6 +791,25 @@ def _render_callback_pressure(
         soundfile.write(folder / f'{backend}.wav', actual, rate, subtype='FLOAT')
         rendered.append(actual)
     return rendered
+
+
+def _probe_callback_pressure(
+    sfz: Path, events: Path, raw: Path, probe: str, block: int, *, preload: bool
+) -> np.ndarray:
+    if preload:
+        player_sfz = sfz.with_stem(f'{sfz.stem}-preloaded')
+        player_sfz.write_text(
+            sfz.read_text().replace('<control>', '<control> hint_ram_based=1', 1)
+        )
+        sfz = player_sfz
+    subprocess.run(
+        [probe, str(sfz), str(events), str(raw), '2', str(block)],
+        check=True,
+        timeout=120,
+    )
+    audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+    soundfile.write(raw.with_suffix('.wav'), audio, harness.RATE, subtype='FLOAT')
+    return audio
 
 
 def _render_portable_pressure(sfz: Path) -> dict[str, np.ndarray]:

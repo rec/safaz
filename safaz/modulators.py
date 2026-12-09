@@ -964,9 +964,16 @@ def _lfo_controls(
     callback_groups: dict[LfoControlInput, dict[str, ParsedOpcode]] = {}
     plain = {}
     for (control, kind), declaration in group.items():
-        if (control == 'polyaft' and callback_key_pressure) or (
-            callback_cc
-            and (control == 'chanaft' or isinstance(control, int) and control <= 127)
+        named_key_pressure = callback_cc and declaration.opcode.endswith('polyaft')
+        if (
+            named_key_pressure
+            or (control == 'polyaft' and callback_key_pressure)
+            or (
+                callback_cc
+                and (
+                    control == 'chanaft' or isinstance(control, int) and control <= 127
+                )
+            )
         ):
             callback_groups.setdefault(control, {})[kind] = declaration
         else:
@@ -1011,7 +1018,14 @@ def _lfo_callback_control(
         step = float(values.get('stepcc', '0'))
     except ValueError:
         amount, curve, smoothing, step = float('nan'), -1, -1, -1
-    named_pressure = declaration is not None and declaration.opcode.endswith('chanaft')
+    raw_key_pressure = (
+        control == 'polyaft'
+        and declaration is not None
+        and declaration.opcode.endswith('polyaft')
+    )
+    named_pressure = raw_key_pressure or (
+        declaration is not None and declaration.opcode.endswith('chanaft')
+    )
     levels = custom_curves.get(curve) if not named_pressure else None
     if (
         declaration is None
@@ -1039,10 +1053,14 @@ def _lfo_callback_control(
         p.amount for p in controller_points(1, curve if curve <= 6 else 0, levels)
     ]
     callback = CallbackControlResponse(
-        points=[0.0, 1.0] if control == 'chanaft' else points,
+        points=[0.0, 1.0] if control == 'chanaft' or raw_key_pressure else points,
         step=normalized,
         initial=(points[0] or None) if smoothing and control == 'chanaft' else None,
-        key_pressure_group=f'sfz-curve-{curve}' if control == 'polyaft' else None,
+        key_pressure_group=(
+            f'sfz-curve-{curve}'
+            if control == 'polyaft' and not raw_key_pressure
+            else None
+        ),
     )
     return declaration, amount, Fraction(smoothing, 1000), callback
 

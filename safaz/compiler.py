@@ -1766,8 +1766,25 @@ def _slot(
                     processing.ControlBinding(name=name, control=control),
                 )
             )
+    lfo_declarations = region.opcodes
+    if not ordinary_attack:
+        lfo_declarations = []
+        for declaration in region.opcodes:
+            if (
+                declaration.opcode.endswith('polyaft')
+                and (control := lfo_parameter_control(declaration.opcode)) is not None
+                and (lfo_rate_response if control[1] == 'freq' else lfo_depth_response)
+                == 'sfizz_callback'
+            ):
+                _add_unimplemented(
+                    unimplemented,
+                    declaration,
+                    'Callback key pressure requires an attack region',
+                )
+            else:
+                lfo_declarations.append(declaration)
     rate_controls = lfo_rate_controls(
-        region.opcodes,
+        lfo_declarations,
         lfo_rate_response,
         midi_available,
         output_rate,
@@ -1776,7 +1793,7 @@ def _slot(
         custom_curves=custom_curves,
     )
     depth_controls: dict[str, list[ParsedOpcode]] = {}
-    for declaration in region.opcodes:
+    for declaration in lfo_declarations:
         if (m := lfo_parameter_control(declaration.opcode)) and m[1] == 'depth':
             depth_controls.setdefault(m[0], []).append(declaration)
     numbered, numbered_depths = numbered_lfos(

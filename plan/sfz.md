@@ -425,8 +425,15 @@ without a terminal hold remain open.
   control. enge `1ed50ef` renders separate key tracks in both offline
   backends and verifies silent-callback carry, partial-callback rate
   alignment, and sample-exact replay from an in-progress callback.
-  Native live rendering and safaz opcode mapping remain open. The
-  existing CC130 controller source selects one key per part and curve.
+  enge `21dd431` adds the same behavior in native live playback, with
+  allocation auditing and callback-boundary snapshot replay. The callback
+  rate and depth profiles import and export these named opcodes on ordinary
+  attack regions. The amplifier fixtures verify two independent keys and
+  joining voices against pinned sfizz on all three playback paths. The pitch
+  and first-filter fixtures verify signed depth and rate on held notes,
+  comparing filter playback to the portable filter equations. Canonical
+  re-exports match pinned sfizz. The existing numbered CC130 controller
+  source selects one key per part and curve.
   Legacy depth can cross zero by scaling the destination route independently of
   the oscillator. The moving pitch and named channel volume fixtures
   match pinned sfizz within tolerance. The smoothed ordinary CC fixture

@@ -580,7 +580,12 @@ The `sfizz_callback` rate and depth profiles also apply callback timing to
 legacy LFO MIDI controllers 0 through 127 and named channel pressure
 `freqchanaft` and `depthchanaft`. Ordinary controllers retain their curve,
 step, and smoothing. The named channel pressure forms interpolate raw
-pressure. Legacy named polyphonic pressure retains key-local event timing.
+pressure. Named polyphonic pressure (`freqpolyaft` and `depthpolyaft`)
+interpolates raw values independently for each part and key in attack
+regions. A joining voice reads rate from the start of its first callback
+buffer and depth from its actual output-frame offset. On later callbacks
+both use the output-frame offset. Select `portable_step` for event-timed
+pressure changes.
 
 The same `lfo_depth_response="portable_step"` profile imports plain
 `lfoN_pitch_onccK`, `lfoN_volume_onccK`, and `lfoN_pan_onccK` with a

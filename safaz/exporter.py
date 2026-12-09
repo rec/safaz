@@ -3376,7 +3376,11 @@ def _lfo_rate_export(
         opcodes: list[Opcode] = []
         seen: set[LfoControlInput] = set()
         pending_curves = curves.copy()
-        key_callback = callback_key_pressure and reference.startswith('numbered-lfo-')
+        key_callback = (
+            callback_key_pressure
+            if reference.startswith('numbered-lfo-')
+            else callback_cc
+        )
         for route in routes:
             binding = next(b for b in slot.bindings if b.name == route.source)
             if isinstance(binding, processing.ControlBinding) and binding.callback:
@@ -3519,6 +3523,13 @@ def _lfo_callback_control_export(
                 ]
             }
         )
+    legacy_pressure = isinstance(control, str) and not opcode.startswith('lfo')
+    if legacy_pressure and control == 'polyaft':
+        if (
+            response != processing.CallbackControlResponse(points=[0.0, 1.0])
+            or milliseconds
+        ):
+            return None
     values = _callback_cc_export(
         route,
         response,
@@ -3528,13 +3539,19 @@ def _lfo_callback_control_export(
         percent,
         bounds,
         milliseconds.numerator,
-        cc=control if isinstance(control, int) else PRESSURE_CCS[control],
+        cc=(
+            control
+            if isinstance(control, int)
+            else 129
+            if legacy_pressure
+            else PRESSURE_CCS[control]
+        ),
     )
-    if values is not None and control == 'chanaft' and not opcode.startswith('lfo'):
-        # Legacy named channel pressure has no curve, step, or smoothing opcodes.
+    if values is not None and legacy_pressure:
+        # Legacy named pressure has no curve, step, or smoothing opcodes.
         if len(values) != 1:
             return None
-        return {f'{opcode}chanaft': values[f'{opcode}_oncc129']}
+        return {f'{opcode}{control}': values[f'{opcode}_oncc129']}
     return values
 
 
@@ -3632,7 +3649,7 @@ def _legacy_lfo_depth_export(
         if control is None or control in seen:
             return None
         if callback is not None:
-            if not callback_cc or control == 'polyaft':
+            if not callback_cc:
                 return None
             mapped = _lfo_callback_control_export(
                 slot,
@@ -3649,9 +3666,7 @@ def _legacy_lfo_depth_export(
             amount = float(mapped[_lfo_control_opcode(opcode, control)])
             control_opcodes.update(mapped)
         else:
-            if _lfo_control_input(slot, route, inputs) is None or (
-                callback_cc and control != 'polyaft'
-            ):
+            if _lfo_control_input(slot, route, inputs) is None or callback_cc:
                 return None
             normalized = route.points[-1].amount
             amount = normalized * scale

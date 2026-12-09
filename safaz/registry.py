@@ -389,6 +389,8 @@ def support_table() -> str:
         'The `sfizz_callback` rate and depth profiles apply callback '
         'interpolation, stepping, and smoothing to MIDI CCs. Numbered CC129 '
         'and legacy named channel pressure also support callback timing. '
+        'Legacy named polyphonic pressure interpolates independently for each '
+        'key on ordinary note-on regions under those profiles. '
         'Select `direct_key_pressure_response="sfizz_callback"` for shared '
         'callback key selection and curve processing on numbered CC130.',
         '',

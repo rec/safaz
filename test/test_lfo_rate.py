@@ -849,6 +849,52 @@ def test_numbered_rate_export_diagnoses_native_smoothing() -> None:
     assert 'lfo1_freq_oncc20=' not in exported.contents
 
 
+@pytest.mark.parametrize('prefix', ['amplfo', 'pitchlfo', 'fillfo'])
+def test_legacy_named_pressure_round_trips_as_a_key_local_callback(prefix: str) -> None:
+    result = _compile(
+        '<region> sample=a.wav fil_type=lpf_2p cutoff=1000 '
+        f'{prefix}_wave=0 {prefix}_freq=12 {prefix}_depth=4 '
+        f'{prefix}_freqpolyaft=8 {prefix}_depthpolyaft=-12',
+        profile='sfizz_callback',
+        depth_profile='sfizz_callback',
+    )
+    assert result.complete and result.instrument and result.binding, (
+        result.unimplemented
+    )
+    slot = result.instrument.body.slots[0]
+    pressure = [b for b in slot.bindings if isinstance(b, processing.ControlBinding)]
+    assert len(pressure) == 2
+    for binding in pressure:
+        assert binding.control == 'key-pressure'
+        assert binding.callback == processing.CallbackControlResponse(points=[0.0, 1.0])
+        assert any(
+            s.name == binding.name and s.scope == 'trigger'
+            for s in slot.modulation.sources
+        )
+    exported = exporter.write(
+        result.instrument,
+        midi_binding=result.binding,
+        lfo_rate_response='sfizz_callback',
+        lfo_depth_response='sfizz_callback',
+    )
+    assert exported.complete, exported.unimplemented
+    assert f'{prefix}_freqpolyaft=8' in exported.contents
+    assert f'{prefix}_depthpolyaft=-12' in exported.contents
+
+
+def test_legacy_named_pressure_callback_diagnoses_release_regions() -> None:
+    result = _compile(
+        '<region> sample=a.wav trigger=release amplfo_wave=0 amplfo_freq=12 '
+        'amplfo_depth=4 amplfo_freqpolyaft=8 amplfo_depthpolyaft=-12',
+        profile='sfizz_callback',
+        depth_profile='sfizz_callback',
+    )
+    diagnosed = {
+        i.location.opcode for i in result.unimplemented if 'attack region' in i.reason
+    }
+    assert diagnosed == {'amplfo_freqpolyaft', 'amplfo_depthpolyaft'}
+
+
 def _compile(
     text: str,
     *,
