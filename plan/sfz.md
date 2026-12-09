@@ -176,8 +176,13 @@ in both offline backends using a declared callback end and its complete
 action batch. The render tests verify collapse and reopening, clipped
 pre-entry fades, loops before the authored onset, carried values after a
 callback without CC changes, and sample-exact replay after an
-in-progress callback is restored. Native live scheduling, SFZ import
-and export, and direct moving-waveform comparison against pinned sfizz
+in-progress callback is restored. enge `cf562d3` applies the same
+geometry in native live playback to held voices and notes that start within
+the callback.
+The allocation-audited fixtures verify per-part controls, values carried
+through silent callbacks, and sample-exact replay from a callback boundary.
+SFZ import and export, direct moving-waveform comparison against pinned
+sfizz, and the interaction with finite wrap counts and sustain release
 remain open.
 [Live loop-point reference](../reference_test/test_sample_cc_bounds_edges_source.py)
 
