@@ -47,6 +47,12 @@ additional converter or playback support.
 | Vendor directives and opcodes | Quoted local includes resolve against the main SFZ directory. The `sfizz_inline` profile qualifies one-word definitions, directives after a space or tab following an opcode, and chained directives on one line. Definitions apply in token order through nested includes. A hash attached to an opcode value stays in the value. Include paths, sample values and compound opcode names use the shortest defined macro prefix. Additional vendor directives and opcodes still need compatibility coverage. |
 | Player-dependent sample units | The `sfizz_stream` reverse profile reflects offsets and explicit loop coordinates, ignores embedded reverse loops, and matches pinned sfizz onsets and settled values across frame-zero loops at 24 and 48 kHz source rates. The `portable_onset` sample-window profile imports and exports `offset_ccN` and `end_ccN` for directional, unlooped note-on regions. Held CC changes apply only to later starts. An empty adjusted window applies its chokes without starting a voice. Forward indefinite continuous loops retain end-only CC depths and use the authored loop through release. Both enge offline backends and native live verify the retained loop through release. Transient sfizz empty-voice allocation and controller bounds for other loops remain open. |
 
+The fixed beat LFO profile also supports linear amplitude on the signed
+wave 0 triangle and unipolar pulse waves. Pinned sfizz renders the
+re-exports identically through play, stop, and seeks. Both enge offline
+backends and native live verify amplitude alongside pitch and volume
+on the same oscillator, including snapshot replay.
+
 Pinned sfizz renders `*tri` and `*triangle` identically. At 440 Hz, the
 triangle, square, and saw fixtures verify signed harmonics and fundamental
 gain relative to sine. At 7040 Hz the engine suppresses the foldback of the

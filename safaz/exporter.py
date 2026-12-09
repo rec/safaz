@@ -3214,7 +3214,6 @@ def _lfo_beat_export(slot: Slot) -> tuple[Slot, dict[str, Opcode]]:
                     r.target.parameter
                     in ('tuning_cents', 'pan', *STEREO_TARGETS.values())
                     or r.target.parameter == 'amplitude'
-                    and r.interpolation == modulation.Interpolation.exponential
                 )
                 or r.target.name.startswith('filter-')
                 and r.target.parameter in ('cutoff_hz', 'q')

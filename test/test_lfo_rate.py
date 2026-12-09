@@ -106,7 +106,6 @@ def test_fixed_numbered_beat_lfo_round_trips_shared_pitch_and_volume(
         ('lfo1_beats=2 lfo1_delay=0.1', 'lfo1_delay'),
         ('lfo1_beats=2 lfo1_wave2=0', 'lfo1_wave2'),
         ('lfo1_beats=2 lfo1_wave=12', 'lfo1_wave'),
-        ('lfo1_beats=2 lfo1_amplitude=30', 'lfo1_amplitude'),
     ],
 )
 def test_fixed_numbered_beat_lfo_diagnoses_unsupported_combinations(
@@ -144,6 +143,19 @@ def test_fixed_beat_lfo_requires_explicit_clock_and_waveform_choices(
     assert not result.complete and result.instrument is not None
     assert {d.location.opcode for d in result.unimplemented} == {offending}
     assert not result.instrument.body.slots[0].envelfos
+
+
+def test_beat_lfo_diagnoses_signed_saw_amplitude_without_dropping_volume() -> None:
+    result = _compile(
+        '<region> sample=a.wav amp_veltrack=0 lfo1_beats=2 lfo1_wave=6 '
+        'lfo1_volume=6 lfo1_amplitude=30',
+        profile='diagnose',
+        beat_profile='portable_transport',
+    )
+    assert not result.complete and result.instrument is not None
+    assert {d.location.opcode for d in result.unimplemented} == {'lfo1_amplitude'}
+    slot = result.instrument.body.slots[0]
+    assert [r.name for r in slot.modulation.routes] == ['numbered-lfo-1-volume']
 
 
 @pytest.mark.parametrize('volume_base', ['', 'lfo1_volume=0 '])

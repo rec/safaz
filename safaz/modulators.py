@@ -432,6 +432,7 @@ def _fixed_beat_rate(
             'phase',
             'pitch',
             'volume',
+            'amplitude',
             'pan',
             'position',
             'width',
@@ -454,7 +455,7 @@ def _fixed_beat_rate(
             _add_unimplemented(
                 unimplemented,
                 declaration,
-                'SFZ beat LFO supports fixed pitch, volume, spatial, filter and '
+                'SFZ beat LFO supports fixed pitch, gain, spatial, filter and '
                 'EQ depths on one untimed wave',
             )
         return None
@@ -2023,7 +2024,6 @@ def numbered_source_extent(body: envelfo.LFO | envelfo.Patch) -> float:
 def signed_numbered_amplitude(body: envelfo.LFO | envelfo.Patch) -> bool:
     return (
         isinstance(body, envelfo.LFO)
-        and body.clock == Clock.seconds
         and body.shape == envelfo.Waveform.triangle
         and body.duty_cycle == Fraction(1, 2)
         and body.center == 0

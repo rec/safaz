@@ -403,9 +403,9 @@ def support_table() -> str:
         '`lfoN_eqXbw_onccN` add independent depths within the verified EQ bounds.',
         '',
         '`lfo_beat_response="portable_transport"` maps fixed positive '
-        '`lfoN_beats` periods for numbered pitch, volume, pan, filter cutoff, '
-        'resonance, and EQ frequency, gain and bandwidth on an untimed triangle '
-        'or pulse wave with the corresponding waveform profiles. '
+        '`lfoN_beats` periods for numbered pitch, volume, linear amplitude, pan, '
+        'filter cutoff, resonance, and EQ frequency, gain and bandwidth on an '
+        'untimed triangle or pulse wave with the corresponding waveform profiles. '
         'A host tempo map supplies playing phase. `lfoN_freq` supplies the '
         'per-voice Hz fallback while stopped and defaults to zero.',
         '',

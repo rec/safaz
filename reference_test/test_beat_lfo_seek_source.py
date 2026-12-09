@@ -19,8 +19,10 @@ from enge.synth import EngineError
 from filter_oracle import FilterSpec, apply_filters
 from ufor.control import TempoMap, TempoPoint
 from ufor.events import Trigger
+from ufor.interface import ScoreReference
 
 from safaz.exporter import write
+from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
 
 ONSET, PLAY, SEEK_PLAYING, STOP, SEEK_STOPPED, RESUME = (
@@ -33,9 +35,14 @@ ONSET, PLAY, SEEK_PLAYING, STOP, SEEK_STOPPED, RESUME = (
 )
 
 
-@pytest.mark.parametrize('destination', ['volume', 'pan', 'pulse', 'position'])
+@pytest.mark.parametrize(
+    'destination',
+    ['volume', 'pan', 'pulse', 'position', 'amplitude', 'amplitude-pulse'],
+)
 def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
-    destination: Literal['volume', 'pan', 'pulse', 'position'],
+    destination: Literal[
+        'volume', 'pan', 'pulse', 'position', 'amplitude', 'amplitude-pulse'
+    ],
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -64,6 +71,8 @@ def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
             'pan': 'lfo1_wave=0 lfo1_pan=50\n',
             'position': 'lfo1_wave=0 lfo1_position=50\n',
             'pulse': 'lfo1_wave=3 pan=-100 lfo1_volume=6\n',
+            'amplitude': 'lfo1_wave=0 pan=-100 lfo1_amplitude=50\n',
+            'amplitude-pulse': 'lfo1_wave=3 pan=-100 lfo1_amplitude=50\n',
         }[destination]
     )
     # Every transport event is at the first frame of a probe render block.
@@ -83,11 +92,14 @@ def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
         10 ** (6 / 20) / 2**0.5 if destination == 'position' else 10 ** (3 / 20)
     )
     level = amplitude * compensation * harness.MASTER_GAIN
-    if destination in ('volume', 'pulse'):
+    if destination in ('volume', 'pulse', 'amplitude', 'amplitude-pulse'):
         shape = _seek_triangle(frames)
-        if destination == 'pulse':
+        if destination in ('pulse', 'amplitude-pulse'):
             pulse = _seek_pulse(frames)
-            audible = audio[frames, 0] > level * (1 + 10 ** (6 / 20)) / 2
+            threshold = (
+                0.25 if destination == 'amplitude-pulse' else (1 + 10 ** (6 / 20)) / 2
+            )
+            audible = audio[frames, 0] > level * threshold
             assert audible[0] == pulse[0]
             # The pinned float accumulator can move a discontinuity by up to
             # two frames in this schedule. Verify both the levels and edges.
@@ -98,7 +110,12 @@ def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
                 atol=2,
             )
             shape = audible.astype(float)
-        expected = np.column_stack((10 ** (6 * shape / 20), np.zeros(len(frames))))
+        gain = (
+            0.5 * shape
+            if destination.startswith('amplitude')
+            else 10 ** (6 * shape / 20)
+        )
+        expected = np.column_stack((gain, np.zeros(len(frames))))
         np.testing.assert_allclose(
             audio[frames, 1], 0, rtol=0, atol=harness.FLOAT_ERROR
         )
@@ -108,18 +125,47 @@ def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
     np.testing.assert_allclose(
         audio[frames], expected * level, rtol=0, atol=harness.PCM_ERROR
     )
-    if destination != 'pulse':
+    if destination not in ('pulse', 'amplitude-pulse'):
         assert (
             abs(audio[SEEK_PLAYING, 0] - audio[SEEK_PLAYING - 1, 0])
             > 20 * harness.PCM_ERROR
         )
     assert abs(audio[SEEK_STOPPED, 0] - audio[SEEK_STOPPED - 1, 0]) < harness.PCM_ERROR
-    if destination != 'pulse':
+    if destination not in ('pulse', 'amplitude-pulse'):
         assert abs(audio[RESUME, 0] - audio[RESUME - 1, 0]) > 20 * harness.PCM_ERROR
+    if destination.startswith('amplitude'):
+        imported = read(
+            sfz,
+            amplitude_lfo_response='sfizz_waveforms',
+            lfo_beat_response='portable_transport',
+            midi_binding=SfzMidiBindingRequest(
+                instrument=ScoreReference(path='instrument.toml'),
+                part='main',
+                repeated_key_release='oldest',
+            ),
+        )
+        assert imported.complete and imported.instrument, imported.unimplemented
+        exported = write(
+            imported.instrument,
+            midi_binding=imported.binding,
+            lfo_beat_response='portable_transport',
+        )
+        assert exported.complete, exported.unimplemented
+        roundtrip = folder / 'roundtrip.sfz'
+        roundtrip.write_text(exported.contents)
+        roundtrip_raw = folder / 'roundtrip.f32'
+        subprocess.run(
+            [probe, str(roundtrip), str(events), str(roundtrip_raw)],
+            check=True,
+            timeout=120,
+        )
+        np.testing.assert_array_equal(
+            np.fromfile(roundtrip_raw, dtype=np.float32), audio.ravel()
+        )
 
 
 @pytest.mark.parametrize('wave', [0, 3], ids=['triangle', 'square'])
-@pytest.mark.parametrize('target', ['pan', 'position', 'width'])
+@pytest.mark.parametrize('target', ['pan', 'position', 'width', 'amplitude'])
 def test_fixed_beat_lfo_shares_seeks_across_pitch_volume_and_spatial_stages(
     reference_output: Path,
     wave: int,
@@ -190,6 +236,8 @@ def test_fixed_beat_lfo_shares_seeks_across_pitch_volume_and_spatial_stages(
             expected * np.sin(angle)[:, None]
             + expected[:, ::-1] * np.cos(angle)[:, None]
         )
+    elif target == 'amplitude':
+        expected *= (0.5 * shape)[:, None]
     else:
         expected *= np.sqrt(2) * np.column_stack((np.cos(angle), np.sin(angle)))
     split = SEEK_STOPPED + 173
