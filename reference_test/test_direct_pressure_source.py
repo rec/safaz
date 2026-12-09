@@ -563,6 +563,100 @@ def test_lfo_part_controls_preserve_callback_timing(
             np.testing.assert_allclose(actual[:4096], expected, rtol=0, atol=tolerance)
 
 
+@pytest.mark.parametrize(
+    ('rate_opcode', 'depth_opcode', 'base_rate', 'base_depth', 'rate_cc', 'depth_cc'),
+    [
+        pytest.param('amplfo_freqpolyaft=24', '', 0, 6, 24, 0, id='rate'),
+        pytest.param('', 'amplfo_depthpolyaft=12', 12, 0, 0, 12, id='depth'),
+        pytest.param(
+            'amplfo_freqpolyaft=24', 'amplfo_depthpolyaft=-12', 0, 6, 24, -12, id='both'
+        ),
+    ],
+)
+@pytest.mark.parametrize('second_onset', [256, 940], ids=['held-keys', 'joining-key'])
+@pytest.mark.parametrize('block', [128, 256])
+def test_pinned_legacy_poly_pressure_interpolates_each_held_key(
+    rate_opcode: str,
+    depth_opcode: str,
+    base_rate: int,
+    base_depth: int,
+    rate_cc: int,
+    depth_cc: int,
+    second_onset: int,
+    block: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Legacy LFO qualification requires the pinned sfizz probe')
+    folder = reference_paths[3] / f'legacy-poly-pressure-{request.node.callspec.id}'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(
+        folder / 'sample.wav', np.full(rate, 0.0625), rate, subtype='PCM_16'
+    )
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127 hint_ram_based=1\n'
+        '<global> sample=sample.wav amp_veltrack=0 pitch_keytrack=0 amplfo_wave=0 '
+        f'amplfo_freq={base_rate} amplfo_depth={base_depth} '
+        f'{rate_opcode} {depth_opcode}\n'
+        '<region> key=60 pan=-100\n'
+        '<region> key=61 pan=100\n'
+    )
+    timeline = [
+        (256, 'n', 60, 127),
+        (second_onset, 'n', 61, 127),
+        (520, 'k', 62, 127),
+        (639, 'k', 60, 96),
+        (700, 'k', 61, 32),
+        (716, 'k', 60, 127),
+        (1019, 'k', 61, 64),
+        (1974, 'k', 60, 0),
+        (2300, 'k', 61, 127),
+        (2390, 'k', 61, 0),
+    ]
+    events = folder / 'events.txt'
+    timeline.sort(key=lambda e: e[0])
+    events.write_text(''.join(f'{t} {m} {k} {v}\n' for t, m, k, v in timeline))
+    raw = folder / 'reference.f32'
+    subprocess.run(
+        [probe, str(sfz), str(events), str(raw), '2', str(block)],
+        check=True,
+        timeout=120,
+    )
+    audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+    soundfile.write(raw.with_suffix('.wav'), audio, rate, subtype='FLOAT')
+    for channel, (key, onset) in enumerate(((60, 256), (61, second_onset))):
+        ticks = [0]
+        values = [0]
+        for frame, kind, event_key, value in timeline:
+            if kind == 'k' and event_key == key:
+                start = frame // block * block
+                if start > ticks[-1]:
+                    ticks.append(start)
+                    values.append(values[-1])
+                ticks.append(frame)
+                values.append(value)
+        np.testing.assert_allclose(audio[:onset, channel], 0, atol=1e-15, rtol=0)
+        frames = np.arange(onset, 4096)
+        norm = np.interp(frames, ticks, values) / 127
+        # A joining oscillator reads rate from the start of the first callback
+        # buffer. Its depth uses the pressure at the actual output frame.
+        delay = onset % block
+        rate_frames = np.where(frames < onset + block - delay, frames - delay, frames)
+        rate_norm = np.interp(rate_frames, ticks, values) / 127
+        step = (base_rate + rate_cc * rate_norm) / rate
+        phase = (0.25 + np.r_[0, np.cumsum(step[:-1])]) % 1
+        triangle = 1 - 4 * np.abs(phase - 0.5)
+        expected = audio[onset, channel] * 10 ** (
+            (base_depth + depth_cc * norm) * triangle / 20
+        )
+        assert np.ptp(expected) > 0.01
+        np.testing.assert_allclose(audio[frames, channel], expected, atol=3e-6, rtol=0)
+
+
 def _render_callback_pressure(
     sfz: Path,
     events: Path,

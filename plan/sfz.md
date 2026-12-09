@@ -412,8 +412,18 @@ without a terminal hold remain open.
   also replay from a callback boundary with the same phase and smoother
   state. Legacy LFOs now use callback timing for ordinary MIDI CCs and
   named channel pressure. The amplifier fixtures cover a curved, stepped
-  and smoothed CC and raw channel pressure on a negative depth. Named
-  polyphonic pressure still needs per-key callback interpolation. Legacy
+  and smoothed CC and raw channel pressure on a negative depth.
+  Pinned named `amplfo_freqpolyaft` and `amplfo_depthpolyaft` fixtures
+  verify independent linear pressure tracks for two keys at 128- and
+  256-frame callbacks. Pressure on an unplayed key leaves both tracks
+  unchanged. A joining voice reads the same key's carried pressure and
+  subsequent updates. In its first partial callback, the oscillator
+  integrates the rate buffer from callback offset zero while the depth
+  uses the actual output-frame offset. Subsequent callbacks use the
+  regular block phase for both. The sampler needs per-part, per-key
+  callback tracks with retained pressure through silent callbacks and
+  snapshot restore. The existing CC130 controller source still selects
+  one key per part and curve. Legacy
   depth can cross zero by scaling the destination route independently of
   the oscillator. The moving pitch and named channel volume fixtures
   match pinned sfizz within tolerance. The smoothed ordinary CC fixture
