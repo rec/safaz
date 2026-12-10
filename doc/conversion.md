@@ -252,6 +252,14 @@ accepts -100 through 0 dB. `gate_attack`, `gate_release` and
 `gate_hold` accept 0 through 10 seconds. All four settings default
 to zero. Export keeps the independent detector and the fixed settings.
 Stereo linking and controller opcodes retain diagnostics.
+Static `type=comp` supports independent-channel compression with
+`comp_stlink=0` or an omitted stereo-link setting. `comp_gain` sets
+the input gain from -100 to 100 dB before detection. `comp_threshold`
+accepts -100 through 0 dB, `comp_ratio` accepts 1 through 50, and
+`comp_attack` and `comp_release` accept 0 through 10 seconds. The
+ratio defaults to one. The other four values default to zero. Export
+preserves these settings for the independent detector. Stereo linking
+and controller opcodes retain diagnostics.
 Inherited `effectN` values send a percentage of each slot's post-pan signal
 to the numbered bus. The last inherited or local value wins for each index.
 The last `fxNtomain` and `fxNtomix` values for each index independently set

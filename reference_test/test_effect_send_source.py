@@ -312,6 +312,14 @@ def test_static_effect_width_uses_pinned_crossmix(
         pytest.param('type=limiter', 'fx1', False, id='limiter-driven-fx'),
         pytest.param('type=limiter', 'main', False, id='limiter-driven-main'),
         pytest.param('type=gate', 'fx1', False, id='gate-defaults'),
+        pytest.param('type=comp', 'fx1', False, id='comp-defaults'),
+        pytest.param(
+            'type=comp comp_threshold=-26 comp_attack=0.00017 comp_release=0.0013 '
+            'comp_ratio=6.25 comp_gain=10.5 comp_stlink=0',
+            'main',
+            False,
+            id='comp-driven-main',
+        ),
         pytest.param(
             'type=gate gate_threshold=-30 gate_attack=0.00015 '
             'gate_release=0.0008 gate_hold=0.00065 gate_stlink=0',
@@ -386,7 +394,9 @@ def test_static_effect_preserves_stereo_response(
     lofi = stage.startswith('type=lofi')
     limiter = stage == 'type=limiter'
     gate = stage.startswith('type=gate')
-    clocked = lofi or limiter or gate or stage.startswith('type=apan')
+    compressor = stage.startswith('type=comp')
+    dynamics = limiter or gate or compressor
+    clocked = lofi or dynamics or stage.startswith('type=apan')
     if clocked:
         # An excitation confined to the onset block keeps the pinned
         # stream's held boundary frame out of the processor comparison.
@@ -474,9 +484,9 @@ def test_static_effect_preserves_stereo_response(
         reference,
         comparison=(
             0,
-            8192 if lofi or limiter or gate else 32000 if step_response else 256,
+            8192 if lofi or dynamics else 32000 if step_response else 256,
         ),
-        replay_offset=384 if lofi else 128 if limiter or gate else 16,
+        replay_offset=384 if lofi else 128 if dynamics else 16,
     )
 
 

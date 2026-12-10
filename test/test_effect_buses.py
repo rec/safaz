@@ -12,6 +12,7 @@ from ufor.audio_effects import (
     Gain,
     InputSource,
     Lofi,
+    OversampledCompressor,
     OversampledGate,
     PeakFollowerLimiter,
     ProcessorSource,
@@ -352,6 +353,9 @@ def test_static_width_effect_rejects_noncanonical_channel_matrix() -> None:
         '<effect> bus=fx1 type=gate gate_stlink=1 fx1tomain=50',
         '<effect> bus=fx1 type=gate gate_hold_oncc1=2 fx1tomain=50',
         '<effect> bus=fx1 type=gate gate_release=11 fx1tomain=50',
+        '<effect> bus=fx1 type=comp comp_stlink=1 fx1tomain=50',
+        '<effect> bus=fx1 type=comp comp_gain_oncc1=2 fx1tomain=50',
+        '<effect> bus=fx1 type=comp comp_ratio=0.5 fx1tomain=50',
         '<effect> bus=fx1 type=gain apan_depth=30 fx1tomain=50',
         '<effect> bus=fx1 fx1tomain=101',
         '<effect> bus=fx1 fx1tomain=50\n<effect> bus=main type=fverb',
@@ -527,6 +531,31 @@ def test_static_gate_round_trips_independent_detector(
             attack_seconds=attack,
             release_seconds=release,
             hold_seconds=hold,
+        )
+    ]
+    written = exporter.write(score, output_response=PROFILE)
+    assert written.complete
+    restored = compile_effects(written.contents)
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.effect_buses == score.body.effect_buses
+
+
+def test_static_compressor_preserves_input_gain_and_dynamics() -> None:
+    imported = compile_effects(
+        '<effect> bus=fx1 type=comp comp_stlink=0 comp_threshold=-21.5 '
+        'comp_attack=0.004 comp_release=0.07 comp_ratio=7.25 '
+        'comp_gain=6.125 fx1tomain=70\n'
+        '<region> sample=source.wav effect1=50'
+    )
+    assert imported.complete and (score := imported.instrument) is not None
+    assert score.body.effect_buses[0].graph.processors == [
+        OversampledCompressor(
+            name='comp',
+            threshold_db=-21.5,
+            attack_seconds=0.004,
+            release_seconds=0.07,
+            ratio=7.25,
+            input_gain_db=6.125,
         )
     ]
     written = exporter.write(score, output_response=PROFILE)

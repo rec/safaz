@@ -384,6 +384,10 @@ def _effect_processor(
     values: dict[str, str], rate: float
 ) -> audio_effects.Processor | None:
     kind = values.get('type')
+    if kind == 'comp':
+        return _oversampled_compressor(values)
+    if values.keys() & _COMPRESSOR_FIELDS:
+        return None
     if kind == 'gate':
         return _oversampled_gate(values, rate)
     if values.keys() & _GATE_FIELDS:
@@ -496,6 +500,36 @@ def _effect_processor(
         if gain_db is not None:
             return audio_effects.Gain(name='gain', gain_db=gain_db)
     return None
+
+
+def _oversampled_compressor(
+    values: dict[str, str],
+) -> audio_effects.OversampledCompressor | None:
+    if values.keys() & (_PROCESSOR_FIELDS - {'type', *_COMPRESSOR_FIELDS}):
+        return None
+    if _bounded(values.get('comp_stlink', '0'), 0, 0) is None:
+        return None
+    threshold = _bounded(values.get('comp_threshold', '0'), -100, 0)
+    attack = _bounded(values.get('comp_attack', '0'), 0, 10)
+    release = _bounded(values.get('comp_release', '0'), 0, 10)
+    ratio = _bounded(values.get('comp_ratio', '1'), 1, 50)
+    gain = _bounded(values.get('comp_gain', '0'), -100, 100)
+    if (
+        threshold is None
+        or attack is None
+        or release is None
+        or ratio is None
+        or gain is None
+    ):
+        return None
+    return audio_effects.OversampledCompressor(
+        name='comp',
+        threshold_db=threshold,
+        attack_seconds=attack,
+        release_seconds=release,
+        ratio=ratio,
+        input_gain_db=gain,
+    )
 
 
 def _oversampled_gate(
@@ -667,6 +701,17 @@ def _effect_opcodes(
 
 
 def _stage_opcodes(processor: audio_effects.Processor, rate: float) -> list[str] | None:
+    if isinstance(processor, audio_effects.OversampledCompressor):
+        if processor.mix != 1:
+            return None
+        return [
+            'type=comp',
+            f'comp_threshold={processor.threshold_db!r}',
+            f'comp_attack={processor.attack_seconds!r}',
+            f'comp_release={processor.release_seconds!r}',
+            f'comp_ratio={processor.ratio!r}',
+            f'comp_gain={processor.input_gain_db!r}',
+        ]
     if isinstance(processor, audio_effects.OversampledGate):
         if (
             processor.mix != 1
@@ -880,6 +925,14 @@ _GATE_FIELDS = {
     'gate_hold',
     'gate_stlink',
 }
+_COMPRESSOR_FIELDS = {
+    'comp_threshold',
+    'comp_attack',
+    'comp_release',
+    'comp_ratio',
+    'comp_gain',
+    'comp_stlink',
+}
 _AUTO_PAN_FIELDS = {
     'apan_waveform',
     'apan_freq',
@@ -898,6 +951,7 @@ _PROCESSOR_FIELDS = {
     *_RECTIFIER_FIELDS,
     *_LOFI_FIELDS,
     *_GATE_FIELDS,
+    *_COMPRESSOR_FIELDS,
     *_AUTO_PAN_FIELDS,
 }
 _SECTION_FIELDS = {'output', 'bus', 'directtomain', *_PROCESSOR_FIELDS}
