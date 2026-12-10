@@ -121,7 +121,12 @@ from .parser import (
     _sfz_issue_position,
     sample_paths,
 )
-from .polyphony import MAX_NOTE_VOICES, oversized_batch
+from .polyphony import (
+    MAX_NOTE_VOICES,
+    PolyphonyOverflow,
+    is_release_pool,
+    oversized_batch,
+)
 from .registry import (
     AMP_VELOCITY_CURVE,
     CHANNEL_PRESSURE_CC,
@@ -177,7 +182,7 @@ def compile_instrument(
     output_channels: list[str],
     output_response: OutputResponse = 'diagnose',
     sequence_counter: Literal['reject', 'all_note_ons'] = 'reject',
-    polyphony_overflow: Literal['diagnose', 'oldest_immediate'] = 'diagnose',
+    polyphony_overflow: PolyphonyOverflow = 'diagnose',
     note_polyphony_response: Literal['diagnose', 'portable_release'] = 'diagnose',
     timed_choke_response: TimedChokeResponse = 'diagnose',
     release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
@@ -234,7 +239,7 @@ def compile_instrument(
         raise ValueError('SFZ output requires 2 to 32 distinct names in stereo pairs')
     if sequence_counter not in ('reject', 'all_note_ons'):
         raise ValueError(f'Unknown SFZ sequence counter rule: {sequence_counter}')
-    if polyphony_overflow not in ('diagnose', 'oldest_immediate'):
+    if polyphony_overflow not in ('diagnose', 'oldest_immediate', 'oldest_release'):
         raise ValueError(f'Unknown SFZ polyphony overflow rule: {polyphony_overflow}')
     if note_polyphony_response not in ('diagnose', 'portable_release'):
         raise ValueError(
@@ -1017,7 +1022,7 @@ def _polyphony_pools(
     slots: list[Slot],
     regions: list[ParsedRegion],
     unimplemented: list[UnimplementedFeature],
-    overflow: Literal['diagnose', 'oldest_immediate'],
+    overflow: PolyphonyOverflow,
 ) -> tuple[list[Slot], list[selection.VoicePool]]:
     groups: dict[str, list[tuple[int, ParsedOpcode | None]]] = {}
     for index, region in enumerate(regions):
@@ -1052,12 +1057,18 @@ def _polyphony_pools(
             reason = 'SFZ legato polyphony requires a native note-priority model'
         else:
             maximum = _integer(value, 'polyphony', minimum=1)
+            member_slots = [slots[index] for index, _ in members]
+            release_oldest = overflow == 'oldest_release'
             pools.append(
                 selection.VoicePool(
                     name=group,
                     policy=selection.VoicePolicy(
                         maximum_voices=maximum,
-                        overflow=enums.VoiceOverflow.replace_oldest,
+                        overflow=(
+                            enums.VoiceOverflow.release_oldest
+                            if release_oldest
+                            else enums.VoiceOverflow.replace_oldest
+                        ),
                     ),
                 )
             )
@@ -1067,10 +1078,21 @@ def _polyphony_pools(
                 'SFZ polyphony uses assumed oldest-immediate voice retirement; '
                 'pass polyphony_overflow=oldest_immediate to accept it'
             )
-            oversized = oversized_batch([slots[index] for index, _ in members], maximum)
-            if overflow == 'oldest_immediate' and not oversized:
+            oversized = oversized_batch(member_slots, maximum)
+            if release_oldest and (
+                not is_release_pool(member_slots)
+                or any(
+                    not _normal_polyphony_release(regions[index])
+                    for index, _ in members
+                )
+            ):
+                reason = (
+                    'SFZ oldest_release requires one release trigger kind, '
+                    'effective off_mode=normal, and regions without chokes'
+                )
+            elif overflow != 'diagnose' and not oversized:
                 continue
-            if overflow == 'oldest_immediate':
+            elif overflow != 'diagnose':
                 reason = 'SFZ polyphony limit can reject simultaneous region layers'
             elif oversized:
                 reason += '; limit can reject simultaneous region layers'
@@ -1081,6 +1103,16 @@ def _polyphony_pools(
                 _add_unimplemented(unimplemented, declaration, reason)
                 seen.add(location)
     return slots, pools
+
+
+def _normal_polyphony_release(region: ParsedRegion) -> bool:
+    setter = next(
+        (o for o in reversed(region.opcodes) if o.opcode in ('off_mode', 'off_time')),
+        None,
+    )
+    return (
+        setter is not None and setter.opcode == 'off_mode' and setter.value == 'normal'
+    )
 
 
 def _note_voice_pools(

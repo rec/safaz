@@ -80,7 +80,9 @@ oldest-immediate retirement. The default retains the instrument with a located
 assumption diagnostic; callers can accept the rule explicitly. Conflicting
 limits, legato variants, and limits that may reject simultaneous layers remain
 diagnosed. Eligible pools round-trip when import and export select the same
-retirement profile. The round-robin counter profile is also symmetric.
+retirement profile. The `oldest_release` profile also round-trips
+release-only groups with effective `off_mode=normal` and keeps the evicted
+layer's authored release. The round-robin counter profile is also symmetric.
 Sticky `sw_last` keyswitches now select regions per part, with optional
 `sw_default`; an unmapped key inside the declared switch range clears the
 selection. `loccN`/`hiccN` note-on conditions now use part-local controller

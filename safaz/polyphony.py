@@ -1,8 +1,25 @@
-"""Batch-size validation shared by SFZ polyphony import and export."""
+"""Validation shared by SFZ polyphony import and export."""
 
+from typing import Literal
+
+from ufor.samples.enums import TriggerKind
 from ufor.samples.instrument import Slot
 
 MAX_NOTE_VOICES = 256
+
+PolyphonyOverflow = Literal['diagnose', 'oldest_immediate', 'oldest_release']
+
+
+def is_release_pool(slots: list[Slot]) -> bool:
+    """Check that the pool has a single release trigger kind and no chokes."""
+    return (
+        bool(slots)
+        and slots[0].trigger in (TriggerKind.release, TriggerKind.logical_release)
+        and all(
+            s.trigger == slots[0].trigger and not s.chokes and s.choke_group is None
+            for s in slots
+        )
+    )
 
 
 def oversized_batch(slots: list[Slot], maximum: int) -> bool:

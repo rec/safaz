@@ -17,6 +17,7 @@ from ufor.time import Rate, Timebase
 from safaz import compiler, exporter, parser
 from safaz.model import SfzCompileResult, SfzMidiBindingRequest
 from safaz.modulators import CcCrossfadeResponse
+from safaz.polyphony import PolyphonyOverflow
 
 
 @pytest.mark.parametrize('pan', [-100, -50, 0, 50, 100])
@@ -808,6 +809,22 @@ def test_sfz_polyphony_reports_simultaneous_layers_above_limit() -> None:
     assert any(i.location.path == 'body.voice_pools[0]' for i in exported.unimplemented)
 
 
+@pytest.mark.parametrize(
+    ('trigger', 'off_mode'),
+    [('attack', 'off_mode=normal'), ('release_key', 'off_mode=normal off_time=0.1')],
+)
+def test_sfz_release_pool_reports_incompatible_retirement(
+    trigger: str, off_mode: str
+) -> None:
+    result = _compile(
+        f'<region> sample=sample.wav group=1 polyphony=1 trigger={trigger} {off_mode}',
+        polyphony_overflow='oldest_release',
+    )
+
+    (issue,) = (i for i in result.unimplemented if i.location.opcode == 'polyphony')
+    assert 'oldest_release requires one release trigger kind' in issue.reason
+
+
 def test_sfz_polyphony_distinguishes_unnumbered_group_headers() -> None:
     result = _compile(
         '<group> polyphony=1 <region> sample=sample.wav key=60\n'
@@ -1534,7 +1551,7 @@ def _compile(
     text: str,
     output_channels: list[str] | None = None,
     sequence_counter: Literal['reject', 'all_note_ons'] = 'reject',
-    polyphony_overflow: Literal['diagnose', 'oldest_immediate'] = 'diagnose',
+    polyphony_overflow: PolyphonyOverflow = 'diagnose',
     note_polyphony_response: Literal['diagnose', 'portable_release'] = 'diagnose',
     sample_channels: int = 1,
     midi_binding: SfzMidiBindingRequest | None = None,

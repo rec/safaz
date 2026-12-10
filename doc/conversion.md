@@ -1331,6 +1331,15 @@ shared SFZ group per pool. Groups that could reject simultaneous layers
 retain diagnostics. The profile does not select a retirement rule for
 other SFZ players.
 
+`polyphony_overflow="oldest_release"` selects authored envelope release
+for an evicted layer. Use it with numeric groups containing only
+`trigger=release` layers or only `trigger=release_key` layers. All members
+must use effective `off_mode=normal` and be free of group chokes. Export
+writes that mode on each pooled member. A fading victim leaves the pool
+when its replacement starts, so another replacement can retire the next
+member while the first tail is still audible. The reference fixtures
+qualify a one-voice pool at note-off and sustain-up, including live replay.
+
 Repeated-note limits use `note_polyphony_response="portable_release"` on
 import and export. A numeric group shares one limit from 1 through 256 and
 one mask rule. Omitting `group` means group zero. An onset can select one

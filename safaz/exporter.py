@@ -93,7 +93,12 @@ from .modulators import (
     stopped_frequency_lfo,
     subwave_extent,
 )
-from .polyphony import MAX_NOTE_VOICES, oversized_batch
+from .polyphony import (
+    MAX_NOTE_VOICES,
+    PolyphonyOverflow,
+    is_release_pool,
+    oversized_batch,
+)
 from .registry import (
     CHANNEL_PRESSURE_CC,
     DIRECT_PRESSURE_TARGETS,
@@ -136,7 +141,7 @@ def write(
     midi_binding: PerformanceBindingScore | None = None,
     output_response: OutputResponse = 'diagnose',
     effect_routing: list[SfzEffectRouting] | None = None,
-    polyphony_overflow: Literal['diagnose', 'oldest_immediate'] = 'diagnose',
+    polyphony_overflow: PolyphonyOverflow = 'diagnose',
     note_polyphony_response: Literal['diagnose', 'portable_release'] = 'diagnose',
     timed_choke_response: TimedChokeResponse = 'diagnose',
     release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
@@ -168,7 +173,7 @@ def write(
     """Serialize a native instrument without reading or writing sample assets."""
     if output_response not in ('diagnose', 'stereo_pairs', 'sfizz_static_buses'):
         raise ValueError(f'Unknown SFZ output response: {output_response}')
-    if polyphony_overflow not in ('diagnose', 'oldest_immediate'):
+    if polyphony_overflow not in ('diagnose', 'oldest_immediate', 'oldest_release'):
         raise ValueError(f'Unknown SFZ polyphony overflow rule: {polyphony_overflow}')
     if note_polyphony_response not in ('diagnose', 'portable_release'):
         raise ValueError(
@@ -490,6 +495,8 @@ def write(
         opcodes.extend(sends.get(slot.name, []))
         if slot.voice_pool is not None and slot.voice_pool in limits:
             opcodes.append(Opcode(name='polyphony', value=str(limits[slot.voice_pool])))
+            if polyphony_overflow == 'oldest_release':
+                opcodes.append(Opcode(name='off_mode', value='normal'))
         opcodes.extend(note_pool_opcodes.get(slot.name, []))
         emitted_switches.update(int(o.value) for o in conditions if o.name == 'sw_last')
         has_switch_condition |= any(
@@ -1758,20 +1765,33 @@ def _keyswitch_opcodes(
 
 def _polyphony_limits(
     document: SampleInstrumentScore,
-    overflow: Literal['diagnose', 'oldest_immediate'],
+    overflow: PolyphonyOverflow,
     timed_choke_response: TimedChokeResponse,
     issues: list[UnimplementedFeature],
 ) -> dict[str, int]:
     result: dict[str, int] = {}
+    expected = (
+        enums.VoiceOverflow.release_oldest
+        if overflow == 'oldest_release'
+        else enums.VoiceOverflow.replace_oldest
+    )
     for i, pool in enumerate(document.body.voice_pools):
         members = [s for s in document.body.slots if s.voice_pool == pool.name]
         maximum = pool.policy.maximum_voices
         reason = None
         if (
-            pool.policy.overflow != enums.VoiceOverflow.replace_oldest
+            pool.policy.overflow != expected
             or pool.policy.same_key != enums.SameKey.stack
         ):
-            reason = 'SFZ group polyphony requires stacked notes and oldest replacement'
+            reason = (
+                'SFZ group polyphony requires stacked notes and a matching '
+                'overflow profile'
+            )
+        elif overflow == 'oldest_release' and not is_release_pool(members):
+            reason = (
+                'SFZ oldest_release requires one release trigger kind and regions '
+                'without chokes'
+            )
         elif (
             not members
             or len({_choke_signature(s, timed_choke_response) for s in members}) != 1

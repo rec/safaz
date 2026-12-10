@@ -30,6 +30,7 @@ from .modulators import (
     LfoResponse,
 )
 from .parser import PreprocessorResponse, parse, sample_paths
+from .polyphony import PolyphonyOverflow
 from .release import (
     LoopPointResponse,
     SampleCountResponse,
@@ -50,7 +51,7 @@ def read(
     preprocessor_response: PreprocessorResponse = 'line',
     output_response: OutputResponse = 'diagnose',
     sequence_counter: Literal['reject', 'all_note_ons'] = 'reject',
-    polyphony_overflow: Literal['diagnose', 'oldest_immediate'] = 'diagnose',
+    polyphony_overflow: PolyphonyOverflow = 'diagnose',
     note_polyphony_response: Literal['diagnose', 'portable_release'] = 'diagnose',
     timed_choke_response: TimedChokeResponse = 'diagnose',
     release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',

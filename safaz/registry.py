@@ -244,9 +244,11 @@ def support_table() -> str:
         'The other classifications are reported as unsupported.',
         '',
         'Numeric `polyphony` imports as a group-scoped voice pool using '
-        'oldest-immediate retirement. By default, the instrument is retained '
-        'with a diagnostic; `polyphony_overflow="oldest_immediate"` accepts '
-        'the choice. Conflicting limits, legato values, and limits that may '
+        'oldest-immediate retirement and a default diagnostic. '
+        '`polyphony_overflow="oldest_immediate"` accepts that rule. '
+        "`oldest_release` keeps the evicted layer's normal envelope release "
+        'for release-only groups with one trigger kind and no chokes. '
+        'Conflicting limits, legato values, and limits that may '
         'reject simultaneous layers remain diagnosed. Export preserves eligible '
         'pools with the same explicit retirement profile.',
         '',

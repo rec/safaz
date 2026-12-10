@@ -4,7 +4,7 @@ Generated from `safaz.registry` using the [SFZ Format catalog](https://sfzformat
 
 `supported` entries may have value-specific constraints. `asset_metadata` requires measured or verified sample facts. `ambiguous` requires an explicit player-semantics choice. The other classifications are reported as unsupported.
 
-Numeric `polyphony` imports as a group-scoped voice pool using oldest-immediate retirement. By default, the instrument is retained with a diagnostic; `polyphony_overflow="oldest_immediate"` accepts the choice. Conflicting limits, legato values, and limits that may reject simultaneous layers remain diagnosed. Export preserves eligible pools with the same explicit retirement profile.
+Numeric `polyphony` imports as a group-scoped voice pool using oldest-immediate retirement and a default diagnostic. `polyphony_overflow="oldest_immediate"` accepts that rule. `oldest_release` keeps the evicted layer's normal envelope release for release-only groups with one trigger kind and no chokes. Conflicting limits, legato values, and limits that may reject simultaneous layers remain diagnosed. Export preserves eligible pools with the same explicit retirement profile.
 
 `note_polyphony_response="portable_release"` imports and exports uniform numeric groups with limits from 1 to 256 and one pooled region per onset. `note_selfmask=on` is the default and selects the quietest eligible voice. `off` selects the oldest voice. Victims and their sibling layers enter authored release.
 

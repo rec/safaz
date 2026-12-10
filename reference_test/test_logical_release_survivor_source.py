@@ -20,6 +20,7 @@ from ufor.samples.enums import TriggerKind
 
 from safaz.exporter import write
 from safaz.model import SfzMidiBindingRequest
+from safaz.polyphony import PolyphonyOverflow
 from safaz.reader import read
 
 
@@ -864,6 +865,94 @@ def test_choke_reaches_only_allocated_attacks_in_release(
         assert np.max(np.abs(rendered[choke + 1024 :, 1])) <= harness.PCM_ERROR
 
 
+@pytest.mark.parametrize(
+    ('trigger', 'sustain'),
+    [('release', False), ('release_key', False), ('release', True)],
+    ids=['release', 'release-key', 'release-at-pedal-up'],
+)
+def test_release_layer_pool_keeps_the_evicted_layers_envelope(
+    trigger: str,
+    sustain: bool,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Exact event timing requires the pinned sfizz MIDI probe')
+    source, _, _, output = reference_paths
+    harness.verify_source(source)
+    rate = harness.RATE
+    folder = output / f'release-pool-{trigger}-{sustain}'
+    folder.mkdir()
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<global> amp_veltrack=0 pitch_keytrack=0\n'
+        '<region> sample=silent.wav lokey=60 hikey=62 ampeg_release=0\n'
+        f'<group> group=1 polyphony=1 off_mode=normal trigger={trigger} '
+        'loop_mode=one_shot ampeg_release=0.1\n'
+        '<region> sample=left.wav key=60\n'
+        '<region> sample=right.wav key=61\n'
+        '<region> sample=left.wav key=62\n'
+    )
+    silent = np.zeros(rate)
+    signal = np.full(rate, 0.125)
+    for name, audio in (
+        ('silent.wav', np.column_stack((silent, silent))),
+        ('left.wav', np.column_stack((signal, silent))),
+        ('right.wav', np.column_stack((silent, signal))),
+    ):
+        soundfile.write(folder / name, audio, rate, subtype='PCM_16')
+    releases = [2048, 4096, 6144]
+    timeline = [
+        (512, 'n', 60, 100),
+        (768, 'n', 61, 100),
+        (1024, 'n', 62, 100),
+        (releases[0], 'f', 60, 0),
+    ]
+    if sustain:
+        timeline.extend(
+            [(3072, 'c', 64, 127), (3584, 'f', 61, 0), (releases[1], 'c', 64, 0)]
+        )
+    else:
+        timeline.append((releases[1], 'f', 61, 0))
+    timeline.append((releases[2], 'f', 62, 0))
+    events = folder / 'events.txt'
+    events.write_text(
+        ''.join(f'{t} {m} {number} {value}\n' for t, m, number, value in timeline)
+    )
+    reference = _release_probe(probe, sfz, events, 256)
+    soundfile.write(folder / 'reference.wav', reference, rate, subtype='FLOAT')
+    audible = 100 * harness.PCM_ERROR
+    for cut, old_channel in zip(releases[1:], (0, 1), strict=True):
+        fading = reference[cut + 128 : cut + 512, old_channel]
+        assert fading[0] > fading[-1] > audible
+        assert np.min(reference[cut + 128 : cut + 512, 1 - old_channel]) > audible
+
+    prepared, performance, reexport = _prepare_callback_sampler(
+        sfz,
+        timeline,
+        release_key_response='sfizz_live',
+        polyphony_overflow='oldest_release',
+    )
+    np.testing.assert_array_equal(
+        _release_probe(probe, reexport, events, 256), reference
+    )
+    windows = (slice(4224, 4608), slice(6272, 6656), slice(12288, 13312))
+    for backend in ('numpy', 'native', 'live'):
+        rendered, _ = _render_release_callbacks(
+            prepared, performance, backend, 256, releases[-1]
+        )
+        soundfile.write(folder / f'{backend}.wav', rendered, rate, subtype='FLOAT')
+        for window in windows:
+            np.testing.assert_allclose(
+                rendered[window] * harness.MASTER_GAIN,
+                reference[window],
+                atol=3 * harness.PCM_ERROR,
+                rtol=0,
+            )
+
+
 @pytest.mark.parametrize('pedal', ['none', 'sustain'])
 @pytest.mark.parametrize(
     ('block', 'pitch_cc', 'sounds'),
@@ -1266,6 +1355,8 @@ def _prepare_callback_sampler(
     controller_trigger_response: Literal[
         'portable_message', 'sfizz_changes'
     ] = 'portable_message',
+    release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
+    polyphony_overflow: PolyphonyOverflow = 'diagnose',
 ) -> tuple[sample_instrument.PreparedSampler, list[PerformanceEvent], Path]:
     binding = SfzMidiBindingRequest(
         instrument=ScoreReference(path='instrument.toml'),
@@ -1278,6 +1369,8 @@ def _prepare_callback_sampler(
         sostenuto_response=sostenuto_response,
         timed_choke_response=timed_choke_response,
         controller_trigger_response=controller_trigger_response,
+        release_key_response=release_key_response,
+        polyphony_overflow=polyphony_overflow,
         midi_binding=binding,
     )
     assert compiled.complete and compiled.instrument and compiled.binding, (
@@ -1290,6 +1383,8 @@ def _prepare_callback_sampler(
         sostenuto_response=sostenuto_response,
         timed_choke_response=timed_choke_response,
         controller_trigger_response=controller_trigger_response,
+        release_key_response=release_key_response,
+        polyphony_overflow=polyphony_overflow,
     )
     assert exported.complete, exported.unimplemented
     reexport = sfz.with_name('roundtrip.sfz')
@@ -1300,6 +1395,8 @@ def _prepare_callback_sampler(
         sostenuto_response=sostenuto_response,
         timed_choke_response=timed_choke_response,
         controller_trigger_response=controller_trigger_response,
+        release_key_response=release_key_response,
+        polyphony_overflow=polyphony_overflow,
         midi_binding=binding,
     )
     assert restored.complete and restored.instrument and restored.binding

@@ -681,8 +681,15 @@ without a terminal hold remain open.
   dispatch unchanged. An attack that reaches EOF before the choke is
   skipped. Both offline backends and native live reproduce those outcomes,
   including replay from a checkpoint after the original note-off.
-  Ordering of multiple competing chokes and release-layer voice pools
-  still need qualification.
+  `polyphony_overflow="oldest_release"` imports and exports uniform
+  release-only groups with effective `off_mode=normal` and no chokes.
+  Pinned sfizz and all three enge paths qualify a one-voice pool of
+  `release` or `release_key` layers. The outgoing layer plays its envelope
+  release after the incoming layer acquires the pool slot. The next
+  replacement can retire the new member while the first tail fades.
+  The logical-release fixture also verifies admission at sustain-up.
+  Competing choke order, mixed attack and release pools, sibling retirement,
+  and player-specific victim selection in larger groups remain open.
   The pinned `rt_dead` fixture uses a release-only region and a matching
   note with no attack sample. Explicit `off` stays silent. Explicit `on`
   plays at note-off, or at pedal-up if sustain holds the release. The
