@@ -28,6 +28,12 @@ from safaz.modulators import (
             Fraction(0),
             Fraction(3, 8),
         ),
+        (
+            'lfo1_freq=3 lfo1_wave=1 lfo1_phase=0.375',
+            '2',
+            Fraction(3),
+            Fraction(3, 8),
+        ),
         *(
             (
                 f'lfo1_freq=3 lfo1_wave={n} lfo1_phase=0.125',
@@ -145,7 +151,7 @@ def test_fixed_beat_lfo_requires_explicit_clock_and_waveform_choices(
     assert not result.instrument.body.slots[0].envelfos
 
 
-@pytest.mark.parametrize('wave', [0, 6, 7])
+@pytest.mark.parametrize('wave', [0, 1, 6, 7])
 def test_beat_lfo_round_trips_signed_amplitude_with_default_stopped_rate(
     wave: int,
 ) -> None:

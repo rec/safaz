@@ -41,7 +41,7 @@ additional converter or playback support.
 
 | Area | Ownership and acceptance boundary |
 | --- | --- |
-| Beat-synchronized controls | Pinned sfizz gives staggered notes a common host phase with positive `lfoN_beats` through a tempo change. With transport stopped, each voice advances its own `lfoN_freq` phase. Playback suspends that phase and the next stop resumes it. At a block-aligned seek, playing voices use the new host phase immediately. Stopped voices keep their fallback phase until playback resumes at the new position. `lfo_beat_response="portable_transport"` imports and exports fixed numbered pitch, volume, pan, stereo width, output position, cutoff, resonance and EQ periods on untimed triangle and pulse waves. Both enge offline backends and the live sampler accept a predeclared `TempoMap`. The pitch, volume and pan fixture verifies play, stop, seeks, irregular partitions, and snapshot replay on all three. The pinned two-filter fixture matches static cutoff and resonance for held triangle and pulse. Both offline backends and native live match the moving filter equations for those waves. The held EQ fixture verifies frequency, gain and bandwidth for both waves. Moving EQ checks fixed-tempo portable playback against the equivalent pinned Hz oscillator, with pulse comparisons restricted to settled EQ windows. Native live matches the portable EQ render and replays its snapshot exactly. Unscheduled host changes, modulated periods, additional waveforms and destinations, and sample synchronization remain open. |
+| Beat-synchronized controls | Pinned sfizz gives staggered notes a common host phase with positive `lfoN_beats` through a tempo change. With transport stopped, each voice advances its own `lfoN_freq` phase. Playback suspends that phase and the next stop resumes it. At a block-aligned seek, playing voices use the new host phase immediately. Stopped voices keep their fallback phase until playback resumes at the new position. `lfo_beat_response="portable_transport"` imports and exports fixed numbered pitch, volume, pan, stereo width, output position, cutoff, resonance and EQ periods on untimed deterministic waves 0 through 7. Both enge offline backends and the live sampler accept a predeclared `TempoMap`. The pitch, volume and pan fixture verifies play, stop, seeks, irregular partitions, and snapshot replay on all three. The pinned two-filter fixture matches static cutoff and resonance for held triangle and pulse. Both offline backends and native live match the moving filter equations for those waves. The held EQ fixture verifies frequency, gain and bandwidth for both waves. Moving EQ checks fixed-tempo portable playback against the equivalent pinned Hz oscillator, with pulse comparisons restricted to settled EQ windows. Native live matches the portable EQ render and replays its snapshot exactly. Unscheduled host changes, modulated periods, random and composite waves, additional destinations, and sample synchronization remain open. |
 | Buses, sends and effects | `output_response="stereo_pairs"` maps dry output numbers to configured stereo pairs and supports static pan, width and position within a pair. Pinned sfizz folds the tested pairs in a stereo client. The portable profile reports a missing pair at the authored opcode. Mono regions support live pan. Stereo regions support independent input balance, width and output position driven by CCs, numbered LFOs and fixed linear envelopes on the selected pair. Pinned fixtures verify the selected pair, and enge verifies the portable ramp and snapshot replay offline and in native live playback. Pinned identity and gain fixtures verify isolated pairs and independent direct and return gains offline and in native live playback. Two overlapping voices contribute their post-pan sends to one bus, where a dB gain stage scales the sum before both returns. `output_response="sfizz_static_buses"` imports and exports parallel FX1 through FX256 buses with independent returns and one shared dry gain per stereo pair. Each bus supports an ordered chain of static gain and width stages, verified in pinned sfizz, both enge offline engines, and native live. enge verifies shared state and tap-delay tails through offline and native live snapshots. Other SFZ processors, routing between buses, dynamic controls, and native live post-effect taps remain open. |
 | Generated sources and waveguides | `generated_source_response="sfizz_fixed_phase"` imports and exports fixed-phase sine and silence as mono slots, including mixed file and generated scores. Both enge offline backends and native live verify pitch, phase across snapshot restore, ordinary release, and a silence-triggered choke. enge also verifies generated post-pan effect sends. Pinned sfizz renders the qualified re-export identically. Other waveform families, unison and waveguides remain open. |
 | Vendor directives and opcodes | Quoted local includes resolve against the main SFZ directory. The `sfizz_inline` profile qualifies one-word definitions, directives after a space or tab following an opcode, and chained directives on one line. Definitions apply in token order through nested includes. A hash attached to an opcode value stays in the value. Include paths, sample values and compound opcode names use the shortest defined macro prefix. Additional vendor directives and opcodes still need compatibility coverage. |
@@ -53,9 +53,13 @@ the re-exports identically through play, stop, and seeks. The ramp and saw
 checks compare both slopes and locate wraps within two frames of the exact
 phase. Both enge offline backends and native live verify amplitude alongside
 pitch and volume on the same oscillator, including snapshot replay.
-The pinned parabolic fixture verifies both playing and stopped phase through
-the same seek schedule. Portable parabolic playback still needs support for
-the nonlinear shape with a stopped-rate transport oscillator.
+The portable parabolic beat LFO uses uFor's literal parabolic waveform
+with the same stopped-rate transport clock. The pinned seek fixture
+verifies both phases and renders the volume re-export identically.
+Both offline backends and native live verify signed amplitude, pitch,
+volume, pan, position, width, and both moving filters. The held and moving
+EQ fixtures verify frequency, gain, and bandwidth. The moving EQ compares
+RMS windows with the equivalent pinned Hz oscillator.
 
 Pinned sfizz renders `*tri` and `*triangle` identically. At 440 Hz, the
 triangle, square, and saw fixtures verify signed harmonics and fundamental
@@ -473,8 +477,8 @@ without a terminal hold remain open.
   volume modulation for nonnegative gain, including explicit zero depth.
   An untimed triangle, ramp, or saw can apply signed linear amplitude.
   enge verifies polarity through envelope release and independent CC factors
-  on the ramp and saw. Parabolic, composite, and timed bipolar amplitude
-  remain open.
+  on the ramp and saw. Fixed-frequency parabolic, composite, and timed
+  bipolar amplitude remain open.
   Live pan CCs, numbered pan LFOs and fixed linear pan envelopes use per-frame
   mono pan or stereo balance in enge. Pinned sfizz qualification covers held
   CC values with a moving LFO and linear pan envelope release.

@@ -1216,7 +1216,7 @@ def test_composite_bipolar_numbered_amplitude_diagnoses_only_the_signed_gain() -
     issue = result.unimplemented[0]
     assert isinstance(issue.location, SfzLocation)
     assert issue.location.opcode == 'lfo1_amplitude'
-    assert 'one untimed triangle, ramp or saw' in issue.reason
+    assert 'one untimed triangle, ramp, saw or transport parabolic wave' in issue.reason
 
 
 def test_numbered_cutoff_lfos_round_trip_independent_filters_and_shared_source() -> (

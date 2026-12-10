@@ -173,7 +173,7 @@ def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
     assert abs(audio[SEEK_STOPPED, 0] - audio[SEEK_STOPPED - 1, 0]) < harness.PCM_ERROR
     if destination not in ('pulse', 'amplitude-pulse'):
         assert abs(audio[RESUME, 0] - audio[RESUME - 1, 0]) > 20 * harness.PCM_ERROR
-    if destination.startswith('amplitude'):
+    if destination.startswith('amplitude') or destination == 'volume-parabolic':
         imported = read(
             sfz,
             amplitude_lfo_response='sfizz_waveforms',
@@ -206,7 +206,7 @@ def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
 
 @pytest.mark.parametrize(
     ('wave', 'target'),
-    [(w, t) for w in (0, 3) for t in ('pan', 'position', 'width', 'amplitude')]
+    [(w, t) for w in (0, 1, 3) for t in ('pan', 'position', 'width', 'amplitude')]
     + [(6, 'amplitude'), (7, 'amplitude')],
 )
 def test_fixed_beat_lfo_shares_seeks_across_pitch_volume_and_spatial_stages(
@@ -326,7 +326,7 @@ def test_fixed_beat_lfo_shares_seeks_across_pitch_volume_and_spatial_stages(
     soundfile.write(folder / 'native-live.wav', rendered, rate, subtype='FLOAT')
 
 
-@pytest.mark.parametrize('wave', [0, 3], ids=['triangle', 'pulse'])
+@pytest.mark.parametrize('wave', [0, 1, 3], ids=['triangle', 'parabolic', 'pulse'])
 def test_fixed_beat_lfo_routes_to_both_filters(
     wave: int,
     reference_paths: tuple[Path, Path, Path, Path],
@@ -381,7 +381,7 @@ def test_fixed_beat_lfo_routes_to_both_filters(
     prepared = prepare(document, {document.assets[0].name: decoded})
     end = RESUME + 8192
     frames = np.arange(ONSET, end)
-    signal = _seek_triangle(frames) if wave == 0 else _seek_pulse(frames).astype(float)
+    signal = _seek_wave(frames, wave)
     expected = apply_filters(
         decoded[: end - ONSET],
         [FilterSpec(response='hpf_2p'), FilterSpec(response='lpf_2p')],
@@ -414,7 +414,7 @@ def _check_held_filters(
     probe: str, folder: Path, region: str, filters: str, wave: int
 ) -> None:
     # Hold both targets at the maximum so pinned coefficient smoothing settles.
-    phase = '0.25' if wave == 0 else '0'
+    phase = '0.25' if wave in (0, 1) else '0'
     _check_pinned_held(
         probe,
         folder,
@@ -423,7 +423,7 @@ def _check_held_filters(
     )
 
 
-@pytest.mark.parametrize('wave', [0, 3], ids=['triangle', 'pulse'])
+@pytest.mark.parametrize('wave', [0, 1, 3], ids=['triangle', 'parabolic', 'pulse'])
 def test_sfizz_held_beat_lfo_modulates_eq_frequency_gain_and_bandwidth(
     wave: int,
     reference_paths: tuple[Path, Path, Path, Path],
@@ -437,7 +437,7 @@ def test_sfizz_held_beat_lfo_modulates_eq_frequency_gain_and_bandwidth(
     source = 0.05 * np.sin(2 * np.pi * 2300 * np.arange(rate) / rate)
     soundfile.write(folder / 'tone.wav', source, rate, subtype='PCM_16')
     region = '<region> sample=tone.wav key=60 pitch_keytrack=0 amp_veltrack=0 pan=-100 '
-    phase = '0.25' if wave == 0 else '0'
+    phase = '0.25' if wave in (0, 1) else '0'
     _check_pinned_held(
         probe,
         folder,

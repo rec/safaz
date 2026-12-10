@@ -229,7 +229,9 @@ def test_pinned_eq_clamps_gain_bandwidth_and_q(
     np.testing.assert_array_equal(*rendered)
 
 
-@pytest.mark.parametrize('wave', [None, 0, 3], ids=['elapsed', 'triangle', 'pulse'])
+@pytest.mark.parametrize(
+    'wave', [None, 0, 1, 3], ids=['elapsed', 'triangle', 'parabolic', 'pulse']
+)
 def test_moving_numbered_eq_lfo_tracks_reference_and_restores(
     reference_paths: tuple[Path, Path, Path, Path],
     wave: int | None,

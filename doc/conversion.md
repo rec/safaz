@@ -502,20 +502,20 @@ With the same waveform profiles, numbered `lfoN_amplitude` can multiply
 signed sample gain using one untimed triangle, ramp, or saw (waves 0, 6,
 and 7). A depth of 50 percent scales the centered signal to −0.5 through
 +0.5, including during release. Export preserves the oscillator and its
-amplitude depth. Parabolic, timed, and composite bipolar amplitude retain
-diagnostics.
+amplitude depth. Fixed-frequency parabolic, timed, and composite bipolar
+amplitude retain diagnostics.
 
 `lfo_beat_response="portable_transport"` uses fixed positive `lfoN_beats`
 periods for numbered pitch, volume, linear amplitude, pan, stereo width,
 output position, cutoff, resonance, and EQ frequency, gain and bandwidth
-on an untimed triangle, ramp, saw, or pulse with
+on an untimed triangle, parabolic, ramp, saw, or pulse with
 the matching waveform profile. A host tempo map supplies
 the playing phase. The voice advances its separate `lfoN_freq` phase while
 transport is stopped and resumes it after subsequent stops. The stopped rate
 defaults to zero. Pass the same predeclared `TempoMap` to enge's offline
 or persistent sampler. Native live playback applies the scheduled play,
 stop, and seek points at their exact frames. Linear amplitude uses signed
-gain on the triangle, ramp, and saw, and unipolar gain on pulse waves.
+gain on the triangle, parabolic, ramp, and saw, and unipolar gain on pulse waves.
 
 With a shared MIDI binding, `lfo_rate_response="portable_step"` imports plain
 `lfoN_freq_onccK`, `amplfo_freq_onccK`, `pitchlfo_freq_onccK`, and

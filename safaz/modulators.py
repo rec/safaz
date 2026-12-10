@@ -337,7 +337,13 @@ def numbered_lfos(
             and seeded_wave is None
             and not group.keys() & {'ratio', 'offset', 'scale'}
         ):
-            body = waveform_lfo(values, prefix, output_rate, waves[0])
+            body = waveform_lfo(
+                values,
+                prefix,
+                output_rate,
+                waves[0],
+                literal_parabolic=beat_rate is not None,
+            )
             extent = 1.0
         else:
             body = subwave_lfo(values, prefix, output_rate, waves, step_levels)
@@ -373,7 +379,7 @@ def numbered_lfos(
                 unimplemented,
                 amplitude[0],
                 'Signed SFZ numbered amplitude requires one untimed '
-                'triangle, ramp or saw',
+                'triangle, ramp, saw or transport parabolic wave',
             )
             del depths['amplitude']
         for field in NUMBERED_DEPTH_FIELDS:
@@ -466,11 +472,11 @@ def _fixed_beat_rate(
             index = int(wave.value)
         except ValueError:
             index = None
-        if index not in TRIANGLE_WIDTHS and index not in PULSE_WIDTHS:
+        if index != 1 and index not in TRIANGLE_WIDTHS and index not in PULSE_WIDTHS:
             _add_unimplemented(
                 unimplemented,
                 wave,
-                'SFZ beat LFO requires an untimed triangle, ramp, saw or pulse',
+                'SFZ beat LFO requires an untimed deterministic wave (0 through 7)',
             )
             return None
     try:
@@ -497,7 +503,7 @@ def stopped_frequency_lfo(body: envelfo.LFO) -> tuple[envelfo.LFO, str] | None:
     if (
         body.stopped_rate_hz is None
         or not (
-            body.shape == oscillator.Waveform.triangle
+            body.shape in (oscillator.Waveform.triangle, oscillator.Waveform.parabolic)
             and body.center == 0
             or body.shape == oscillator.Waveform.square
             and body.center == body.depth == 0.5
@@ -1749,9 +1755,20 @@ def accepted_lfo(
 
 
 def waveform_lfo(
-    values: dict[str, str], prefix: str, output_rate: float, wave: int
+    values: dict[str, str],
+    prefix: str,
+    output_rate: float,
+    wave: int,
+    *,
+    literal_parabolic: bool = False,
 ) -> envelfo.LFO | envelfo.Patch:
     if wave == 1:
+        if literal_parabolic:
+            return envelfo.LFO(
+                shape='parabolic',
+                rate=Fraction(values.get(f'{prefix}_freq', '0')),
+                phase=Fraction(values.get(f'{prefix}_phase', '0')) % 1,
+            )
         return parabolic_lfo(values, prefix, output_rate)
     rate = Fraction(values.get(f'{prefix}_freq', '0'))
     delay = Fraction(
@@ -2045,8 +2062,11 @@ def numbered_source_extent(body: envelfo.LFO | envelfo.Patch) -> float:
 def signed_numbered_amplitude(body: envelfo.LFO | envelfo.Patch) -> bool:
     return (
         isinstance(body, envelfo.LFO)
-        and body.shape == envelfo.Waveform.triangle
-        and body.duty_cycle in TRIANGLE_WIDTHS.values()
+        and (
+            body.shape == envelfo.Waveform.parabolic
+            or body.shape == envelfo.Waveform.triangle
+            and body.duty_cycle in TRIANGLE_WIDTHS.values()
+        )
         and body.center == 0
         and body.depth == 1
         and not (body.delay or body.fade_in)
@@ -2177,8 +2197,13 @@ def lfo_values(
         if timing is None:
             return None
         values.update(timing)
+    literal_parabolic = numbered and oscillator.shape == envelfo.Waveform.parabolic
     waves = (
-        (12,) if seeded else (*TRIANGLE_WIDTHS, *PULSE_WIDTHS) if extent == 1 else (1,)
+        (12,)
+        if seeded
+        else (1,)
+        if literal_parabolic or extent != 1
+        else (*TRIANGLE_WIDTHS, *PULSE_WIDTHS)
     )
     for wave in waves:
         candidate = values.copy()
@@ -2186,13 +2211,26 @@ def lfo_values(
             phase = (
                 oscillator.phase
                 + rate * delay
-                - (Fraction(1, 4) if wave in (0, 1) else 0)
+                - (
+                    Fraction(1, 4)
+                    if wave == 0 or wave == 1 and not literal_parabolic
+                    else 0
+                )
             ) % 1
             if (phase_text := _decimal(phase)) is None:
                 continue
             if phase:
                 candidate[f'{prefix}_phase'] = phase_text
-        if waveform_lfo(candidate, prefix, output_rate, wave) == body:
+        if (
+            waveform_lfo(
+                candidate,
+                prefix,
+                output_rate,
+                wave,
+                literal_parabolic=literal_parabolic,
+            )
+            == body
+        ):
             if wave != (0 if numbered else 1):
                 candidate[f'{prefix}_wave'] = str(wave)
             return candidate
