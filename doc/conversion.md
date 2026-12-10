@@ -232,6 +232,15 @@ defaults to zero, which bypasses that stage. Each active stage uses
 the all-pass downsampler. Decimation keeps its clock and held value
 through silent buffers and snapshots. Depths with no representable
 decimation clock and LoFi controller or modulation opcodes retain diagnostics.
+Static `type=apan` uses one free-running oscillator per stage. Waveforms
+0 through 7 select triangle, parabola, the 75%, 50%, 25% and 12.5%
+unipolar pulses, ramp and saw. The right view uses `apan_phase` cycles
+relative to the left view. The default is half a cycle and the importer
+wraps representable signed offsets. `apan_freq` defaults to 0 Hz.
+The stereo gains use independent `apan_dry` and `apan_wet` percentages
+and a linear balance from `apan_depth`. All three percentages default
+to zero. Export preserves the static response. Unrepresentable clocks
+and auto-pan controller opcodes retain diagnostics.
 Inherited `effectN` values send a percentage of each slot's post-pan signal
 to the numbered bus. The last inherited or local value wins for each index.
 The last `fxNtomain` and `fxNtomix` values for each index independently set

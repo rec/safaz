@@ -542,8 +542,9 @@ def support_table() -> str:
         '`output_response="sfizz_static_buses"` adds the Main dry path and parallel '
         'buses `fx1` through `fx256` per pair with ordered static `type=gain`, '
         '`type=width`, two-pole `type=filter`, peaking or shelving `type=eq`, '
-        '`type=rectify` and `type=lofi` stages, inherited `effectN` sends, '
-        'and independent `directtomain`, `fxNtomain` and `fxNtomix` gains.',
+        '`type=rectify`, `type=lofi` and `type=apan` stages, '
+        'inherited `effectN` sends, and independent `directtomain`, '
+        '`fxNtomain` and `fxNtomix` gains.',
         '',
         '`variation_response="portable_seeded"` accepts bounded random gain, '
         'pitch, offset and delay in ordinary note-on regions. It preserves '

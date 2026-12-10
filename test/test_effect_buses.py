@@ -2,6 +2,8 @@ from textwrap import dedent
 
 import pytest
 from ufor.audio_effects import (
+    AutoPan,
+    AutoPanWave,
     ChannelMatrix,
     Connection,
     Crossfader,
@@ -341,6 +343,10 @@ def test_static_width_effect_rejects_noncanonical_channel_matrix() -> None:
         '<effect> bus=fx1 type=rectify rectify_mode=unknown fx1tomain=50',
         '<effect> bus=fx1 type=lofi bitred_oncc1=50 fx1tomain=50',
         '<effect> bus=fx1 type=lofi decim=0.000001 fx1tomain=50',
+        '<effect> bus=fx1 type=apan apan_freq_oncc1=4 fx1tomain=50',
+        '<effect> bus=fx1 type=apan apan_waveform=12 fx1tomain=50',
+        '<effect> bus=fx1 type=apan apan_freq=1e30 fx1tomain=50',
+        '<effect> bus=fx1 type=gain apan_depth=30 fx1tomain=50',
         '<effect> bus=fx1 fx1tomain=101',
         '<effect> bus=fx1 fx1tomain=50\n<effect> bus=main type=fverb',
         '<effect> bus=fx1 type=gain gain=6 fx1tomain=50\n<effect> bus=fx1 type=fverb',
@@ -448,6 +454,36 @@ def test_lofi_round_trips_independent_reduction_and_decimation() -> None:
     assert imported.complete and (score := imported.instrument) is not None
     assert score.body.effect_buses[0].graph.processors == [
         Lofi(name='lofi', bit_reduction=22.5, decimation=64.125)
+    ]
+    written = exporter.write(score, output_response=PROFILE)
+    assert written.complete
+    restored = compile_effects(written.contents)
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.effect_buses == score.body.effect_buses
+
+
+@pytest.mark.parametrize(
+    ('authored', 'phase'), [('-1.375', 0.625), ('-1e-8', 1.0), ('1', 0.0)]
+)
+def test_auto_pan_round_trips_wave_and_wrapped_phase(
+    authored: str, phase: float
+) -> None:
+    imported = compile_effects(
+        '<effect> bus=fx1 type=apan apan_waveform=3 apan_freq=147.25 '
+        f'apan_phase={authored} apan_depth=83.75 apan_dry=7.5 apan_wet=72.125 '
+        'fx1tomain=80\n<region> sample=source.wav effect1=50'
+    )
+    assert imported.complete and (score := imported.instrument) is not None
+    assert score.body.effect_buses[0].graph.processors == [
+        AutoPan(
+            name='apan',
+            wave=AutoPanWave.square,
+            frequency_hz=147.25,
+            phase_offset=phase,
+            depth=0.8375,
+            dry=0.075,
+            wet=0.72125,
+        )
     ]
     written = exporter.write(score, output_response=PROFILE)
     assert written.complete

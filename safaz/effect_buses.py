@@ -384,6 +384,10 @@ def _effect_processor(
     values: dict[str, str], rate: float
 ) -> audio_effects.Processor | None:
     kind = values.get('type')
+    if kind == 'apan':
+        return _auto_pan(values, rate)
+    if values.keys() & _AUTO_PAN_FIELDS:
+        return None
     if kind == 'lofi':
         if values.keys() & (_PROCESSOR_FIELDS - {'type', *_LOFI_FIELDS}):
             return None
@@ -484,6 +488,45 @@ def _effect_processor(
         if gain_db is not None:
             return audio_effects.Gain(name='gain', gain_db=gain_db)
     return None
+
+
+def _auto_pan(values: dict[str, str], rate: float) -> audio_effects.AutoPan | None:
+    if values.keys() & (_PROCESSOR_FIELDS - {'type', *_AUTO_PAN_FIELDS}):
+        return None
+    wave = _bounded(values.get('apan_waveform', '0'), 0, len(_AUTO_PAN_WAVES) - 1)
+    frequency = _bounded(values.get('apan_freq', '0'), 0, 3.4028234663852886e38)
+    phase = _bounded(values.get('apan_phase', '0.5'), -(2**31), 2**31)
+    depth = _bounded(values.get('apan_depth', '0'), 0, 100)
+    dry = _bounded(values.get('apan_dry', '0'), 0, 100)
+    wet = _bounded(values.get('apan_wet', '0'), 0, 100)
+    if (
+        wave is None
+        or wave != int(wave)
+        or frequency is None
+        or phase is None
+        or depth is None
+        or dry is None
+        or wet is None
+    ):
+        return None
+    phase = _float32(phase)
+    if phase >= 2**31:
+        return None
+    phase -= int(phase)
+    processor = audio_effects.AutoPan(
+        name='apan',
+        wave=_AUTO_PAN_WAVES[int(wave)],
+        frequency_hz=frequency,
+        phase_offset=_float32(phase + (phase < 0)),
+        depth=_float32(depth) / 100,
+        dry=_float32(dry) / 100,
+        wet=_float32(wet) / 100,
+    )
+    try:
+        processor.phase_increment(rate)
+    except ValueError:
+        return None
+    return processor
 
 
 def _effect_graph(
@@ -588,6 +631,29 @@ def _effect_opcodes(
 
 
 def _stage_opcodes(processor: audio_effects.Processor, rate: float) -> list[str] | None:
+    if isinstance(processor, audio_effects.AutoPan):
+        if processor.mix != 1 or any(
+            _float32(_float32(v * 100) / 100) != _float32(v)
+            for v in (processor.depth, processor.dry, processor.wet)
+        ):
+            return None
+        try:
+            processor.phase_increment(rate)
+        except ValueError:
+            return None
+        # A tiny negative phase wraps to one after normalization in binary32.
+        phase = (
+            -1e-8 if _float32(processor.phase_offset) == 1 else processor.phase_offset
+        )
+        return [
+            'type=apan',
+            f'apan_waveform={_AUTO_PAN_WAVES.index(processor.wave)}',
+            f'apan_freq={processor.frequency_hz!r}',
+            f'apan_phase={phase!r}',
+            f'apan_depth={processor.depth * 100!r}',
+            f'apan_dry={processor.dry * 100!r}',
+            f'apan_wet={processor.wet * 100!r}',
+        ]
     if isinstance(processor, audio_effects.Lofi):
         if processor.mix != 1:
             return None
@@ -756,6 +822,15 @@ _FILTER_FIELDS = {'filter_type', 'filter_cutoff', 'filter_resonance'}
 _EQ_FIELDS = {'eq_type', 'eq_freq', 'eq_bw', 'eq_gain'}
 _RECTIFIER_FIELDS = {'rectify_mode', 'rectify'}
 _LOFI_FIELDS = {'bitred', 'decim'}
+_AUTO_PAN_FIELDS = {
+    'apan_waveform',
+    'apan_freq',
+    'apan_phase',
+    'apan_depth',
+    'apan_dry',
+    'apan_wet',
+}
+_AUTO_PAN_WAVES = list(audio_effects.AutoPanWave)
 _PROCESSOR_FIELDS = {
     'type',
     'gain',
@@ -764,6 +839,7 @@ _PROCESSOR_FIELDS = {
     *_EQ_FIELDS,
     *_RECTIFIER_FIELDS,
     *_LOFI_FIELDS,
+    *_AUTO_PAN_FIELDS,
 }
 _SECTION_FIELDS = {'output', 'bus', 'directtomain', *_PROCESSOR_FIELDS}
 _RETURN = re.compile(r'fx([0-9]+)to(main|mix)')

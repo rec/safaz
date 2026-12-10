@@ -314,6 +314,23 @@ def test_static_effect_width_uses_pinned_crossmix(
         pytest.param(
             'type=lofi bitred=71.5 decim=100', 'fx1', False, id='lofi-combined'
         ),
+        pytest.param('type=apan', 'fx1', False, id='apan-defaults'),
+        pytest.param(
+            'type=apan apan_waveform=6 apan_depth=75 apan_dry=25 apan_wet=65',
+            'main',
+            False,
+            id='apan-held',
+        ),
+        *[
+            pytest.param(
+                f'type=apan apan_waveform={i} apan_freq=453.125 '
+                'apan_phase=-1.375 apan_depth=83.75 apan_dry=7.5 apan_wet=72.125',
+                'main' if i % 2 else 'fx1',
+                False,
+                id=f'apan-wave-{i}',
+            )
+            for i in range(8)
+        ],
         pytest.param('type=rectify rectify=100', 'fx1', False, id='rectify-half'),
         pytest.param(
             'type=rectify rectify_mode=full rectify=100',
@@ -357,7 +374,8 @@ def test_static_effect_preserves_stereo_response(
     if stage.startswith('type=rectify'):
         excitation[32] = -0.125
     lofi = stage.startswith('type=lofi')
-    if lofi:
+    clocked = lofi or stage.startswith('type=apan')
+    if clocked:
         # An excitation confined to the onset block keeps the pinned
         # stream's held boundary frame out of the processor comparison.
         time = np.arange(240) / harness.RATE
@@ -377,7 +395,7 @@ def test_static_effect_preserves_stereo_response(
         '<region> key=60 pan=-100\n'
         '<region> key=61 pan=100\n'
     )
-    onsets = [256, 30720 if lofi else 512]
+    onsets = [256, 30720 if clocked else 512]
     events = folder / 'events.txt'
     events.write_text(''.join(f'{t} n {key} 127\n' for key, t in enumerate(onsets, 60)))
     imported = reader.read(

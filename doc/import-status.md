@@ -199,8 +199,8 @@ forms of `<curve>`, `<effect>`, and `<sample>` have located diagnostics.
 
 The explicit `sfizz_static_buses` profile maps Main and parallel FX1 through
 FX256 buses per stereo pair, with independent dry and return gains and ordered
-static gain, width, two-pole filter, peaking or shelving EQ, rectifier, and
-LoFi stages on each bus.
+static gain, width, two-pole filter, peaking or shelving EQ, rectifier,
+LoFi, and eight-waveform auto-pan stages on each bus.
 `sfizz_fixed_phase` maps built-in sine and silence to generated sampler slots.
 `portable_band_limited` adds triangle, square, and saw with an explicit
 portable phase, signed gain, and harmonic cutoff driven by the resolved pitch.
