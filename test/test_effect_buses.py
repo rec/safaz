@@ -12,6 +12,7 @@ from ufor.audio_effects import (
     Gain,
     InputSource,
     Lofi,
+    PeakFollowerLimiter,
     ProcessorSource,
     Rectifier,
 )
@@ -346,6 +347,7 @@ def test_static_width_effect_rejects_noncanonical_channel_matrix() -> None:
         '<effect> bus=fx1 type=apan apan_freq_oncc1=4 fx1tomain=50',
         '<effect> bus=fx1 type=apan apan_waveform=12 fx1tomain=50',
         '<effect> bus=fx1 type=apan apan_freq=1e30 fx1tomain=50',
+        '<effect> bus=fx1 type=limiter gain=6 fx1tomain=50',
         '<effect> bus=fx1 type=gain apan_depth=30 fx1tomain=50',
         '<effect> bus=fx1 fx1tomain=101',
         '<effect> bus=fx1 fx1tomain=50\n<effect> bus=main type=fverb',
@@ -484,6 +486,22 @@ def test_auto_pan_round_trips_wave_and_wrapped_phase(
             dry=0.075,
             wet=0.72125,
         )
+    ]
+    written = exporter.write(score, output_response=PROFILE)
+    assert written.complete
+    restored = compile_effects(written.contents)
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.effect_buses == score.body.effect_buses
+
+
+def test_static_limiter_round_trips_the_peak_follower() -> None:
+    imported = compile_effects(
+        '<effect> bus=fx1 type=limiter fx1tomain=70\n'
+        '<region> sample=source.wav effect1=50'
+    )
+    assert imported.complete and (score := imported.instrument) is not None
+    assert score.body.effect_buses[0].graph.processors == [
+        PeakFollowerLimiter(name='limiter')
     ]
     written = exporter.write(score, output_response=PROFILE)
     assert written.complete

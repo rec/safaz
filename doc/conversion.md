@@ -241,6 +241,11 @@ The stereo gains use independent `apan_dry` and `apan_wet` percentages
 and a linear balance from `apan_depth`. All three percentages default
 to zero. Export preserves the static response. Unrepresentable clocks
 and auto-pan controller opcodes retain diagnostics.
+Static `type=limiter` has no processor opcodes. It uses independent
+peak followers for the stereo channels and two-times all-pass
+resampling. The gain starts at zero and follows a smoothed
+unity-target response. It can overshoot unity on transients.
+Export requires the processor's full wet response.
 Inherited `effectN` values send a percentage of each slot's post-pan signal
 to the numbered bus. The last inherited or local value wins for each index.
 The last `fxNtomain` and `fxNtomix` values for each index independently set

@@ -309,6 +309,8 @@ def test_static_effect_width_uses_pinned_crossmix(
         ),
         pytest.param('type=rectify', 'fx1', False, id='rectify-defaults'),
         pytest.param('type=lofi', 'fx1', False, id='lofi-bypass'),
+        pytest.param('type=limiter', 'fx1', False, id='limiter-driven-fx'),
+        pytest.param('type=limiter', 'main', False, id='limiter-driven-main'),
         pytest.param('type=lofi bitred=83.5', 'fx1', False, id='lofi-bitred'),
         pytest.param('type=lofi decim=61.25', 'main', False, id='lofi-decim'),
         pytest.param(
@@ -374,7 +376,8 @@ def test_static_effect_preserves_stereo_response(
     if stage.startswith('type=rectify'):
         excitation[32] = -0.125
     lofi = stage.startswith('type=lofi')
-    clocked = lofi or stage.startswith('type=apan')
+    limiter = stage == 'type=limiter'
+    clocked = lofi or limiter or stage.startswith('type=apan')
     if clocked:
         # An excitation confined to the onset block keeps the pinned
         # stream's held boundary frame out of the processor comparison.
@@ -385,9 +388,17 @@ def test_static_effect_preserves_stereo_response(
     soundfile.write(folder / 'source.wav', excitation, harness.RATE, subtype='PCM_16')
     sfz = folder / 'instrument.sfz'
     end = harness.RATE - 1 if step_response else 4095
+    stage_gain = 18 if limiter and bus == 'fx1' else -6
+    main_drive = (
+        '<effect> output=1 bus=main type=gain gain=18\n'
+        if limiter and bus == 'main'
+        else ''
+    )
     sfz.write_text(
         '<control> set_cc7=127\n'
-        '<effect> output=1 bus=fx1 type=gain gain=-6 directtomain=25 fx1tomix=65\n'
+        f'<effect> output=1 bus=fx1 type=gain gain={stage_gain} '
+        'directtomain=25 fx1tomix=65\n'
+        f'{main_drive}'
         f'<effect> output=1 bus={bus} {stage}\n'
         f'<global> sample=source.wav end={end} '
         'loop_mode=one_shot amp_veltrack=0 '
@@ -443,8 +454,8 @@ def test_static_effect_preserves_stereo_response(
         folder,
         onsets,
         reference,
-        comparison=(0, 8192 if lofi else 32000 if step_response else 256),
-        replay_offset=384 if lofi else 16,
+        comparison=(0, 8192 if lofi or limiter else 32000 if step_response else 256),
+        replay_offset=384 if lofi else 128 if limiter else 16,
     )
 
 

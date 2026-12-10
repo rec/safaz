@@ -384,6 +384,10 @@ def _effect_processor(
     values: dict[str, str], rate: float
 ) -> audio_effects.Processor | None:
     kind = values.get('type')
+    if kind == 'limiter':
+        if values.keys() & (_PROCESSOR_FIELDS - {'type'}):
+            return None
+        return audio_effects.PeakFollowerLimiter(name='limiter')
     if kind == 'apan':
         return _auto_pan(values, rate)
     if values.keys() & _AUTO_PAN_FIELDS:
@@ -631,6 +635,8 @@ def _effect_opcodes(
 
 
 def _stage_opcodes(processor: audio_effects.Processor, rate: float) -> list[str] | None:
+    if isinstance(processor, audio_effects.PeakFollowerLimiter):
+        return ['type=limiter'] if processor.mix == 1 else None
     if isinstance(processor, audio_effects.AutoPan):
         if processor.mix != 1 or any(
             _float32(_float32(v * 100) / 100) != _float32(v)
