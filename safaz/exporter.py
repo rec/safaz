@@ -24,7 +24,9 @@ from ufor.samples.onset import OnsetGrid
 from ufor.samples.source import (
     BandLimitedSource,
     NoiseSource,
+    PitchedGeneratedSource,
     SineSource,
+    UnisonSource,
     generated_input_channels,
 )
 from ufor.samples.window import SourceWindowControls
@@ -45,7 +47,12 @@ from .filters import (
     nearby_values,
 )
 from .flex_envelope import flex_envelope_export, flex_envelope_values
-from .generated import NOISE_SOURCES, GeneratedSourceResponse, shift_sine_phase
+from .generated import (
+    NOISE_SOURCES,
+    GeneratedSourceResponse,
+    sfizz_unison_voices,
+    shift_sine_phase,
+)
 from .loop_crossfade import DEFAULT_CROSSFADE_SECONDS, pre_entry_crossfade_frames
 from .model import (
     InstrumentLocation,
@@ -760,7 +767,8 @@ def _region(
     sample_slice = None
     pitched_source = False
     oscillator_phase: float | None = None
-    stereo_noise = False
+    oscillator_multi: int | None = None
+    oscillator_detune: float | None = None
     if isinstance(slot, GeneratedSampleSlot):
         if slot.random_phase and generated_source_response not in (
             'portable_band_limited',
@@ -775,7 +783,7 @@ def _region(
             )
             return None
         if isinstance(
-            slot.source, BandLimitedSource
+            slot.source, (BandLimitedSource, UnisonSource)
         ) and generated_source_response not in (
             'portable_band_limited',
             'portable_noise',
@@ -809,21 +817,36 @@ def _region(
                 'generated_source_response="sfizz_fixed_phase"',
             )
             return None
-        pitched_source = isinstance(slot.source, (BandLimitedSource, SineSource))
-        if isinstance(slot.source, SineSource):
-            oscillator_phase = shift_sine_phase(slot.source.phase_cycles)
-            if shift_sine_phase(oscillator_phase) != slot.source.phase_cycles:
-                _issue(
-                    issues,
-                    f'{path}.source.phase_cycles',
-                    slot.source.phase_cycles,
-                    'Sine phase has no exact SFZ round trip',
-                )
-                return None
-            sample = '*sine'
-        elif isinstance(slot.source, BandLimitedSource):
-            sample = f'*{slot.source.waveform}'
+        if isinstance(slot.source, PitchedGeneratedSource):
+            pitched_source = True
+            waveform = (
+                'sine' if isinstance(slot.source, SineSource) else slot.source.waveform
+            )
+            sample = f'*{waveform}'
             oscillator_phase = slot.source.phase_cycles
+            if waveform == 'sine':
+                oscillator_phase = shift_sine_phase(oscillator_phase)
+                if shift_sine_phase(oscillator_phase) != slot.source.phase_cycles:
+                    _issue(
+                        issues,
+                        f'{path}.source.phase_cycles',
+                        slot.source.phase_cycles,
+                        'Sine phase has no exact SFZ round trip',
+                    )
+                    return None
+            if isinstance(slot.source, UnisonSource):
+                oscillator_multi = len(slot.source.voices)
+                oscillator_detune = -slot.source.voices[1].detune_cents
+                if oscillator_multi < 3 or slot.source.voices != sfizz_unison_voices(
+                    oscillator_multi, oscillator_detune
+                ):
+                    _issue(
+                        issues,
+                        f'{path}.source.voices',
+                        slot.source.voices,
+                        'Unison voices do not match the SFZ detune and stereo gains',
+                    )
+                    return None
         elif isinstance(slot.source, NoiseSource):
             noise_sample = next(
                 (
@@ -843,7 +866,7 @@ def _region(
                 )
                 return None
             sample = noise_sample
-            stereo_noise = slot.source.stereo
+            oscillator_multi = 3 if slot.source.stereo else None
         else:
             sample = '*silence'
         if slot.random_phase:
@@ -957,8 +980,12 @@ def _region(
         opcodes.append(
             Opcode(name='oscillator_phase', value=_number_text(oscillator_phase))
         )
-    if stereo_noise:
-        opcodes.append(Opcode(name='oscillator_multi', value='3'))
+    if oscillator_multi is not None:
+        opcodes.append(Opcode(name='oscillator_multi', value=str(oscillator_multi)))
+    if oscillator_detune is not None:
+        opcodes.append(
+            Opcode(name='oscillator_detune', value=_number_text(oscillator_detune))
+        )
     if pair:
         opcodes.append(Opcode(name='output', value=str(pair)))
     if spatial is not None:

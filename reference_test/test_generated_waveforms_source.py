@@ -264,7 +264,9 @@ def test_pinned_noise_uses_independent_stereo_draws_at_three_oscillators(
         assert deviations[1] == pytest.approx(deviations[0], rel=0.035)
 
 
-def test_pinned_three_oscillator_unison_spreads_detuned_sines_across_stereo(
+@pytest.mark.parametrize('cents', [(0, -100, 100), (0, -100, 100, -25, 25)])
+def test_pinned_oscillator_unison_spreads_detuned_sines_across_stereo(
+    cents: tuple[int, ...],
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -273,25 +275,78 @@ def test_pinned_three_oscillator_unison_spreads_detuned_sines_across_stereo(
         pytest.skip('Generated oscillator unison requires the pinned sfizz probe')
     source, _, _, output = reference_paths
     harness.verify_source(source)
-    folder = output / 'generated-unison-three'
+    count = len(cents)
+    folder = output / f'generated-unison-{count}'
     folder.mkdir()
     audio = _render(
-        probe, folder, 'sine', 69, 'pan=0 oscillator_multi=3 oscillator_detune=100'
+        probe,
+        folder,
+        'sine',
+        69,
+        f'pan=0 oscillator_multi={count} oscillator_detune=100',
     )
+    imported = read(
+        folder / 'sine.sfz',
+        generated_source_response='portable_band_limited',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert imported.complete and imported.instrument is not None, imported.unimplemented
+    exported = write(
+        imported.instrument,
+        generated_source_response='portable_band_limited',
+        midi_binding=imported.binding,
+    )
+    assert exported.complete, exported.unimplemented
+    exported_path = folder / 'exported.sfz'
+    exported_path.write_text(exported.contents)
+    raw = folder / 'exported.f32'
+    subprocess.run(
+        [probe, str(exported_path), str(folder / 'events.txt'), str(raw)],
+        check=True,
+        timeout=120,
+    )
+    reexported = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+    np.testing.assert_array_equal(reexported, audio)
+    prepared = prepare(imported.instrument, {})
+    actions = prepare_trace(
+        prepared,
+        [
+            Trigger(
+                tick=256,
+                ordinal=0,
+                part='main',
+                trigger_id='note',
+                key=69,
+                pitch_hz=440,
+            )
+        ],
+        seed=1,
+    ).actions
+    portable = (
+        OfflineSampler(prepared, 'native').advance(actions, 0, harness.RATE)
+        * harness.MASTER_GAIN
+    )
+    soundfile.write(folder / 'portable.wav', portable, harness.RATE, subtype='FLOAT')
     age = np.arange(4096, 46080)
-    frequencies = 440 * 2 ** (np.array([0, -100, 100]) / 1200)
+    frequencies = 440 * 2 ** (np.array(cents) / 1200)
     angles = 2 * np.pi * age[:, None] * frequencies / harness.RATE
     basis = np.concatenate((np.sin(angles), np.cos(angles)), axis=1)
-    coefficients, _, _, _ = np.linalg.lstsq(basis, audio[age + 256], rcond=None)
-    levels = np.hypot(coefficients[:3], coefficients[3:])
-    assert levels[2, 0] > 0.02 and levels[0, 1] > 0.02
-    assert levels[2, 0] == pytest.approx(levels[0, 1], rel=0.005)
-    np.testing.assert_allclose(
-        levels / np.max(levels, axis=0),
-        [[0, 1], [0.5, 0.5], [1, 0]],
-        rtol=0,
-        atol=0.005,
-    )
+    left = np.linspace(0, 1, count)
+    for rendered in (audio, portable):
+        coeff, _, _, _ = np.linalg.lstsq(basis, rendered[age + 256], rcond=None)
+        levels = np.hypot(coeff[:count], coeff[count:])
+        assert levels[-1, 0] > 0.02 and levels[0, 1] > 0.02
+        assert levels[-1, 0] == pytest.approx(levels[0, 1], rel=0.005)
+        np.testing.assert_allclose(
+            levels / np.max(levels, axis=0),
+            np.column_stack((left, 1 - left)),
+            rtol=0,
+            atol=0.005,
+        )
 
 
 def test_pinned_generated_saw_drops_its_fourth_harmonic_at_one_table_boundary(

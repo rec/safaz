@@ -15,6 +15,7 @@ from ufor.samples.source import (
     NoiseSource,
     SilenceSource,
     SineSource,
+    UnisonSource,
 )
 from ufor.samples.trace import VoiceStart, prepare
 
@@ -307,9 +308,9 @@ def test_noise_generators_round_trip_without_file_assets(
     assert restored.instrument.body.slots == [slot]
 
 
-def test_oscillator_multi_diagnoses_unison_on_periodic_sources(tmp_path: Path) -> None:
+def test_oscillator_multi_diagnoses_two_operator_modulation(tmp_path: Path) -> None:
     sfz = tmp_path / 'unison.sfz'
-    sfz.write_text('<region> sample=*sine key=69 oscillator_multi=3\n')
+    sfz.write_text('<region> sample=*sine key=69 oscillator_multi=2\n')
     result = read(sfz, generated_source_response='portable_noise')
     (issue,) = result.unimplemented
     assert isinstance(issue.location, SfzLocation)
@@ -346,6 +347,46 @@ def test_random_oscillator_phase_round_trips_as_one_seeded_draw(
     sfz.write_text(exported.contents)
     restored = read(sfz, generated_source_response='portable_band_limited')
     assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots == [slot]
+
+
+def test_nine_oscillator_triangle_unison_round_trips_seeded_phase(
+    tmp_path: Path,
+) -> None:
+    sfz = tmp_path / 'unison.sfz'
+    sfz.write_text(
+        '<region> sample=*tri key=69 oscillator_multi=9 oscillator_detune=-80 '
+        'oscillator_phase=-1 oscillator_mode=0\n'
+    )
+    result = read(sfz, generated_source_response='portable_band_limited')
+    assert result.complete and result.instrument is not None, result.unimplemented
+    (slot,) = result.instrument.body.slots
+    assert isinstance(slot, GeneratedSampleSlot) and slot.random_phase
+    assert isinstance(slot.source, UnisonSource)
+    assert slot.source.phase_cycles == 0
+    assert [v.detune_cents for v in slot.source.voices] == [
+        0,
+        80,
+        -80,
+        20,
+        -20,
+        40,
+        -40,
+        60,
+        -60,
+    ]
+    assert [(v.left_gain, v.right_gain) for v in slot.source.voices] == [
+        (i / 8, (8 - i) / 8) for i in range(9)
+    ]
+    exported = write(
+        result.instrument, generated_source_response='portable_band_limited'
+    )
+    assert exported.complete, exported.unimplemented
+    assert 'sample=*triangle\n' in exported.contents
+    assert 'oscillator_phase=-1\n' in exported.contents
+    sfz.write_text(exported.contents)
+    restored = read(sfz, generated_source_response='portable_band_limited')
+    assert restored.complete and restored.instrument is not None, restored.unimplemented
     assert restored.instrument.body.slots == [slot]
 
 

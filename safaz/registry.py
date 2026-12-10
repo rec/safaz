@@ -273,6 +273,8 @@ def support_table() -> str:
         'band-limited waves with fixed phase from zero through one cycle. '
         'Export spells the triangle `*triangle`. '
         'Negative phase selects one seeded phase per periodic voice. '
+        '`oscillator_multi` from 3 through 9 and `oscillator_detune` select '
+        'a stereo periodic stack with shared onset phase. '
         '`generated_source_response="portable_noise"` adds `*noise` and '
         '`*gnoise` with seeded per-voice streams. `oscillator_multi` from 3 '
         'through 9 selects independent stereo streams for these generators. '
@@ -728,6 +730,8 @@ PARSABLE_OPCODES = {
     'off_time',
     'offset',
     'offset_random',
+    'oscillator_detune',
+    'oscillator_mode',
     'oscillator_multi',
     'oscillator_phase',
     'output',
@@ -811,6 +815,8 @@ AMBIGUOUS_OPCODES = {
     'note_polyphony',
     'note_selfmask',
     'off_time',
+    'oscillator_detune',
+    'oscillator_mode',
     'oscillator_multi',
     'oscillator_phase',
     'amp_random',

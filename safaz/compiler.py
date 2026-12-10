@@ -42,8 +42,10 @@ from ufor.samples.onset import OnsetGrid
 from ufor.samples.source import (
     BandLimitedSource,
     GeneratedSource,
+    PitchedGeneratedSource,
     SilenceSource,
     SineSource,
+    UnisonSource,
     generated_input_channels,
 )
 from ufor.samples.variation import Variation
@@ -67,6 +69,7 @@ from .generated import (
     BAND_LIMITED_SOURCE_WAVES,
     NOISE_SOURCES,
     GeneratedSourceResponse,
+    sfizz_unison_voices,
     shift_sine_phase,
 )
 from .loop_crossfade import DEFAULT_CROSSFADE_SECONDS, pre_entry_crossfade_frames
@@ -1543,7 +1546,12 @@ def _slot(
             return None
         generated, random_phase = source
     else:
-        for name in ('oscillator_phase', 'oscillator_multi'):
+        for name in (
+            'oscillator_phase',
+            'oscillator_multi',
+            'oscillator_detune',
+            'oscillator_mode',
+        ):
             if (opcode := declarations.get(name)) is not None:
                 _add_unimplemented(
                     unimplemented,
@@ -1571,7 +1579,7 @@ def _slot(
         highest_key=high_key,
         reference_pitch_hz=(
             440.0 * 2 ** ((pitch_keycenter - 69) / 12)
-            if tracking or isinstance(generated, (SineSource, BandLimitedSource))
+            if tracking or isinstance(generated, PitchedGeneratedSource)
             else None
         ),
         minimum_velocity=_velocity(values.get('lovel', '1'), 'lovel'),
@@ -2898,14 +2906,47 @@ def _generated_source(
             'Generated SFZ sources require a note-on region',
         )
         return None
+    periodic_wave = 'sine' if sample == '*sine' else waveform
+    if (mode := declarations.get('oscillator_mode')) is not None and (
+        periodic_wave is None
+        or _integer(mode.value, 'oscillator_mode', minimum=0, maximum=2) != 0
+    ):
+        _add_unimplemented(
+            issues, mode, 'Portable periodic oscillators require oscillator_mode=0'
+        )
+    count = 1
+    unison = False
     if (multi := declarations.get('oscillator_multi')) is not None:
-        if noise is None:
-            _add_unimplemented(
-                issues, multi, 'Oscillator unison requires a stereo oscillator source'
-            )
-        else:
-            count = _integer(multi.value, 'oscillator_multi', minimum=1, maximum=9)
+        count = _integer(multi.value, 'oscillator_multi', minimum=1, maximum=9)
+        if noise is not None:
             noise = noise.model_copy(update={'stereo': count >= 3})
+        elif periodic_wave is not None and (
+            count == 1
+            or (count >= 3 and response in ('portable_band_limited', 'portable_noise'))
+        ):
+            unison = count >= 3
+        else:
+            _add_unimplemented(
+                issues,
+                multi,
+                'Oscillator unison requires three through nine periodic voices '
+                'and a portable generator profile',
+            )
+    detune = 0.0
+    if (opcode := declarations.get('oscillator_detune')) is not None:
+        if unison:
+            detune = _number(opcode.value, 'oscillator_detune')
+            if not -12000 <= detune <= 12000:
+                _add_unimplemented(
+                    issues,
+                    opcode,
+                    'Oscillator detune must be between -12000 and 12000 cents',
+                )
+                return None
+        else:
+            _add_unimplemented(
+                issues, opcode, 'Oscillator detune requires portable unison'
+            )
     phase_cycles = 0.0
     random_phase = False
     if (phase := declarations.get('oscillator_phase')) is not None:
@@ -2956,6 +2997,15 @@ def _generated_source(
                 issues, opcode, 'Generated SFZ sources have no file bounds or traversal'
             )
         return None
+    if unison and periodic_wave is not None:
+        phase = phase_cycles % 1
+        if periodic_wave == 'sine' and not random_phase:
+            phase = shift_sine_phase(phase)
+        return UnisonSource(
+            waveform=periodic_wave,
+            phase_cycles=phase,
+            voices=sfizz_unison_voices(count, detune),
+        ), random_phase
     if sample == '*sine':
         return SineSource(
             phase_cycles=0 if random_phase else shift_sine_phase(phase_cycles % 1)
