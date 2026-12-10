@@ -853,6 +853,81 @@ def test_pinned_legacy_poly_pressure_interpolates_each_held_key(
         np.testing.assert_allclose(actual[:4096], audio[:4096], atol=3e-6, rtol=0)
 
 
+@pytest.mark.parametrize('block', [256, 257])
+@pytest.mark.parametrize(
+    'composite', [False, True], ids=['single-wave', 'timed-composite']
+)
+def test_numbered_signed_amplitude_depth_uses_the_callback_cc_trajectory(
+    block: int,
+    composite: bool,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Amplitude depth qualification requires the pinned sfizz probe')
+    folder = reference_paths[3] / f'amplitude-depth-callback-{block}-{composite}'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    if composite:
+        oscillator = (
+            'lfo1_freq=5.859375 lfo1_phase=0.125 lfo1_wave=1 '
+            'lfo1_wave2=0 lfo1_ratio2=0.5 lfo1_scale2=0.5 '
+            'lfo1_delay=0.0078125 lfo1_fade=0.03125 '
+            'lfo1_amplitude_smoothcc21=2 lfo1_amplitude_stepcc22=25'
+        )
+    else:
+        oscillator = 'lfo1_freq=0 lfo1_wave=6'
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
+        'pan=-100 loop_mode=loop_continuous loop_start=16 loop_end=4095 '
+        'end=4095 ampeg_release=0.45 '
+        'lfo1_amplitude=50 lfo1_amplitude_oncc21=100 lfo1_amplitude_oncc22=100 '
+        f'{oscillator}\n'
+    )
+    timeline = [
+        (0, 'c', 21, 0),
+        (0, 'c', 22, 127),
+        (block, 'n', 60, 127),
+        (2 * block + 101, 'c', 21, 96),
+        (2 * block + 179, 'c', 21, 127),
+        (8 * block + 63, 'c', 22, 50),
+        (9 * block + 111, 'c', 21, 32),
+        (12 * block, 'f', 60, 0),
+        (13 * block + 97, 'c', 22, 127),
+        (14 * block + 41, 'c', 21, 127),
+    ]
+    events = folder / 'events.txt'
+    events.write_text(''.join(f'{t} {m} {k} {v}\n' for t, m, k, v in timeline))
+    audio = _probe_callback_pressure(
+        sfz, events, folder / 'reference.f32', probe, block, preload=True
+    )
+    if not composite:
+        assert audio[2 * block, 0] == 0
+        assert audio[2 * block + 50, 0] < -4 * harness.PCM_ERROR
+    assert np.min(audio[12 * block : 18 * block, 0]) < -4 * harness.PCM_ERROR
+    for actual in _render_callback_pressure(
+        sfz,
+        events,
+        timeline,
+        probe,
+        audio,
+        lfo_depth_response='sfizz_callback',
+        block=block,
+        preload=True,
+        replay_from=13 * block,
+    ):
+        np.testing.assert_allclose(
+            actual[: 20 * block],
+            audio[: 20 * block],
+            atol=3 * harness.PCM_ERROR,
+            rtol=0,
+        )
+
+
 def _render_callback_pressure(
     sfz: Path,
     events: Path,

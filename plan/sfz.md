@@ -493,8 +493,14 @@ without a terminal hold remain open.
   signed gain from a single sample-and-hold or a composite, with the
   portable draw stream shared by amplitude and volume. Both offline
   backends and native live agree during release, including a depth CC
-  change and replay from a native snapshot. Pinned within-block
-  interpolation for moving depth remains open.
+  change and replay from a native snapshot. Pinned sfizz qualifies moving
+  depth under `sfizz_callback` for one signed wave and a delayed, faded
+  two-wave composite at 256- and 257-frame callbacks. The fixtures cover
+  multiple CC events within a block, two independent depth factors,
+  smoothing, steps, and changes during release. The first 8,192 re-exported
+  frames render identically in pinned sfizz. Both offline backends and
+  native live agree with the reference within `6 / 32768` sample units for
+  the first 20 callbacks and replay from a release snapshot.
   Live pan CCs, numbered pan LFOs and fixed linear pan envelopes use per-frame
   mono pan or stereo balance in enge. Pinned sfizz qualification covers held
   CC values with a moving LFO and linear pan envelope release.

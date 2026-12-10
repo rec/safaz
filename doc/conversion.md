@@ -617,6 +617,13 @@ zero factor silences the route. The portable profile applies each CC change on
 the event frame and keeps oscillator phase. Export preserves the base and the
 separate factors.
 
+With `lfo_depth_response="sfizz_callback"`, the depth factors follow their
+individual callback CC trajectories. Pinned sfizz fixtures cover two moving
+CCs on a signed wave and a delayed, faded composite at 256- and 257-frame
+callbacks. The composite uses a smoothed factor and a stepped factor.
+Changes continue during note release, including after snapshot restore in
+both offline backends and native live playback.
+
 With `filter_response="sfizz_rbj"` and `filter_lfo_response="sfizz_waveforms"`
 or `"portable_seeded"`, `lfoN_cutoff` (also spelled `lfoN_cutoff1`) and
 `lfoN_cutoff2` apply signed cents to the first and second filter respectively.
