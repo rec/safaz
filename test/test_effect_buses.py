@@ -245,6 +245,58 @@ def test_static_effect_chain_rejects_branches_on_export() -> None:
     assert '<effect>' not in written.contents
 
 
+@pytest.mark.parametrize('authored', ['gain=0', 'gain=-6'])
+def test_main_bus_replaces_dry_signal_with_implicit_unity_sends(authored: str) -> None:
+    imported = compile_effects(
+        f'<effect> output=1 type=gain {authored} directtomain=30\n'
+        '<region> sample=source.wav output=0 key=60\n'
+        '<region> sample=source.wav output=1 key=61\n'
+    )
+    assert imported.complete and (score := imported.instrument) is not None
+    (bus,) = score.body.effect_buses
+    dry, routed = score.body.slots
+    assert dry.direct_gain == 1 and not dry.sends
+    assert routed.direct_gain == 0 and len(routed.sends) == 1
+    assert (routed.sends[0].bus, routed.sends[0].gain) == (bus.name, 1)
+    written = exporter.write(score, output_response=PROFILE)
+    assert written.complete
+    assert 'bus=main\n' in written.contents and 'directtomain=30\n' in written.contents
+    assert 'effect0=' not in written.contents
+    restored = compile_effects(written.contents)
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.effect_buses == score.body.effect_buses
+    assert restored.effect_routing == imported.effect_routing
+
+    changed = routed.model_copy(update={'sends': []})
+    score = score.model_copy(
+        update={'body': score.body.model_copy(update={'slots': [dry, changed]})}
+    )
+    unsupported = exporter.write(score, output_response=PROFILE)
+    assert not unsupported.complete
+    assert '<effect>' not in unsupported.contents
+
+
+def test_direct_only_main_routing_round_trips_without_an_effect_graph() -> None:
+    imported = compile_effects(
+        '<effect> output=1 directtomain=0\n<region> sample=source.wav output=1'
+    )
+    assert imported.complete and (score := imported.instrument) is not None
+    assert score.body.slots[0].direct_gain == 0
+    assert not score.body.effect_buses
+    written = exporter.write(score, output_response=PROFILE)
+    assert written.complete
+    assert '<effect>\noutput=1\ndirecttomain=0\n' in written.contents
+    restored = compile_effects(written.contents)
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.slots[0].direct_gain == 0
+    assert [r.output for r in restored.instrument.body.slots[0].channels] == [
+        'aux-left',
+        'aux-right',
+    ]
+    assert not restored.instrument.body.effect_buses
+    assert not exporter.write(score, output_response='stereo_pairs').complete
+
+
 def test_static_width_effect_rejects_noncanonical_channel_matrix() -> None:
     imported = compile_effects(
         '<effect> bus=fx1 type=width fx1tomix=50 width=37.5\n'
@@ -284,7 +336,7 @@ def test_static_width_effect_rejects_noncanonical_channel_matrix() -> None:
         '<effect> bus=fx1 type=eq eq_freq=800 eq_gain=80 fx1tomain=50',
         '<effect> bus=fx1 type=eq eq_freq=800 eq_freq_oncc1=400 fx1tomain=50',
         '<effect> bus=fx1 fx1tomain=101',
-        '<effect> bus=fx1 fx1tomain=50\n<effect> bus=main type=gain gain=-6',
+        '<effect> bus=fx1 fx1tomain=50\n<effect> bus=main type=fverb',
         '<effect> bus=fx1 type=gain gain=6 fx1tomain=50\n<effect> bus=fx1 type=fverb',
         '<effect> bus=fx1 fx1tomain=50 fx1tofx2=100',
         '<effect> bus=fx257 fx257tomain=50',

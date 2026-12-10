@@ -191,6 +191,11 @@ source location.
 
 `output_response="sfizz_static_buses"` also imports and exports parallel
 `<effect>` buses `fx1` through `fx256` within each selected stereo pair.
+An effect section with `bus=main` or no bus selector adds a stage to the
+pair's dry path. All slots on that pair feed the Main chain at unity.
+The last `directtomain` scales its return after processing. Numbered
+effect sends still take their input directly from each slot after pan.
+With no Main stages, `directtomain` scales the ordinary dry signal.
 Each bus supports identity or an ordered chain of explicit `type=gain`,
 `type=width`, `type=filter` and `type=eq` stages. Put each stage in its own
 `<effect>` section with the same output and bus. Export writes one section
@@ -216,7 +221,6 @@ accepts -96 to 60 dB and defaults to 0 dB. Settings that reach the
 pinned player's minimum Q and EQ controller opcodes retain diagnostics.
 Inherited `effectN` values send a percentage of each slot's post-pan signal
 to the numbered bus. The last inherited or local value wins for each index.
-The last `directtomain` scales every slot's dry signal on that pair.
 The last `fxNtomain` and `fxNtomix` values for each index independently set
 its return gains, including in sections selecting another bus. These gains
 sum into the bus's portable stereo return. Pass

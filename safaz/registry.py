@@ -539,8 +539,8 @@ def support_table() -> str:
         'position can be represented by routes to the selected pair.',
         'With either pan CC profile, mono pan and all three '
         'independent stereo stages can be modulated within the selected pair.',
-        '`output_response="sfizz_static_buses"` adds parallel buses `fx1` '
-        'through `fx256` per pair with ordered static `type=gain`, '
+        '`output_response="sfizz_static_buses"` adds the Main dry path and parallel '
+        'buses `fx1` through `fx256` per pair with ordered static `type=gain`, '
         '`type=width`, two-pole `type=filter` and peaking or shelving `type=eq` '
         'stages, inherited `effectN` sends and independent `directtomain`, '
         '`fxNtomain` and `fxNtomix` gains.',

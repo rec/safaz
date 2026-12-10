@@ -86,7 +86,10 @@ def import_effects[Slot: SampleSlot | GeneratedSampleSlot](
             unhandled_sends.update((o.line, o.column) for o in region.effect_sends)
             continue
         assert pair is not None
-        changes: dict[str, object] = {'direct_gain': direct_gains[pair]}
+        main_bus = buses[pair].get(0)
+        changes: dict[str, object] = {
+            'direct_gain': direct_gains[pair] if main_bus is None else 0
+        }
         declarations_by_index: dict[int, list[ParsedOpcode]] = {}
         for declaration in region.effect_sends:
             match = EFFECT_SEND.fullmatch(declaration.opcode)
@@ -95,7 +98,7 @@ def import_effects[Slot: SampleSlot | GeneratedSampleSlot](
                 unhandled_sends.add((declaration.line, declaration.column))
             else:
                 declarations_by_index.setdefault(number, []).append(declaration)
-        sends: list[EffectSend] = []
+        sends = [] if main_bus is None else [EffectSend(bus=main_bus.name, gain=1)]
         for number, send_declarations in sorted(declarations_by_index.items()):
             bus = buses[pair].get(number)
             amount = _bounded(send_declarations[-1].value, 0, 100)
@@ -146,9 +149,11 @@ def _import_pair(
             return_text[number, match[2]] = opcode.value
         bus = values.get('bus', 'main')
         explicit_processor = bool(values.keys() & _PROCESSOR_FIELDS)
-        if bus in ('', 'main') and not explicit_processor:
-            continue
-        if not bus.startswith('fx') or (number := _effect_index(bus[2:])) is None:
+        if bus in ('', 'main'):
+            if not explicit_processor:
+                continue
+            number = 0
+        elif not bus.startswith('fx') or (number := _effect_index(bus[2:])) is None:
             return None
         numbers.add(number)
         if explicit_processor:
@@ -157,16 +162,22 @@ def _import_pair(
                 return None
             processors.setdefault(number, []).append(processor)
     direct = _bounded(direct_text, 0, 100)
-    if direct is None or not numbers:
+    if direct is None:
         return None
     indexed: dict[int, EffectBus] = {}
     splits = []
     for number in sorted(numbers):
-        main = _bounded(return_text.get((number, 'main'), '0'), 0, 100)
+        main = (
+            direct
+            if number == 0
+            else _bounded(return_text.get((number, 'main'), '0'), 0, 100)
+        )
         mix = _bounded(return_text.get((number, 'mix'), '0'), 0, 100)
         if main is None or mix is None:
             return None
-        bus_name = f'sfz-output-{pair}-fx{number}'
+        bus_name = (
+            f'sfz-output-{pair}-fx{number}' if number else f'sfz-output-{pair}-main'
+        )
         split = SfzEffectRouting(bus=bus_name, main=main / 100, mix=mix / 100)
         stages = processors.get(number) or [audio_effects.Gain(name='gain', gain_db=0)]
         indexed[number] = EffectBus(
@@ -212,8 +223,13 @@ def export_effects(
     bus_pairs = [_bus_pair(b, outputs) for b in score.body.effect_buses]
     reserved: dict[int, set[int]] = {}
     authored_numbers: dict[str, int] = {}
+    main_pairs: set[int] = set()
     for bus, pair in zip(score.body.effect_buses, bus_pairs, strict=True):
         if pair is None:
+            continue
+        if bus.name == f'sfz-output-{pair}-main':
+            authored_numbers[bus.name] = 0
+            main_pairs.add(pair)
             continue
         prefix = f'sfz-output-{pair}-fx'
         if bus.name.startswith(prefix):
@@ -238,7 +254,9 @@ def export_effects(
         stages = _effect_opcodes(bus.graph, rate)
         wet = _return_gain(bus) if stages is not None else None
         matching = [r for r in routing if r.bus == bus.name]
-        pair_gains = dry.get(pair, {1.0}) if pair is not None else set()
+        number = authored_numbers.get(bus.name)
+        default_direct = 0.0 if number == 0 else 1.0
+        pair_gains = dry.get(pair, {default_direct}) if pair is not None else set()
         direct = next(iter(pair_gains)) if len(pair_gains) == 1 else None
         if (
             not valid_stereo_pairs(outputs)
@@ -268,8 +286,23 @@ def export_effects(
             continue
         main = matching[0].main if matching else min(wet, 1.0)
         mix = matching[0].mix if matching else wet - main
+        if number == 0 and (
+            mix != 0
+            or direct != 0
+            or any(
+                not any(s.bus == bus.name and s.gain == 1 for s in slot.sends)
+                for slot, selected in zip(score.body.slots, slot_pairs, strict=True)
+                if selected == pair
+            )
+        ):
+            _issue(
+                issues,
+                f'body.effect_buses[{index}]',
+                'SFZ Main effects require unity sends in place of the dry signal '
+                'and a single Main return',
+            )
+            continue
         occupied = reserved.setdefault(pair, set())
-        number = authored_numbers.get(bus.name)
         if number is None:
             number = next(
                 (n for n in range(1, _MAX_EFFECT_BUS + 1) if n not in occupied), None
@@ -285,19 +318,37 @@ def export_effects(
         header = [
             '<effect>',
             f'output={pair}',
-            f'bus=fx{number}',
+            'bus=main' if number == 0 else f'bus=fx{number}',
         ]
         section = list(header)
-        if pair not in exported_pairs:
+        if number == 0:
+            section.append(f'directtomain={_percent(main)}')
+            exported_pairs.add(pair)
+        elif pair not in main_pairs and pair not in exported_pairs:
             section.append(f'directtomain={_percent(direct)}')
             exported_pairs.add(pair)
-        section.extend(
-            [f'fx{number}tomain={_percent(main)}', f'fx{number}tomix={_percent(mix)}']
-        )
-        section.extend(stages[0])
+        if number:
+            section.extend(
+                [
+                    f'fx{number}tomain={_percent(main)}',
+                    f'fx{number}tomix={_percent(mix)}',
+                ]
+            )
+        section.extend(stages[0] or (['type=gain', 'gain=0'] if number == 0 else []))
         sections.append(section)
         sections.extend([*header, *stage] for stage in stages[1:])
         addresses[bus.name] = (pair, number)
+
+    if enabled and valid_stereo_pairs(outputs):
+        for pair, gains in sorted(dry.items()):
+            if pair in exported_pairs or pair in main_pairs or len(gains) != 1:
+                continue
+            direct = next(iter(gains))
+            if 0 <= direct < 1:
+                sections.append(
+                    ['<effect>', f'output={pair}', f'directtomain={_percent(direct)}']
+                )
+                exported_pairs.add(pair)
 
     sends: dict[str, list[Opcode]] = {}
     for index, (slot, pair) in enumerate(
@@ -318,6 +369,7 @@ def export_effects(
                 sends[slot.name] = [
                     Opcode(name=f'effect{addresses[s.bus][1]}', value=_percent(s.gain))
                     for s in sorted(slot.sends, key=lambda send: addresses[send.bus][1])
+                    if addresses[s.bus][1] != 0
                 ]
             else:
                 _issue(

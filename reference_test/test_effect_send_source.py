@@ -263,21 +263,24 @@ def test_static_effect_width_uses_pinned_crossmix(
 
 
 @pytest.mark.parametrize(
-    'stage',
+    ('stage', 'bus'),
     [
-        pytest.param('type=filter filter_cutoff=1700.5', id='filter-defaults'),
+        pytest.param('type=filter filter_cutoff=1700.5', 'fx1', id='filter-defaults'),
+        pytest.param('type=filter filter_cutoff=1700.5', 'main', id='main-filter'),
         *[
             pytest.param(
                 'type=filter filter_cutoff=1700.5 filter_resonance=9.25 '
                 f'filter_type={k}',
+                'fx1',
                 id=k,
             )
             for k in ('lpf_2p', 'hpf_2p', 'bpf_2p', 'brf_2p')
         ],
-        pytest.param('type=eq eq_freq=1700.5 eq_gain=9.25', id='eq-defaults'),
+        pytest.param('type=eq eq_freq=1700.5 eq_gain=9.25', 'fx1', id='eq-defaults'),
         *[
             pytest.param(
                 f'type=eq eq_freq=1700.5 eq_gain={g} eq_bw=1.375 eq_type={k}',
+                'fx1',
                 id=k,
             )
             for k, g in [('peak', -9.25), ('lshelf', 6.5), ('hshelf', -6.5)]
@@ -286,6 +289,7 @@ def test_static_effect_width_uses_pinned_crossmix(
 )
 def test_static_effect_preserves_stereo_impulse_response(
     stage: str,
+    bus: str,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -303,7 +307,7 @@ def test_static_effect_preserves_stereo_impulse_response(
     sfz.write_text(
         '<control> set_cc7=127\n'
         '<effect> output=1 bus=fx1 type=gain gain=-6 directtomain=25 fx1tomix=65\n'
-        f'<effect> output=1 bus=fx1 {stage}\n'
+        f'<effect> output=1 bus={bus} {stage}\n'
         '<global> sample=source.wav end=4095 loop_mode=one_shot amp_veltrack=0 '
         'pitch_keytrack=0 output=1 effect1=75\n'
         '<region> key=60 pan=-100\n'
@@ -353,9 +357,9 @@ def test_static_effect_preserves_stereo_impulse_response(
     _compare_renderers(imported, folder, onsets, reference, impulse_response=True)
 
 
-@pytest.mark.parametrize('chained', [False, True], ids=['parallel', 'same-bus-chain'])
+@pytest.mark.parametrize('mode', ['parallel', 'fx-chain', 'main-chain'])
 def test_static_buses_match_pinned_and_round_trip(
-    chained: bool,
+    mode: str,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -363,7 +367,7 @@ def test_static_buses_match_pinned_and_round_trip(
     if not probe:
         pytest.skip('Parallel effect buses require the pinned sfizz MIDI probe')
     _, _, _, output = reference_paths
-    folder = output / ('effect-stage-chain' if chained else 'effect-parallel-buses')
+    folder = output / f'effect-{mode}'
     folder.mkdir()
     soundfile.write(
         folder / 'source.wav',
@@ -372,14 +376,19 @@ def test_static_buses_match_pinned_and_round_trip(
         subtype='PCM_16',
     )
     sfz = folder / 'instrument.sfz'
-    first_stage = ' type=width width=0' if chained else ''
+    first_stage = ' type=width width=0' if mode == 'fx-chain' else ''
     continuation = (
         '<effect> output=1 bus=fx1 type=gain gain=-6\n'
         '<effect> output=1 bus=fx1 type=width width=0\n'
         '<effect> output=1 bus=fx1 type=gain gain=0\n'
-        if chained
+        if mode == 'fx-chain'
         else ''
     )
+    if mode == 'main-chain':
+        continuation = (
+            '<effect> output=1 bus=main type=gain gain=-6\n'
+            '<effect> output=1 type=gain gain=3\n'
+        )
     sfz.write_text(
         '<control> set_cc7=127\n'
         '<effect> output=1 bus=fx1 directtomain=65 fx1tomain=50 '
@@ -434,7 +443,7 @@ def test_static_buses_match_pinned_and_round_trip(
         soundfile.write(raw.with_suffix('.wav'), audio, harness.RATE, subtype='FLOAT')
         pinned.append(audio)
     np.testing.assert_array_equal(pinned[1], pinned[0])
-    if chained:
+    if mode == 'fx-chain':
         # Two half-power width matrices multiply to an all-ones matrix.
         # FX2 stays independent and carries only the left-hand voices.
         step_gain = 10 ** (-6 / 20)
@@ -442,6 +451,22 @@ def test_static_buses_match_pinned_and_round_trip(
         fx1 = (0.4 + 0.1 + 0.65) * 0.75 * step_gain
         fx2 = (0.35 + 0.75) * 0.60 * step_gain
         expected = np.asarray([1, 0, 0.60 + fx1 + fx2, 0.30 + fx1]) * normalization
+        np.testing.assert_allclose(
+            pinned[0][1088:1152],
+            np.broadcast_to(expected, (64, 4)),
+            rtol=0,
+            atol=harness.FLOAT_ERROR,
+        )
+    if mode == 'main-chain':
+        normalization = 10 ** (3 / 20) * harness.MASTER_GAIN / 32
+        direct = 0.30 * 10 ** (-3 / 20)
+        fx2 = (0.35 + 0.75) * 0.60 * 10 ** (-6 / 20)
+        expected = (
+            np.asarray(
+                [1, 0, 2 * direct + (0.4 + 0.65) * 0.75 + fx2, direct + 0.1 * 0.75]
+            )
+            * normalization
+        )
         np.testing.assert_allclose(
             pinned[0][1088:1152],
             np.broadcast_to(expected, (64, 4)),
