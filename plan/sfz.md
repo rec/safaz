@@ -201,6 +201,15 @@ converter must preserve this chain-position behavior along with the
 eight-times oversampled distortion response.
 [Pinned distortion fixture](../reference_test/test_distortion_effect_source.py)
 
+The pinned `type=fverb` fixture at 48 kHz verifies silence with omitted
+controls and with wet gain alone, the dry gain's per-sample rise from zero,
+and distinct left and right wet returns from a left-only input. The large
+hall and small room profiles produce different responses. Setting a
+100 ms predelay moves the first detectable wet return more than 2,000
+frames later. Conversion, the modulated delay network, and snapshot replay
+remain open.
+[Pinned Fverb fixture](../reference_test/test_fverb_effect_source.py)
+
 The [SFZ v1 description](https://sfzformat.com/legacy/) assigns `sync_beats`
 and `sync_offset` to sample onset against the host song position. The pinned
 sfizz source has no handler for either opcode. The `portable_grid` profile
