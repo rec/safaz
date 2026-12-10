@@ -4399,7 +4399,11 @@ def _continuous_cc_export(
             and direct_key_pressure_response
             != ('sfizz_callback' if callback is not None else 'portable_step')
         )
-        or (callback is not None and not (key_pressure or (amplitude and not pressure)))
+        or (
+            callback is not None
+            and not key_pressure
+            and (pressure or target not in ('amplitude', 'volume'))
+        )
         or (
             key_pressure
             and (slot.trigger != enums.TriggerKind.start or slot.control_trigger)

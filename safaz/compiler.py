@@ -223,7 +223,9 @@ def compile_instrument(
     loop_point_response: LoopPointResponse = 'diagnose',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
-    volume_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    volume_cc_response: Literal[
+        'diagnose', 'portable_ramp', 'sfizz_callback'
+    ] = 'diagnose',
     amplitude_cc_response: Literal[
         'diagnose', 'portable_ramp', 'sfizz_callback'
     ] = 'diagnose',
@@ -357,7 +359,7 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ CC crossfade response: {cc_crossfade_response}')
     if pitch_cc_response not in ('diagnose', 'portable_ramp'):
         raise ValueError(f'Unknown SFZ pitch CC response: {pitch_cc_response}')
-    if volume_cc_response not in ('diagnose', 'portable_ramp'):
+    if volume_cc_response not in ('diagnose', 'portable_ramp', 'sfizz_callback'):
         raise ValueError(f'Unknown SFZ volume CC response: {volume_cc_response}')
     if amplitude_cc_response not in ('diagnose', 'portable_ramp', 'sfizz_callback'):
         raise ValueError(f'Unknown SFZ amplitude CC response: {amplitude_cc_response}')

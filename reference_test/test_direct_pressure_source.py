@@ -1,6 +1,5 @@
 import subprocess
 from pathlib import Path
-from typing import Literal
 
 import harness
 import numpy as np
@@ -948,9 +947,20 @@ def test_numbered_signed_amplitude_depth_uses_the_callback_cc_trajectory(
             'amplitude_oncc21=63 amplitude_curvecc21=2 amplitude_stepcc21=8',
             id='stepped-reversed',
         ),
+        pytest.param(
+            'negative-volume',
+            'volume_oncc21=-12 volume_stepcc21=3 volume_oncc22=3 amplitude_oncc24=-75',
+            id='negative-volume',
+        ),
+        pytest.param(
+            'smoothed-stepped-volume',
+            'volume_oncc21=12 volume_curvecc21=2 volume_stepcc21=3 '
+            'volume_smoothcc21=2 volume_oncc22=-6 amplitude_oncc24=-75',
+            id='smoothed-stepped-volume',
+        ),
     ],
 )
-def test_direct_amplitude_uses_the_callback_cc_trajectory(
+def test_direct_gain_uses_the_callback_cc_trajectory(
     block: int,
     case: str,
     controls: str,
@@ -959,14 +969,14 @@ def test_direct_amplitude_uses_the_callback_cc_trajectory(
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
-        pytest.skip('Amplitude CC qualification requires the pinned sfizz probe')
-    folder = reference_paths[3] / f'direct-amplitude-callback-{block}-{case}'
+        pytest.skip('Direct gain CC qualification requires the pinned sfizz probe')
+    folder = reference_paths[3] / f'direct-gain-callback-{block}-{case}'
     folder.mkdir()
     rate = harness.RATE
     soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
-        '<control> set_cc7=127\n'
+        '<control> set_cc7=127 set_cc24=127\n'
         '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
         'pan=-100 loop_mode=loop_continuous loop_start=16 loop_end=4095 '
         f'end=4095 ampeg_release=0.45 {controls}\n'
@@ -975,11 +985,13 @@ def test_direct_amplitude_uses_the_callback_cc_trajectory(
         (0, 'c', 21, 0),
         (block, 'n', 60, 127),
         (2 * block + 101, 'c', 21, 96),
+        (2 * block + 159, 'c', 22, 100),
         (2 * block + 179, 'c', 21, 127),
         (8 * block + 63, 'c', 21, 21),
         (9 * block + 111, 'c', 21, 32),
         (12 * block, 'f', 60, 0),
         (13 * block + 97, 'c', 21, 127),
+        (13 * block + 179, 'c', 22, 50),
         (14 * block + 41, 'c', 21, 96),
     ]
     events = folder / 'events.txt'
@@ -994,7 +1006,8 @@ def test_direct_amplitude_uses_the_callback_cc_trajectory(
         timeline,
         probe,
         audio,
-        amplitude_cc_response='sfizz_callback',
+        direct_gain_callback=True,
+        roundtrip_rtol=3 * np.finfo(np.float32).eps if case.endswith('volume') else 0,
         block=block,
         preload=True,
         replay_from=13 * block,
@@ -1022,7 +1035,8 @@ def _render_callback_pressure(
     flex_envelope_response: FlexEnvelopeResponse = 'diagnose',
     lfo_rate_response: LfoRateResponse = 'diagnose',
     lfo_depth_response: LfoDepthResponse = 'diagnose',
-    amplitude_cc_response: Literal['portable_ramp', 'sfizz_callback'] = 'portable_ramp',
+    direct_gain_callback: bool = False,
+    roundtrip_rtol: float = 0.0,
     replay_from: int | None = None,
     block: int = 256,
     preload: bool = False,
@@ -1042,8 +1056,12 @@ def _render_callback_pressure(
         eq_lfo_response='sfizz_waveforms',
         eq_response='sfizz_rbj',
         pitch_cc_response='portable_ramp',
-        volume_cc_response='portable_ramp',
-        amplitude_cc_response=amplitude_cc_response,
+        volume_cc_response='sfizz_callback'
+        if direct_gain_callback
+        else 'portable_ramp',
+        amplitude_cc_response='sfizz_callback'
+        if direct_gain_callback
+        else 'portable_ramp',
         pan_cc_response='portable_ramp',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
@@ -1073,8 +1091,11 @@ def _render_callback_pressure(
     # Every event in these fixtures occurs inside the preloaded window.
     preloaded_frames = 8192
     assert all(t < preloaded_frames for t, _, _, _ in timeline)
-    np.testing.assert_array_equal(
-        roundtrip_audio[:preloaded_frames], audio[:preloaded_frames]
+    np.testing.assert_allclose(
+        roundtrip_audio[:preloaded_frames],
+        audio[:preloaded_frames],
+        rtol=roundtrip_rtol,
+        atol=0,
     )
     restored = read(roundtrip, **options)
     assert restored.complete and restored.instrument and restored.binding, (

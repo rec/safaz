@@ -1053,6 +1053,12 @@ add in dB and multiply velocity gain, crossfades, and other amplitude routes.
 The portable ramp interpolates the volume curve in dB before converting to
 linear gain. Export preserves representable curves and smoothing times.
 
+Select `volume_cc_response="sfizz_callback"` for ordinary MIDI controllers
+0 through 127 whose changes should follow the render callback schedule.
+It resolves each controller's curve, step interpolation, and smoothing
+before applying its dB contribution. Export with the MIDI binding preserves
+those settings. Negative depth keeps the unstepped curve, as in sfizz.
+
 `amplitude_cc_response="portable_ramp"` maps sfizz's `amplitude_onccN`
 and `amplitude_ccN` to signed linear gain. It accepts depths from −10000
 to 10000 percent and uses the same MIDI defaults, controller curves, and
@@ -1074,8 +1080,9 @@ Pinned sfizz can retarget a smoothed lane when a binary32 ramp leaves an
 endpoint residual at a callback boundary. The bipolar amplitude fixture
 bounds the resulting difference to one 2 ms smoothing interval.
 
-`pitch_stepccN` and `volume_stepccN` truncate the 128 held MIDI levels toward
-zero to a multiple of the step in cents or dB. As in pinned sfizz, the step
+Under the portable ramp profiles, `pitch_stepccN` and `volume_stepccN`
+truncate the 128 held MIDI levels toward zero to a multiple of the step in
+cents or dB. As in pinned sfizz, the step
 applies only when the modulation depth is positive. The portable ramp
 interpolates those resolved levels in cents or dB. Export writes the
 effective curve table so re-import preserves both the held levels and the

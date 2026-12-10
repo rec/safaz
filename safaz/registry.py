@@ -444,7 +444,9 @@ def support_table() -> str:
         'for pitch CCs. Positive depths support CC steps through a held-value '
         'lookup table.',
         '`volume_cc_response="portable_ramp"` maps `volume_onccN` to dB gain '
-        'with the same curves and portable controller ramp.',
+        'with the same curves and portable controller ramp. '
+        '`volume_cc_response="sfizz_callback"` interpolates ordinary MIDI '
+        'controllers within each render block and preserves steps and smoothing.',
         '`amplitude_cc_response="portable_ramp"` maps sfizz linear amplitude '
         'CCs with signed gains, including explicit zero depth. '
         '`amplitude_cc_response="sfizz_callback"` uses block interpolation '

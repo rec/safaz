@@ -550,8 +550,15 @@ without a terminal hold remain open.
   the re-export match pinned sfizz exactly. The enge comparison's maximum
   error is `6 / 32768` sample units for the first 20 callbacks, except
   for a 96-frame smoother retarget with error up to 0.0035 sample units.
-  Exact retargeting at a binary32 ramp endpoint and callback timing for
-  other direct CC destinations remain open.
+  `volume_cc_response="sfizz_callback"` maps the same callback trajectory
+  into dB. The pinned 256- and 257-frame fixtures combine two volume CCs
+  with signed amplitude. They cover reversed curves, smoothing, steps,
+  negative depth, release-time changes, and snapshot replay in all three
+  enge renderers. The first 8,192 re-exported frames agree within three
+  binary32 relative epsilon units. The first 20 enge callbacks match
+  pinned sfizz within `6 / 32768` sample units. Exact amplitude-smoother
+  retargeting at a binary32 ramp endpoint and callback timing for direct
+  pitch, spatial, filter, and EQ controls remain open.
   Live CCs also modulate both cutoffs and resonances through the filter
   bounds shared with tracking, envelopes, and LFOs. The reference fixtures
   check held filter values against pinned sfizz and verify portable ramp

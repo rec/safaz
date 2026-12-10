@@ -92,7 +92,9 @@ def read(
     loop_point_response: LoopPointResponse = 'diagnose',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
-    volume_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    volume_cc_response: Literal[
+        'diagnose', 'portable_ramp', 'sfizz_callback'
+    ] = 'diagnose',
     amplitude_cc_response: Literal[
         'diagnose', 'portable_ramp', 'sfizz_callback'
     ] = 'diagnose',
