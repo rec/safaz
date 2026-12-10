@@ -246,6 +246,12 @@ peak followers for the stereo channels and two-times all-pass
 resampling. The gain starts at zero and follows a smoothed
 unity-target response. It can overshoot unity on transients.
 Export requires the processor's full wet response.
+Static `type=gate` supports independent-channel detection with
+`gate_stlink=0` or an omitted stereo-link setting. `gate_threshold`
+accepts -100 through 0 dB. `gate_attack`, `gate_release` and
+`gate_hold` accept 0 through 10 seconds. All four settings default
+to zero. Export keeps the independent detector and the fixed settings.
+Stereo linking and controller opcodes retain diagnostics.
 Inherited `effectN` values send a percentage of each slot's post-pan signal
 to the numbered bus. The last inherited or local value wins for each index.
 The last `fxNtomain` and `fxNtomix` values for each index independently set

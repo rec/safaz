@@ -384,6 +384,10 @@ def _effect_processor(
     values: dict[str, str], rate: float
 ) -> audio_effects.Processor | None:
     kind = values.get('type')
+    if kind == 'gate':
+        return _oversampled_gate(values, rate)
+    if values.keys() & _GATE_FIELDS:
+        return None
     if kind == 'limiter':
         if values.keys() & (_PROCESSOR_FIELDS - {'type'}):
             return None
@@ -492,6 +496,34 @@ def _effect_processor(
         if gain_db is not None:
             return audio_effects.Gain(name='gain', gain_db=gain_db)
     return None
+
+
+def _oversampled_gate(
+    values: dict[str, str], rate: float
+) -> audio_effects.OversampledGate | None:
+    if values.keys() & (_PROCESSOR_FIELDS - {'type', *_GATE_FIELDS}):
+        return None
+    if _bounded(values.get('gate_stlink', '0'), 0, 0) is None:
+        return None
+    threshold = _bounded(values.get('gate_threshold', '0'), -100, 0)
+    attack = _bounded(values.get('gate_attack', '0'), 0, 10)
+    release = _bounded(values.get('gate_release', '0'), 0, 10)
+    hold = _bounded(values.get('gate_hold', '0'), 0, 10)
+    if (
+        threshold is None
+        or attack is None
+        or release is None
+        or hold is None
+        or _float32(_float32(2 * rate) * _float32(hold)) >= 2**31
+    ):
+        return None
+    return audio_effects.OversampledGate(
+        name='gate',
+        threshold_db=threshold,
+        attack_seconds=attack,
+        release_seconds=release,
+        hold_seconds=hold,
+    )
 
 
 def _auto_pan(values: dict[str, str], rate: float) -> audio_effects.AutoPan | None:
@@ -635,6 +667,19 @@ def _effect_opcodes(
 
 
 def _stage_opcodes(processor: audio_effects.Processor, rate: float) -> list[str] | None:
+    if isinstance(processor, audio_effects.OversampledGate):
+        if (
+            processor.mix != 1
+            or _float32(_float32(2 * rate) * _float32(processor.hold_seconds)) >= 2**31
+        ):
+            return None
+        return [
+            'type=gate',
+            f'gate_threshold={processor.threshold_db!r}',
+            f'gate_attack={processor.attack_seconds!r}',
+            f'gate_release={processor.release_seconds!r}',
+            f'gate_hold={processor.hold_seconds!r}',
+        ]
     if isinstance(processor, audio_effects.PeakFollowerLimiter):
         return ['type=limiter'] if processor.mix == 1 else None
     if isinstance(processor, audio_effects.AutoPan):
@@ -828,6 +873,13 @@ _FILTER_FIELDS = {'filter_type', 'filter_cutoff', 'filter_resonance'}
 _EQ_FIELDS = {'eq_type', 'eq_freq', 'eq_bw', 'eq_gain'}
 _RECTIFIER_FIELDS = {'rectify_mode', 'rectify'}
 _LOFI_FIELDS = {'bitred', 'decim'}
+_GATE_FIELDS = {
+    'gate_threshold',
+    'gate_attack',
+    'gate_release',
+    'gate_hold',
+    'gate_stlink',
+}
 _AUTO_PAN_FIELDS = {
     'apan_waveform',
     'apan_freq',
@@ -845,6 +897,7 @@ _PROCESSOR_FIELDS = {
     *_EQ_FIELDS,
     *_RECTIFIER_FIELDS,
     *_LOFI_FIELDS,
+    *_GATE_FIELDS,
     *_AUTO_PAN_FIELDS,
 }
 _SECTION_FIELDS = {'output', 'bus', 'directtomain', *_PROCESSOR_FIELDS}

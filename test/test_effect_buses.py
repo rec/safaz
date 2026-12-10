@@ -12,6 +12,7 @@ from ufor.audio_effects import (
     Gain,
     InputSource,
     Lofi,
+    OversampledGate,
     PeakFollowerLimiter,
     ProcessorSource,
     Rectifier,
@@ -348,6 +349,9 @@ def test_static_width_effect_rejects_noncanonical_channel_matrix() -> None:
         '<effect> bus=fx1 type=apan apan_waveform=12 fx1tomain=50',
         '<effect> bus=fx1 type=apan apan_freq=1e30 fx1tomain=50',
         '<effect> bus=fx1 type=limiter gain=6 fx1tomain=50',
+        '<effect> bus=fx1 type=gate gate_stlink=1 fx1tomain=50',
+        '<effect> bus=fx1 type=gate gate_hold_oncc1=2 fx1tomain=50',
+        '<effect> bus=fx1 type=gate gate_release=11 fx1tomain=50',
         '<effect> bus=fx1 type=gain apan_depth=30 fx1tomain=50',
         '<effect> bus=fx1 fx1tomain=101',
         '<effect> bus=fx1 fx1tomain=50\n<effect> bus=main type=fverb',
@@ -485,6 +489,44 @@ def test_auto_pan_round_trips_wave_and_wrapped_phase(
             depth=0.8375,
             dry=0.075,
             wet=0.72125,
+        )
+    ]
+    written = exporter.write(score, output_response=PROFILE)
+    assert written.complete
+    restored = compile_effects(written.contents)
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.effect_buses == score.body.effect_buses
+
+
+@pytest.mark.parametrize(
+    ('settings', 'threshold', 'attack', 'release', 'hold'),
+    [
+        ('', 0, 0, 0, 0),
+        (
+            'gate_stlink=0 gate_threshold=-19.5 gate_attack=0.004 '
+            'gate_release=0.07 gate_hold=0.013',
+            -19.5,
+            0.004,
+            0.07,
+            0.013,
+        ),
+    ],
+)
+def test_static_gate_round_trips_independent_detector(
+    settings: str, threshold: float, attack: float, release: float, hold: float
+) -> None:
+    imported = compile_effects(
+        f'<effect> bus=fx1 type=gate fx1tomain=70 {settings}\n'
+        '<region> sample=source.wav effect1=50'
+    )
+    assert imported.complete and (score := imported.instrument) is not None
+    assert score.body.effect_buses[0].graph.processors == [
+        OversampledGate(
+            name='gate',
+            threshold_db=threshold,
+            attack_seconds=attack,
+            release_seconds=release,
+            hold_seconds=hold,
         )
     ]
     written = exporter.write(score, output_response=PROFILE)

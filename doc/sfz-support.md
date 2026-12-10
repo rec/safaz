@@ -58,7 +58,7 @@ Plain `pitch_oncc129`, `volume_oncc129`, `amplitude_oncc129`, and `pan_oncc129` 
 
 `output_response="stereo_pairs"` imports and exports dry mono and stereo regions over the caller’s ordered stereo pairs. Static pan, width and position can be represented by routes to the selected pair.
 With either pan CC profile, mono pan and all three independent stereo stages can be modulated within the selected pair.
-`output_response="sfizz_static_buses"` adds the Main dry path and parallel buses `fx1` through `fx256` per pair with ordered static `type=gain`, `type=width`, two-pole `type=filter`, peaking or shelving `type=eq`, `type=rectify`, `type=lofi`, `type=apan` and `type=limiter` stages, inherited `effectN` sends, and independent `directtomain`, `fxNtomain` and `fxNtomix` gains.
+`output_response="sfizz_static_buses"` adds the Main dry path and parallel buses `fx1` through `fx256` per pair with ordered static `type=gain`, `type=width`, two-pole `type=filter`, peaking or shelving `type=eq`, `type=rectify`, `type=lofi`, `type=apan`, `type=limiter` and unlinked `type=gate` stages, inherited `effectN` sends, and independent `directtomain`, `fxNtomain` and `fxNtomix` gains.
 
 `variation_response="portable_seeded"` accepts bounded random gain, pitch, offset and delay in ordinary note-on regions. It preserves the variation ranges using independent, deterministic native draws. Export with the same profile preserves representable distributions. Unsafe offsets, ambiguous delays and seed portability retain diagnostics.
 
