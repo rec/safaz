@@ -78,6 +78,39 @@ def test_pinned_generated_waves_have_signed_levels_relative_to_sine(
         np.testing.assert_allclose(measured / sine, expected, rtol=0, atol=0.005)
 
 
+@pytest.mark.parametrize(
+    ('name', 'deviation', 'kurtosis', 'peak'),
+    [('noise', 1 / np.sqrt(3), 9 / 5, 1), ('gnoise', 0.25, 2.7, np.sqrt(3) / 2)],
+)
+def test_pinned_generated_noise_has_its_authored_distribution(
+    name: str,
+    deviation: float,
+    kurtosis: float,
+    peak: float,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Generated noise needs the pinned sfizz probe')
+    source, _, _, output = reference_paths
+    harness.verify_source(source)
+    folder = output / f'generated-distribution-{name}'
+    folder.mkdir()
+    sine = abs(_coefficients(_render(probe, folder, 'sine', 69), 440, (1,))[0])
+    rendered = _render(probe, folder, name, 69)[4096 : harness.RATE]
+    np.testing.assert_allclose(rendered[:, 1], 0, rtol=0, atol=harness.FLOAT_ERROR)
+    samples = rendered[:, 0].astype(np.float64) / sine
+    assert abs(np.mean(samples)) < 0.015
+    assert np.std(samples) == pytest.approx(deviation, rel=0.035)
+    assert np.max(abs(samples)) <= 1.001 * peak
+    centered = (samples - np.mean(samples)) / np.std(samples)
+    # The pinned Gaussian approximation sums four uniforms, giving a
+    # fourth standardized moment of 3 - (6/5)/4.
+    assert np.mean(centered**4) == pytest.approx(kurtosis, abs=0.1)
+    assert abs(np.mean(centered[1:] * centered[:-1])) < 0.025
+
+
 def test_pinned_generated_saw_drops_its_fourth_harmonic_at_one_table_boundary(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
