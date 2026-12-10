@@ -660,8 +660,14 @@ without a terminal hold remain open.
   surviving or choked voice. A mid-note octave CC accelerates the source
   traversal and suppresses a release that sounds with the CC held at zero.
   Pinned sfizz and all three enge paths agree on both admission outcomes.
-  Choke-triggered release dispatch and release-layer voice pools still need
-  qualification.
+  The pinned choke fixture verifies that a note-triggered group choke can
+  start both `trigger=release` and `trigger=release_key` for the choked
+  attack's key and velocity. An equivalent controller-triggered choke
+  starts neither. In both cases the later physical note-off still starts
+  `release_key`. The `release` layer stays silent then because the choked
+  attack has retired. Choke-triggered dispatch still needs portable
+  playback, including chained chokes and pedal-held releases. Release-layer
+  voice pools still need qualification.
   The pinned `rt_dead` fixture uses a release-only region and a matching
   note with no attack sample. Explicit `off` stays silent. Explicit `on`
   plays at note-off, or at pedal-up if sustain holds the release. The

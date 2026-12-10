@@ -531,6 +531,70 @@ def test_logical_release_dispatches_chokes_at_physical_note_off(
             )
 
 
+@pytest.mark.parametrize('choke_message', ['n', 'c'], ids=['note', 'controller'])
+def test_pinned_choke_dispatches_release_without_releasing_the_key(
+    choke_message: str,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Exact event timing requires the pinned sfizz MIDI probe')
+    source, _, _, output = reference_paths
+    harness.verify_source(source)
+    rate = harness.RATE
+    folder = output / f'attack-choke-release-{choke_message}'
+    folder.mkdir()
+    sfz = folder / 'instrument.sfz'
+    trigger = 'key=67' if choke_message == 'n' else 'key=-1 on_locc20=64 on_hicc20=127'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<global> amp_veltrack=0 pitch_keytrack=0\n'
+        '<region> sample=attack.wav key=60 off_by=10 off_mode=fast '
+        'loop_mode=loop_continuous loop_start=0 loop_end=3999\n'
+        f'<region> sample=choke.wav {trigger} group=10 loop_mode=one_shot\n'
+        '<region> sample=release.wav key=60 lovel=90 hivel=99 end=511 '
+        'trigger=release loop_mode=one_shot\n'
+        '<region> sample=release_key.wav key=60 lovel=90 hivel=99 end=511 '
+        'trigger=release_key loop_mode=one_shot\n'
+    )
+    silent = np.zeros(rate)
+    signal = np.full(rate, 0.125)
+    samples = {
+        'attack.wav': np.column_stack((silent, signal)),
+        'choke.wav': np.column_stack((silent, silent)),
+        'release.wav': np.column_stack((signal, silent)),
+        'release_key.wav': np.column_stack((silent, -2 * signal)),
+    }
+    for name, audio in samples.items():
+        soundfile.write(folder / name, audio, rate, subtype='PCM_16')
+    choke_tick = 4096
+    note_off = 12288
+    choke_number = 67 if choke_message == 'n' else 20
+    events = folder / 'events.txt'
+    events.write_text(
+        '512 n 60 93\n'
+        f'{choke_tick} {choke_message} {choke_number} 100\n'
+        f'{note_off} f 60 5\n'
+    )
+    reference = _release_probe(probe, sfz, events, 256)
+    soundfile.write(folder / 'reference.wav', reference, rate, subtype='FLOAT')
+    audible = 100 * harness.PCM_ERROR
+    assert np.min(reference[1024:choke_tick, 1]) > audible
+    assert np.max(np.abs(reference[:choke_tick, 0])) <= harness.PCM_ERROR
+    tails = reference[choke_tick + 128 : choke_tick + 384]
+    if choke_message == 'n':
+        assert np.min(tails[:, 0]) > audible
+        assert np.max(tails[:, 1]) < -audible
+    else:
+        assert np.max(np.abs(tails[:, 0])) <= harness.PCM_ERROR
+        assert np.min(tails[:, 1]) >= -harness.PCM_ERROR
+    assert np.max(np.abs(reference[8192:note_off])) <= harness.PCM_ERROR
+    later = reference[note_off + 128 : note_off + 384]
+    assert np.max(np.abs(later[:, 0])) <= harness.PCM_ERROR
+    assert np.max(later[:, 1]) < -audible
+
+
 @pytest.mark.parametrize('pedal', ['none', 'sustain'])
 @pytest.mark.parametrize(
     ('block', 'pitch_cc', 'sounds'),
