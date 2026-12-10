@@ -246,6 +246,15 @@ def write(
             instrument.body.logical_release_at_note_off,
             'Logical-release export requires a profile matching the selection timing',
         )
+    if not note_off_selection and any(
+        s.logical_release_without_attack for s in instrument.body.slots
+    ):
+        _issue(
+            issues,
+            'body.logical_release_at_note_off',
+            False,
+            'SFZ rt_dead export requires logical_release_response="sfizz_note_off"',
+        )
     release_without_attack = release_key_response == 'sfizz_live'
     if (
         release_without_attack != instrument.body.physical_release_without_attack
@@ -1195,7 +1204,10 @@ def _trigger_opcodes(
     }
     if slot.trigger in values:
         value = values[slot.trigger]
-        return [Opcode(name='trigger', value=value)] if value else []
+        opcodes = [Opcode(name='trigger', value=value)] if value else []
+        if slot.logical_release_without_attack:
+            opcodes.append(Opcode(name='rt_dead', value='on'))
+        return opcodes
     _issue(
         issues,
         f'{path}.trigger',

@@ -474,7 +474,8 @@ def support_table() -> str:
         'note-off, including played notes with no matching attack region. '
         '`logical_release_response="sfizz_note_off"` captures the '
         'same conditions at physical note-off for pedal-delayed logical '
-        'releases. `release_velocity_response="sfizz_latest_key"` captures '
+        'releases. `rt_dead=on` allows a logical release without an attack. '
+        '`release_velocity_response="sfizz_latest_key"` captures '
         'the latest onset velocity for each released key. Export preserves '
         'the shared switch range, sticky default, held conditions and previous '
         'note for representable regions. `on_loccN`/`on_hiccN` import '
@@ -707,6 +708,7 @@ PARSABLE_OPCODES = {
     'region_label',
     'resonance',
     'resonance2',
+    'rt_dead',
     'sample',
     'sample_fadeout',
     'sw_default',

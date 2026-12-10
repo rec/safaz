@@ -1,4 +1,5 @@
 from pathlib import Path
+from shutil import copyfile
 
 import harness
 import mido
@@ -6,10 +7,12 @@ import numpy as np
 import pytest
 import soundfile
 from enge import midi, sample_instrument
+from enge.live import NativeLiveEngine
 from enge.performance import MidiConverter
 from ufor.interface import ScoreReference
 from ufor.samples import trace
 
+from safaz.exporter import write
 from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
 
@@ -26,7 +29,8 @@ def test_logical_release_rt_dead_without_an_attack(
     rate = harness.RATE
     folder = output / f'logical-release-rt-dead-{dead}-{pedal}'
     folder.mkdir()
-    (folder / 'instrument.sfz').write_text(
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
         '<control> set_cc7=127\n'
         '<global> amp_veltrack=0 pitch_keytrack=0\n'
         '<region> sample=release.wav key=60 end=1999 '
@@ -50,12 +54,94 @@ def test_logical_release_rt_dead_without_an_attack(
     performance.save(folder / 'performance.mid')
     reference = harness.render_reference(executable, folder, 256)
     assert len(reference) >= rate
+    binding = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+    compiled = read(
+        sfz, logical_release_response='sfizz_note_off', midi_binding=binding
+    )
     if dead == 'off':
         assert np.max(np.abs(reference)) <= harness.PCM_ERROR
-    else:
-        tick = (800 if sustain else 500) * 25
-        assert np.max(np.abs(reference[: tick - 64])) <= harness.PCM_ERROR
-        assert np.min(reference[tick + 64 : tick + 512, 0]) > 100 * harness.PCM_ERROR
+        assert [i.location.opcode for i in compiled.unimplemented] == ['rt_dead']
+        return
+
+    tick = (800 if sustain else 500) * 25
+    window = slice(tick + 64, tick + 512)
+    assert np.max(np.abs(reference[: tick - 64])) <= harness.PCM_ERROR
+    assert np.min(reference[window, 0]) > 100 * harness.PCM_ERROR
+    assert compiled.complete and compiled.instrument and compiled.binding, (
+        compiled.unimplemented
+    )
+    document = compiled.instrument
+    assert document.body.slots[0].logical_release_without_attack
+    assert not write(document, midi_binding=compiled.binding).complete
+    exported = write(
+        document,
+        midi_binding=compiled.binding,
+        logical_release_response='sfizz_note_off',
+    )
+    assert exported.complete, exported.unimplemented
+    roundtrip = folder / 'roundtrip'
+    roundtrip.mkdir()
+    reexport = roundtrip / 'instrument.sfz'
+    reexport.write_text(exported.contents)
+    copyfile(folder / 'release.wav', roundtrip / 'release.wav')
+    copyfile(folder / 'performance.mid', roundtrip / 'performance.mid')
+    restored = read(
+        reexport, logical_release_response='sfizz_note_off', midi_binding=binding
+    )
+    assert restored.complete and restored.instrument and restored.binding
+    assert restored.instrument.body == document.body
+    np.testing.assert_allclose(
+        harness.render_reference(executable, roundtrip, 256),
+        reference,
+        atol=2 * harness.PCM_ERROR,
+        rtol=0,
+    )
+    converter = MidiConverter(
+        source='reference-test',
+        binding=restored.binding,
+        instrument=restored.instrument,
+    )
+    events = midi.read_midi(
+        roundtrip / 'performance.mid', converters=[converter]
+    ).parts['main']
+    prepared = sample_instrument.prepare(
+        restored.instrument, {restored.instrument.assets[0].name: audio}
+    )
+    actions = sample_instrument.prepare_trace(prepared, events, seed=0).actions
+    assert actions == trace.prepare(restored.instrument.body, events, seed=0).actions
+    assert [a.tick for a in actions if isinstance(a, trace.VoiceStart)] == [tick]
+    for backend in ('numpy', 'native'):
+        rendered = sample_instrument.OfflineSampler(prepared, backend).advance(
+            actions, 0, rate
+        )
+        soundfile.write(folder / f'{backend}.wav', rendered, rate, subtype='FLOAT')
+        assert np.max(np.abs(rendered[:tick])) <= harness.PCM_ERROR
+        np.testing.assert_allclose(
+            rendered[window] * harness.MASTER_GAIN,
+            reference[window],
+            atol=2 * harness.PCM_ERROR,
+            rtol=0,
+        )
+    engine = NativeLiveEngine(
+        {'sampler': sample_instrument.PersistentSampler(prepared)}, rate
+    )
+    live = np.empty((rate, 2))
+    split = tick - 64
+    head = [a for a in actions if a.tick < split]
+    tail = [a for a in actions if a.tick >= split]
+    engine.advance_into({'sampler': head}, [], 0, split, live[:split])
+    snapshot = engine.snapshot()
+    engine.advance_into({'sampler': tail}, [], split, rate, live[split:])
+    np.testing.assert_allclose(live, rendered, atol=harness.FLOAT_ERROR, rtol=0)
+    engine.restore(snapshot)
+    replay = np.empty_like(live[split:])
+    engine.advance_into({'sampler': tail}, [], split, rate, replay)
+    np.testing.assert_array_equal(replay, live[split:])
+    soundfile.write(folder / 'live.wav', live, rate, subtype='FLOAT')
 
 
 @pytest.mark.parametrize(

@@ -1234,7 +1234,11 @@ latch for those switch conditions. Use the same profile for export.
 note-off. Sustain can delay playback until pedal-up, and later changes to
 controllers, held switches or previous-note history leave that selection intact.
 Use this profile for both import and export. The logical-release reference
-fixtures use matching attack voices and distinct played keys.
+fixtures cover matching attack voices and distinct played keys. With this
+profile, `rt_dead=on` allows a release region to sound when its note never
+started an attack. It still uses the authored release conditions and waits
+for pedal-up when sustain holds the note. Export preserves `rt_dead=on`.
+Explicit `rt_dead=off` needs the live attack eligibility check and is diagnosed.
 
 `release_velocity_response="sfizz_latest_key"` uses the latest note-on
 velocity for the released key in its part. Physical note-off captures the

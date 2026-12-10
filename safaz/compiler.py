@@ -1429,6 +1429,26 @@ def _slot(
         kwargs['articulations'] = [f'sfz-switch-{_key(values["sw_last"], "sw_last")}']
     release_trigger = values.get('trigger') in ('release', 'release_key')
     release_history = values.get('trigger') in release_history_triggers
+    if (release_dead := declarations.get('rt_dead')) is not None:
+        if values.get('trigger') != 'release' or not release_history:
+            _add_unimplemented(
+                unimplemented,
+                release_dead,
+                'SFZ rt_dead requires trigger=release and '
+                'logical_release_response="sfizz_note_off"',
+            )
+        elif release_dead.value == 'on':
+            kwargs['logical_release_without_attack'] = True
+        elif release_dead.value == 'off':
+            _add_unimplemented(
+                unimplemented,
+                release_dead,
+                'SFZ rt_dead=off requires live attack eligibility',
+            )
+        else:
+            _add_unimplemented(
+                unimplemented, release_dead, 'SFZ rt_dead expects on or off'
+            )
     held_switch_count = len({'sw_down', 'sw_up', 'sw_last'} & values.keys())
     key_conditions = []
     for name in ('sw_down', 'sw_up', 'sw_previous'):
