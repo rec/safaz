@@ -191,10 +191,11 @@ source location.
 
 `output_response="sfizz_static_buses"` also imports and exports parallel
 `<effect>` buses `fx1` through `fx256` within each selected stereo pair.
-Each bus supports identity or an ordered chain of explicit `type=gain` and
-`type=width` stages. Put each stage in its own `<effect>` section with the
-same output and bus. Export writes one section per stage of a linear stereo
-graph and folds omitted-type identity sections into the bus's routing.
+Each bus supports identity or an ordered chain of explicit `type=gain`,
+`type=width` and `type=filter` stages. Put each stage in its own
+`<effect>` section with the same output and bus. Export writes one section
+per stage of a linear stereo graph and folds omitted-type identity
+sections into the bus's routing.
 Explicit effect `width` values from -100 to 100 follow the pinned
 sfizz effect's double percentage normalization and use its constant-power
 lookup coefficients in a static stereo matrix. Omitted effect `width`
@@ -202,6 +203,12 @@ preserves stereo. Export needs a matrix reachable by the pinned lookup and
 selects a canonical percentage when several values produce that matrix.
 The portable lookup uses the qualified binary32 fused rounding. A sfizz build
 with different rounding can select an adjacent table entry at a bin boundary.
+Static filters support `filter_type=lpf_2p` (the default), `hpf_2p`,
+`bpf_2p` and `brf_2p`. Set `filter_cutoff` explicitly from 1 Hz to the
+lesser of 20 kHz and 99.9% of Nyquist. `filter_resonance` accepts 0 to
+40 dB and defaults to 0 dB. The filter processes both channels of the
+bus before its returns. Filter modulation and other filter types retain
+source-located diagnostics.
 Inherited `effectN` values send a percentage of each slot's post-pan signal
 to the numbered bus. The last inherited or local value wins for each index.
 The last `directtomain` scales every slot's dry signal on that pair.

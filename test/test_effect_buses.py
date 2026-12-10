@@ -5,12 +5,14 @@ from ufor.audio_effects import (
     ChannelMatrix,
     Connection,
     Crossfader,
+    Filter,
     Gain,
     InputSource,
     ProcessorSource,
 )
 from ufor.samples.instrument import GeneratedSampleSlot, SampleSlot
 from ufor.samples.metadata import AudioMetadata
+from ufor.samples.processing import FilterResponse
 from ufor.time import Rate, Timebase
 
 from safaz import compiler, exporter, parser
@@ -150,6 +152,7 @@ def test_static_effect_chain_round_trips_in_authored_order() -> None:
         dedent("""
         <effect> bus=fx1 type=gain gain=-6 directtomain=20
         <effect> bus=fx2 fx2tomix=30
+        <effect> bus=fx1 type=filter filter_cutoff=800.125 filter_resonance=7.25
         <effect> bus=fx1 type=width width=0
         <effect> bus=fx1 fx1tomain=25 fx1tomix=50
         <effect> bus=fx1 type=gain gain=0
@@ -158,13 +161,21 @@ def test_static_effect_chain_round_trips_in_authored_order() -> None:
     )
     assert imported.complete and (score := imported.instrument) is not None
     chain, parallel = score.body.effect_buses
-    first, width, last = chain.graph.processors
+    first, filtered, width, last = chain.graph.processors
     assert isinstance(first, Gain) and first.gain_db == -6
+    assert isinstance(filtered, Filter)
+    section = filtered.filters[0]
+    assert (section.response, section.cutoff_hz, section.q) == (
+        FilterResponse.lowpass,
+        800.125,
+        10 ** (7.25 / 20),
+    )
     assert isinstance(width, ChannelMatrix)
     assert isinstance(last, Gain) and last.gain_db == 0
     assert chain.graph.dependencies() == {
         first.name: set(),
-        width.name: {first.name},
+        filtered.name: {first.name},
+        width.name: {filtered.name},
         last.name: {width.name},
     }
     assert len(parallel.graph.processors) == 1
@@ -253,6 +264,11 @@ def test_static_width_effect_rejects_noncanonical_channel_matrix() -> None:
         '<effect> bus=fx1 type=gain gain_oncc1=6 fx1tomain=50',
         '<effect> bus=fx1 type=width width_oncc1=30 fx1tomain=50',
         '<effect> bus=fx1 type=width width=101 fx1tomain=50',
+        '<effect> bus=fx1 type=filter fx1tomain=50',
+        '<effect> bus=fx1 type=filter filter_cutoff=20001 fx1tomain=50',
+        '<effect> bus=fx1 type=filter filter_cutoff=800 filter_type=lpf_1p',
+        '<effect> bus=fx1 type=filter filter_cutoff=800 filter_cutoff_oncc1=90',
+        '<effect> bus=fx1 type=gain filter_cutoff=800 fx1tomain=50',
         '<effect> bus=fx1 fx1tomain=101',
         '<effect> bus=fx1 fx1tomain=50\n<effect> bus=main type=gain gain=-6',
         '<effect> bus=fx1 type=gain gain=6 fx1tomain=50\n<effect> bus=fx1 type=fverb',

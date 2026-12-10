@@ -1,7 +1,7 @@
 """Convert the bounded sfizz static effect-bus routing profile."""
 
 import re
-from math import cos, isclose, pi
+from math import cos, isclose, log10, pi
 from struct import pack, unpack
 
 from ufor import audio_effects
@@ -12,9 +12,10 @@ from ufor.samples.instrument import (
     SampleInstrumentScore,
     SampleSlot,
 )
-from ufor.samples.processing import ChannelRoute
+from ufor.samples.processing import ChannelRoute, ResonantFilter
 from ufor.streams import AudioType
 
+from .filters import FILTER_RESPONSES, cutoff_limit, inverse_value
 from .model import (
     InstrumentLocation,
     Opcode,
@@ -32,6 +33,7 @@ from .spatial import valid_stereo_pairs
 def import_effects[Slot: SampleSlot | GeneratedSampleSlot](
     owner: str,
     outputs: list[str],
+    rate: float,
     sections: list[ParsedEffect],
     slots: list[Slot],
     regions: list[ParsedRegion],
@@ -60,7 +62,7 @@ def import_effects[Slot: SampleSlot | GeneratedSampleSlot](
         if pair >= len(outputs) // 2:
             continue
         channels = outputs[2 * pair : 2 * pair + 2]
-        result = _import_pair(owner, pair, channels, declarations)
+        result = _import_pair(owner, pair, channels, rate, declarations)
         if result is None:
             continue
         direct, indexed, pair_splits = result
@@ -112,9 +114,13 @@ def import_effects[Slot: SampleSlot | GeneratedSampleSlot](
 
 
 def _import_pair(
-    owner: str, pair: int, channels: list[str], declarations: list[ParsedEffect]
+    owner: str,
+    pair: int,
+    channels: list[str],
+    rate: float,
+    declarations: list[ParsedEffect],
 ) -> tuple[float, dict[int, EffectBus], list[SfzEffectRouting]] | None:
-    processors: dict[int, list[audio_effects.Gain | audio_effects.ChannelMatrix]] = {}
+    processors: dict[int, list[audio_effects.Processor]] = {}
     return_text: dict[tuple[int, str], str] = {}
     numbers: set[int] = set()
     direct_text = '100'
@@ -132,14 +138,14 @@ def _import_pair(
             numbers.add(number)
             return_text[number, match[2]] = opcode.value
         bus = values.get('bus', 'main')
-        explicit_processor = bool(values.keys() & {'type', 'gain', 'width'})
+        explicit_processor = bool(values.keys() & _PROCESSOR_FIELDS)
         if bus in ('', 'main') and not explicit_processor:
             continue
         if not bus.startswith('fx') or (number := _effect_index(bus[2:])) is None:
             return None
         numbers.add(number)
         if explicit_processor:
-            processor = _effect_processor(values)
+            processor = _effect_processor(values, rate)
             if processor is None:
                 return None
             processors.setdefault(number, []).append(processor)
@@ -171,6 +177,7 @@ def _import_pair(
 
 def export_effects(
     score: SampleInstrumentScore,
+    rate: float,
     routing: list[SfzEffectRouting],
     enabled: bool,
     issues: list[UnimplementedFeature],
@@ -221,7 +228,7 @@ def export_effects(
                 'SFZ effects require output_response="sfizz_static_buses"',
             )
             continue
-        stages = _effect_opcodes(bus.graph)
+        stages = _effect_opcodes(bus.graph, rate)
         wet = _return_gain(bus) if stages is not None else None
         matching = [r for r in routing if r.bus == bus.name]
         pair_gains = dry.get(pair, {1.0}) if pair is not None else set()
@@ -315,9 +322,30 @@ def export_effects(
 
 
 def _effect_processor(
-    values: dict[str, str],
-) -> audio_effects.Gain | audio_effects.ChannelMatrix | None:
+    values: dict[str, str], rate: float
+) -> audio_effects.Processor | None:
     kind = values.get('type')
+    if kind == 'filter':
+        if values.keys() & {'gain', 'width'}:
+            return None
+        response = FILTER_RESPONSES.get(values.get('filter_type', 'lpf_2p'))
+        cutoff = _bounded(values.get('filter_cutoff', '0'), 1, cutoff_limit(rate))
+        resonance = _bounded(values.get('filter_resonance', '0'), 0, 40)
+        if response is None or cutoff is None or resonance is None:
+            return None
+        return audio_effects.Filter(
+            name='filter',
+            filters=[
+                ResonantFilter(
+                    name='filter',
+                    response=response,
+                    cutoff_hz=cutoff,
+                    q=10 ** (resonance / 20),
+                )
+            ],
+        )
+    if values.keys() & _FILTER_FIELDS:
+        return None
     if kind == 'width' and 'gain' not in values:
         width = _bounded(values['width'], -100, 100) if 'width' in values else None
         if width is None and 'width' in values:
@@ -339,7 +367,7 @@ def _effect_processor(
 
 
 def _effect_graph(
-    owner: str, stages: list[audio_effects.Gain | audio_effects.ChannelMatrix]
+    owner: str, stages: list[audio_effects.Processor]
 ) -> audio_effects.EffectGraph:
     if len(stages) > 1:
         stages = [
@@ -402,7 +430,9 @@ def _return_gain(bus: EffectBus) -> float | None:
     return None
 
 
-def _effect_opcodes(graph: audio_effects.EffectGraph) -> list[list[str]] | None:
+def _effect_opcodes(
+    graph: audio_effects.EffectGraph, rate: float
+) -> list[list[str]] | None:
     if (
         len(graph.inputs) != 1
         or graph.inputs[0].channels != ['left', 'right']
@@ -425,7 +455,7 @@ def _effect_opcodes(graph: audio_effects.EffectGraph) -> list[list[str]] | None:
     for name in graph.order():
         if connections.get((name, 'input')) != source:
             return None
-        opcodes = _stage_opcodes(processors[name])
+        opcodes = _stage_opcodes(processors[name], rate)
         if opcodes is None:
             return None
         if not opcodes and len(processors) > 1:
@@ -437,7 +467,7 @@ def _effect_opcodes(graph: audio_effects.EffectGraph) -> list[list[str]] | None:
     return stages
 
 
-def _stage_opcodes(processor: audio_effects.Processor) -> list[str] | None:
+def _stage_opcodes(processor: audio_effects.Processor, rate: float) -> list[str] | None:
     if (
         isinstance(processor, audio_effects.Gain)
         and processor.mix == 1
@@ -457,6 +487,33 @@ def _stage_opcodes(processor: audio_effects.Processor) -> list[str] | None:
             return ['type=width']
         if (width := _authored_width(same, cross)) is not None:
             return ['type=width', f'width={width!r}']
+    if isinstance(processor, audio_effects.Filter) and len(processor.filters) == 1:
+        section = processor.filters[0]
+        response = next(
+            (n for n, r in FILTER_RESPONSES.items() if r == section.response), None
+        )
+        resonance = inverse_value(
+            20 * log10(section.q), lambda n: 10 ** (n / 20), section.q, 0, 40
+        )
+        canonical = ResonantFilter(
+            name=section.name,
+            response=section.response,
+            cutoff_hz=section.cutoff_hz,
+            q=section.q,
+        )
+        if (
+            response is not None
+            and resonance is not None
+            and 1 <= section.cutoff_hz <= cutoff_limit(rate)
+            and processor
+            == audio_effects.Filter(name=processor.name, filters=[canonical])
+        ):
+            return [
+                'type=filter',
+                f'filter_type={response}',
+                f'filter_cutoff={section.cutoff_hz!r}',
+                f'filter_resonance={resonance!r}',
+            ]
     return None
 
 
@@ -526,14 +583,9 @@ def _issue(issues: list[UnimplementedFeature], path: str, reason: str) -> None:
     )
 
 
-_SECTION_FIELDS = {
-    'output',
-    'bus',
-    'directtomain',
-    'type',
-    'gain',
-    'width',
-}
+_FILTER_FIELDS = {'filter_type', 'filter_cutoff', 'filter_resonance'}
+_PROCESSOR_FIELDS = {'type', 'gain', 'width', *_FILTER_FIELDS}
+_SECTION_FIELDS = {'output', 'bus', 'directtomain', *_PROCESSOR_FIELDS}
 _RETURN = re.compile(r'fx([0-9]+)to(main|mix)')
 _MAX_EFFECT_BUS = 256
 

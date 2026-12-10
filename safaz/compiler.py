@@ -653,7 +653,13 @@ def compile_instrument(
     )
     effect_buses, effect_routing = (
         import_effects(
-            name, output_channels, source.effects, slots, slot_regions, unimplemented
+            name,
+            output_channels,
+            output_timebase.rate.numerator / output_timebase.rate.denominator,
+            source.effects,
+            slots,
+            slot_regions,
+            unimplemented,
         )
         if slots and output_response == 'sfizz_static_buses'
         else ([], [])

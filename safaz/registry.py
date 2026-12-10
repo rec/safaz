@@ -540,9 +540,9 @@ def support_table() -> str:
         'With either pan CC profile, mono pan and all three '
         'independent stereo stages can be modulated within the selected pair.',
         '`output_response="sfizz_static_buses"` adds parallel buses `fx1` '
-        'through `fx256` per pair with ordered static `type=gain` and '
-        '`type=width` stages, inherited `effectN` sends and independent '
-        '`directtomain`, `fxNtomain` and `fxNtomix` gains.',
+        'through `fx256` per pair with ordered static `type=gain`, '
+        '`type=width` and two-pole `type=filter` stages, inherited `effectN` '
+        'sends and independent `directtomain`, `fxNtomain` and `fxNtomix` gains.',
         '',
         '`variation_response="portable_seeded"` accepts bounded random gain, '
         'pitch, offset and delay in ordinary note-on regions. It preserves '

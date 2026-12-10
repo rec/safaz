@@ -244,6 +244,7 @@ def write(
     issues: list[UnimplementedFeature] = []
     effects, sends = export_effects(
         instrument,
+        _output_rate(instrument),
         effect_routing or [],
         output_response == 'sfizz_static_buses',
         issues,

@@ -1,4 +1,5 @@
 import subprocess
+from itertools import pairwise
 from math import cos, pi
 from pathlib import Path
 
@@ -261,6 +262,77 @@ def test_static_effect_width_uses_pinned_crossmix(
     _compare_renderers(imported, folder, onsets, reference)
 
 
+@pytest.mark.parametrize('kind', [None, 'lpf_2p', 'hpf_2p', 'bpf_2p', 'brf_2p'])
+def test_static_effect_filter_preserves_stereo_impulse_response(
+    kind: str | None,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Effect filters require the pinned sfizz MIDI probe')
+    source, _, _, output = reference_paths
+    harness.verify_source(source)
+    folder = output / f'effect-filter-{kind}'
+    folder.mkdir()
+    impulse = np.zeros(harness.RATE)
+    impulse[0] = 0.125
+    soundfile.write(folder / 'source.wav', impulse, harness.RATE, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    settings = '' if kind is None else f' filter_type={kind} filter_resonance=9.25'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<effect> output=1 bus=fx1 type=gain gain=-6 directtomain=25 fx1tomix=65\n'
+        f'<effect> output=1 bus=fx1 type=filter filter_cutoff=1700.5{settings}\n'
+        '<global> sample=source.wav end=4095 loop_mode=one_shot amp_veltrack=0 '
+        'pitch_keytrack=0 output=1 effect1=75\n'
+        '<region> key=60 pan=-100\n'
+        '<region> key=61 pan=100\n'
+    )
+    onsets = [256, 512]
+    events = folder / 'events.txt'
+    events.write_text('256 n 60 127\n512 n 61 127\n')
+    imported = reader.read(
+        sfz,
+        output_channels=['left', 'right', 'aux-left', 'aux-right'],
+        output_response='sfizz_static_buses',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert imported.complete and imported.instrument is not None, imported.unimplemented
+    exported = exporter.write(
+        imported.instrument,
+        midi_binding=imported.binding,
+        output_response='sfizz_static_buses',
+        effect_routing=imported.effect_routing,
+    )
+    assert exported.complete, exported.unimplemented
+    restored = folder / 'round-trip.sfz'
+    restored.write_text(exported.contents)
+    audio = []
+    for instrument in (sfz, restored):
+        raw = instrument.with_suffix('.f32')
+        subprocess.run(
+            [probe, str(instrument), str(events), str(raw), '4'],
+            check=True,
+            timeout=120,
+        )
+        rendered = np.fromfile(raw, dtype=np.float32).reshape(-1, 4)[: harness.RATE]
+        assert len(rendered) == harness.RATE
+        soundfile.write(
+            raw.with_suffix('.wav'), rendered, harness.RATE, subtype='FLOAT'
+        )
+        audio.append(rendered)
+    reference, round_trip = audio
+    assert np.max(np.abs(reference[257:320, 2])) > 1e-3
+    assert np.max(np.abs(reference[513:576, 3])) > 1e-3
+    np.testing.assert_array_equal(round_trip, reference)
+    _compare_renderers(imported, folder, onsets, reference, impulse_response=True)
+
+
 @pytest.mark.parametrize('chained', [False, True], ids=['parallel', 'same-bus-chain'])
 def test_static_buses_match_pinned_and_round_trip(
     chained: bool,
@@ -360,7 +432,12 @@ def test_static_buses_match_pinned_and_round_trip(
 
 
 def _compare_renderers(
-    imported: SfzCompileResult, folder: Path, onsets: list[int], reference: np.ndarray
+    imported: SfzCompileResult,
+    folder: Path,
+    onsets: list[int],
+    reference: np.ndarray,
+    *,
+    impulse_response: bool = False,
 ) -> None:
     score, binding = imported.instrument, imported.binding
     assert score is not None and binding is not None
@@ -382,10 +459,20 @@ def _compare_renderers(
         {'sampler': sample_instrument.PersistentSampler(prepared, voices=4)}, block_size
     )
     live = np.empty(reference.shape, dtype=np.float64)
-    for first in range(0, harness.RATE, block_size):
-        last = min(first + block_size, harness.RATE)
+    boundaries = list(range(0, harness.RATE, block_size)) + [harness.RATE]
+    split = onsets[0] + 16 if impulse_response else None
+    if split is not None:
+        boundaries.append(split)
+        boundaries.sort()
+    for first, last in pairwise(boundaries):
         batch = [a for a in actions if first <= a.tick < last]
+        snapshot = engine.snapshot() if first == split else None
         engine.advance_into({'sampler': batch}, [], first, last, live[first:last])
+        if snapshot is not None:
+            replay = np.empty_like(live[first:last])
+            engine.restore(snapshot)
+            engine.advance_into({'sampler': batch}, [], first, last, replay)
+            np.testing.assert_array_equal(replay, live[first:last])
     for backend, rendered in (
         (
             'numpy',
@@ -406,11 +493,15 @@ def _compare_renderers(
             folder / f'enge-{backend}.wav', audio, harness.RATE, subtype='FLOAT'
         )
         for onset in onsets:
-            frames = slice(onset + 64, onset + 128)
+            frames = (
+                slice(onset, onset + 256)
+                if impulse_response
+                else slice(onset + 64, onset + 128)
+            )
             np.testing.assert_allclose(
                 audio[frames],
                 reference[frames],
                 rtol=0,
                 atol=harness.FLOAT_ERROR,
-                err_msg=f'{backend} held effect-bus levels at frame {onset}',
+                err_msg=f'{backend} effect-bus response at frame {onset}',
             )
