@@ -1176,7 +1176,7 @@ def test_numbered_pitch_and_volume_share_wave_and_round_trip_with_legacy_gain() 
 
 
 @pytest.mark.parametrize(
-    ('wave', 'depth'), [(3, 0), (3, 62.5), (0, 62.5), (6, 62.5), (7, 62.5)]
+    ('wave', 'depth'), [(3, 0), (3, 62.5), (0, 62.5), (1, 62.5), (6, 62.5), (7, 62.5)]
 )
 def test_numbered_linear_amplitude_round_trips_alongside_volume(
     wave: int, depth: float
@@ -1188,7 +1188,7 @@ def test_numbered_linear_amplitude_round_trips_alongside_volume(
     )
     assert original.complete and original.instrument is not None
     slot = original.instrument.body.slots[0]
-    signals = (-1.0, -0.5, 0.0, 0.5, 1.0) if wave in (0, 6, 7) else (0.0, 0.5, 1.0)
+    signals = (-1.0, -0.5, 0.0, 0.5, 1.0) if wave in (0, 1, 6, 7) else (0.0, 0.5, 1.0)
     for signal in signals:
         measured = modulation.evaluate(
             slot.modulation, {'numbered-lfo-1': modulation.SourceValue(value=signal)}
@@ -1203,10 +1203,16 @@ def test_numbered_linear_amplitude_round_trips_alongside_volume(
     assert restored.instrument.body.slots[0].modulation == slot.modulation
 
 
-def test_composite_bipolar_numbered_amplitude_diagnoses_only_the_signed_gain() -> None:
+@pytest.mark.parametrize(
+    'oscillator',
+    ['lfo1_wave2=0', 'lfo1_wave=1 lfo1_delay=0.1', 'lfo1_wave=1 lfo1_fade=0.1'],
+)
+def test_unsupported_bipolar_numbered_amplitude_diagnoses_only_signed_gain(
+    oscillator: str,
+) -> None:
     result = _compile(
         '<region> sample=audio/glass.wav amp_veltrack=0 '
-        'lfo1_freq=5 lfo1_wave2=0 lfo1_amplitude=25 lfo1_volume=6',
+        f'lfo1_freq=5 {oscillator} lfo1_amplitude=25 lfo1_volume=6',
         amplitude_lfo_response='sfizz_waveforms',
     )
     assert result.instrument is not None
@@ -1216,7 +1222,7 @@ def test_composite_bipolar_numbered_amplitude_diagnoses_only_the_signed_gain() -
     issue = result.unimplemented[0]
     assert isinstance(issue.location, SfzLocation)
     assert issue.location.opcode == 'lfo1_amplitude'
-    assert 'one untimed triangle, ramp, saw or transport parabolic wave' in issue.reason
+    assert 'one untimed triangle, parabolic, ramp or saw wave' in issue.reason
 
 
 def test_numbered_cutoff_lfos_round_trip_independent_filters_and_shared_source() -> (

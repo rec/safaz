@@ -337,12 +337,22 @@ def numbered_lfos(
             and seeded_wave is None
             and not group.keys() & {'ratio', 'offset', 'scale'}
         ):
+            literal_parabolic = waves[0] == 1 and (
+                beat_rate is not None
+                or (
+                    'amplitude' in depths
+                    and not any(
+                        float(values.get(f'{prefix}_{k}', '0'))
+                        for k in ('delay', 'fade')
+                    )
+                )
+            )
             body = waveform_lfo(
                 values,
                 prefix,
                 output_rate,
                 waves[0],
-                literal_parabolic=beat_rate is not None,
+                literal_parabolic=literal_parabolic,
             )
             extent = 1.0
         else:
@@ -379,7 +389,7 @@ def numbered_lfos(
                 unimplemented,
                 amplitude[0],
                 'Signed SFZ numbered amplitude requires one untimed '
-                'triangle, ramp, saw or transport parabolic wave',
+                'triangle, parabolic, ramp or saw wave',
             )
             del depths['amplitude']
         for field in NUMBERED_DEPTH_FIELDS:
@@ -1223,7 +1233,8 @@ def _numbered_depth_modulation(
         )
     elif amplitude and not signed_numbered_amplitude(body):
         reason = (
-            'SFZ numbered amplitude depth requires one untimed triangle, ramp or saw'
+            'SFZ numbered amplitude depth requires one untimed '
+            'triangle, parabolic, ramp or saw'
         )
     elif amplitude and any(lo < 0 for lo, _ in ranges):
         reason = 'SFZ numbered amplitude depth requires nonnegative factors'

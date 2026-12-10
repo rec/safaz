@@ -475,10 +475,13 @@ without a terminal hold remain open.
   draws, fade, and snapshot restore across both offline backends and native
   live playback. Numbered linear amplitude modulation combines with dB-based
   volume modulation for nonnegative gain, including explicit zero depth.
-  An untimed triangle, ramp, or saw can apply signed linear amplitude.
-  enge verifies polarity through envelope release and independent CC factors
-  on the ramp and saw. Fixed-frequency parabolic, composite, and timed
-  bipolar amplitude remain open.
+  An untimed triangle, parabolic, ramp, or saw can apply signed linear
+  amplitude. Pinned sfizz verifies the fixed-frequency parabolic equation
+  at a nonzero phase, including held depth CCs through release. Both enge
+  offline backends and native live reproduce the signed waveform and
+  independent depth factors. Native live replays the release from a
+  snapshot. safaz round-trips the wave, phase, depth, and controller
+  amounts. Composite and timed bipolar amplitude remain open.
   Live pan CCs, numbered pan LFOs and fixed linear pan envelopes use per-frame
   mono pan or stereo balance in enge. Pinned sfizz qualification covers held
   CC values with a moving LFO and linear pan envelope release.

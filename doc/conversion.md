@@ -499,11 +499,10 @@ A numbered LFO can drive pitch and volume from the same oscillator. Export
 writes the oscillator settings once and preserves both destinations.
 
 With the same waveform profiles, numbered `lfoN_amplitude` can multiply
-signed sample gain using one untimed triangle, ramp, or saw (waves 0, 6,
-and 7). A depth of 50 percent scales the centered signal to −0.5 through
-+0.5, including during release. Export preserves the oscillator and its
-amplitude depth. Fixed-frequency parabolic, timed, and composite bipolar
-amplitude retain diagnostics.
+signed sample gain using one untimed triangle, parabolic, ramp, or saw
+(waves 0, 1, 6, and 7). A depth of 50 percent scales the centered signal to
+−0.5 through +0.5, including during release. Export preserves the oscillator
+and its amplitude depth. Timed and composite bipolar amplitude retain diagnostics.
 
 `lfo_beat_response="portable_transport"` uses fixed positive `lfoN_beats`
 periods for numbered pitch, volume, linear amplitude, pan, stereo width,
@@ -604,8 +603,8 @@ across snapshot restore.
 `lfoN_amplitude` uses the same amplitude response profiles and takes a depth
 of 0–10,000 percent. Its linear gain is `depth / 100 * signal` and multiplies
 with velocity gain and the dB-based volume LFO. Zero depth silences the region.
-One untimed bipolar triangle, ramp, or saw can produce signed gain. Other
-supported generators require a nonnegative signal.
+One untimed bipolar triangle, parabolic, ramp, or saw can produce signed
+gain. Other supported generators require a nonnegative signal.
 
 With one of those waveforms and `lfo_depth_response="portable_step"`, plain
 `lfoN_amplitude_onccK` controls multiply the authored depth. Each factor is its

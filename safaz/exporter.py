@@ -3443,13 +3443,6 @@ def _lfo_export(
         return None
     if amplitude:
         signed_waveform = signed_numbered_amplitude(body)
-        if (
-            signed
-            and not beat_lfo
-            and isinstance(body, envelfo.LFO)
-            and body.shape == envelfo.Waveform.parabolic
-        ):
-            return None
         # A stopped-Hz copy can look constant while the playing oscillator is bipolar.
         bipolar = numbered_signal_minimum(body) < 0 or beat_lfo and signed_waveform
         if signed != (bool(depth) and bipolar) or (signed and not signed_waveform):

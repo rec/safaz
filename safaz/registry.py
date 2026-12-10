@@ -407,7 +407,7 @@ def support_table() -> str:
         'zero-centered single wave, '
         'including an omitted base and changes crossing zero.',
         'Plain `lfoN_amplitude_onccX` depths multiply the authored base on an '
-        'untimed triangle, ramp or saw. A zero factor or omitted base '
+        'untimed triangle, parabolic, ramp or saw. A zero factor or omitted base '
         'silences the route.',
         'Plain `lfoN_resonance_onccX` and `lfoN_resonance2_onccX` add '
         'depth independently on both filters within the verified Q range.',

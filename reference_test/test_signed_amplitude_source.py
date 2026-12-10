@@ -12,13 +12,18 @@ from enge.performance import MidiConverter
 from middy.messages import ControlChange, NoteOff, NoteOn
 from ufor.interface import ScoreReference
 
+from safaz.exporter import write
 from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
 
 
-@pytest.mark.parametrize('source', ['cc', 'lfo', 'lfo-depth'])
+@pytest.mark.parametrize(
+    ('source', 'wave'),
+    [('cc', 0), ('lfo', 0), ('lfo-depth', 0), ('lfo', 1), ('lfo-depth', 1)],
+)
 def test_sfizz_signed_amplitude_multiplies_an_independent_release_level(
     source: Literal['cc', 'lfo', 'lfo-depth'],
+    wave: int,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -27,7 +32,7 @@ def test_sfizz_signed_amplitude_multiplies_an_independent_release_level(
         pytest.skip(
             'Signed amplitude qualification requires the pinned sfizz MIDI probe'
         )
-    folder = reference_paths[3] / f'signed-amplitude-{source}'
+    folder = reference_paths[3] / f'signed-amplitude-{source}-{wave}'
     folder.mkdir()
     rate = harness.RATE
     soundfile.write(folder / 'sample.wav', np.full(rate, 1 / 8), rate, subtype='PCM_16')
@@ -62,8 +67,9 @@ def test_sfizz_signed_amplitude_multiplies_an_independent_release_level(
                 if factor < -0.1:
                     assert audio[release + period // 2, 0] < -4 * harness.PCM_ERROR
     else:
-        phase = ((np.arange(len(baseline)) - onset) % period) / period
-        triangle = 1 - 4 * np.abs((phase + 0.25) % 1 - 0.5)
+        offset = 0.125 if wave == 1 else 0
+        phase = ((np.arange(len(baseline)) - onset) % period) / period + offset
+        signal = _signed_wave(wave, phase)
         positive = onset + period // 4
         cases = [('', 'lfo1_amplitude=50', 1.0)]
         if source == 'lfo-depth':
@@ -84,11 +90,12 @@ def test_sfizz_signed_amplitude_multiplies_an_independent_release_level(
             audio = _render(
                 probe,
                 folder,
-                f'triangle-{index}',
-                f'lfo1_freq={rate / period} lfo1_wave=0 {amplitude}',
+                f'wave-{index}',
+                f'lfo1_freq={rate / period} lfo1_wave={wave} '
+                f'lfo1_phase={offset} {amplitude}',
                 control + notes,
             )
-            expected = baseline * (0.5 * depth * triangle[:, None])
+            expected = baseline * (0.5 * depth * signal[:, None])
             np.testing.assert_allclose(audio, expected, rtol=0, atol=harness.PCM_ERROR)
             if depth:
                 threshold = 4 * depth * harness.PCM_ERROR
@@ -103,7 +110,9 @@ def test_sfizz_signed_amplitude_multiplies_an_independent_release_level(
         ('cc', 0),
         ('cc-ramp', 0),
         ('lfo', 0),
+        ('lfo', 1),
         ('lfo-depth', 0),
+        ('lfo-depth', 1),
         ('lfo-depth', 6),
         ('lfo-depth', 7),
     ],
@@ -130,15 +139,13 @@ def test_converted_signed_amplitude_survives_release_and_live_restore(
         progress = np.clip((np.arange(rate) - cc_change) / (rate // 100), 0, 1)
         factor = progress[:, None] - 0.5
     else:
-        opcodes = f'lfo1_freq={rate / period} lfo1_wave={wave} lfo1_amplitude=50'
-        phases = ((np.arange(rate) - onset) % period) / period
-        signal = (
-            1 - 4 * np.abs((phases + 0.25) % 1 - 0.5)
-            if wave == 0
-            else 2 * phases - 1
-            if wave == 6
-            else 1 - 2 * phases
+        offset = 0.125 if wave == 1 else 0
+        opcodes = (
+            f'lfo1_freq={rate / period} lfo1_wave={wave} '
+            f'lfo1_phase={offset} lfo1_amplitude=50'
         )
+        phases = ((np.arange(rate) - onset) % period) / period + offset
+        signal = _signed_wave(wave, phases)
         factor = (0.5 * signal)[:, None]
         if source == 'lfo-depth':
             opcodes += ' lfo1_amplitude_oncc1=50 lfo1_amplitude_oncc2=100'
@@ -161,6 +168,28 @@ def test_converted_signed_amplitude_survives_release_and_live_restore(
             imported.unimplemented
         )
         score = imported.instrument
+        if label == 'signed' and wave == 1:
+            exported = write(
+                score,
+                midi_binding=imported.binding,
+                lfo_depth_response='portable_step',
+            )
+            assert exported.complete, exported.unimplemented
+            assert 'lfo1_wave=1' in exported.contents
+            roundtrip = tmp_path / 'roundtrip.sfz'
+            roundtrip.write_text(exported.contents)
+            restored = read(
+                roundtrip,
+                amplitude_lfo_response='sfizz_waveforms',
+                lfo_depth_response='portable_step',
+                midi_binding=SfzMidiBindingRequest(
+                    instrument=ScoreReference(path='instrument.toml'),
+                    part='main',
+                    repeated_key_release='oldest',
+                ),
+            )
+            assert restored.complete and restored.instrument, restored.unimplemented
+            assert restored.instrument.body == score.body
         prepared = sample_instrument.prepare(score, {score.assets[0].name: sample})
         converter = MidiConverter(
             source='keys', binding=imported.binding, instrument=score
@@ -224,6 +253,15 @@ def test_converted_signed_amplitude_survives_release_and_live_restore(
             soundfile.write(
                 tmp_path / f'{label}-{backend}.wav', audio, rate, subtype='FLOAT'
             )
+
+
+def _signed_wave(wave: int, phase: np.ndarray) -> np.ndarray:
+    if wave == 6:
+        return 2 * phase - 1
+    if wave == 7:
+        return 1 - 2 * phase
+    triangle = 1 - 4 * np.abs((phase + 0.25) % 1 - 0.5)
+    return triangle * (2 - np.abs(triangle)) if wave == 1 else triangle
 
 
 def _render(
