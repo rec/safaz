@@ -10,6 +10,7 @@ from ufor.audio_effects import (
     Equalizer,
     Filter,
     Gain,
+    HysteresisDistortion,
     InputSource,
     Lofi,
     OversampledCompressor,
@@ -360,6 +361,8 @@ def test_static_width_effect_rejects_noncanonical_channel_matrix() -> None:
         '<effect> bus=fx1 type=strings strings_wet_oncc1=2 fx1tomain=50',
         '<effect> bus=fx1 type=strings strings_number=89 fx1tomain=50',
         '<effect> bus=fx1 type=strings strings_number=1.5 fx1tomain=50',
+        '<effect> bus=fx1 type=disto disto_stages=5 fx1tomain=50',
+        '<effect> bus=fx1 type=disto disto_depth_oncc1=2 fx1tomain=50',
         '<effect> bus=fx1 type=gain apan_depth=30 fx1tomain=50',
         '<effect> bus=fx1 fx1tomain=101',
         '<effect> bus=fx1 fx1tomain=50\n<effect> bus=main type=fverb',
@@ -593,6 +596,69 @@ def test_static_strings_preserve_bank_size_and_return(
     restored = compile_effects(written.contents)
     assert restored.complete and restored.instrument is not None
     assert restored.instrument.body.effect_buses == score.body.effect_buses
+
+
+@pytest.mark.parametrize(
+    ('previous', 'mix'),
+    [
+        ('', 0.375),
+        ('<effect> bus=fx2 fx2tomain=25\n', 0.375),
+        ('<effect> bus=fx1 fx1tomain=50\n', 1),
+        ('<effect> bus=fx1 type=gain gain=0\n', 1),
+    ],
+)
+def test_distortion_wet_blend_depends_on_position_in_each_bus(
+    previous: str, mix: float
+) -> None:
+    imported = compile_effects(
+        previous + '<effect> bus=fx1 type=disto disto_dry=87.5 disto_depth=35 '
+        'disto_tone=60.25 disto_stages=4 disto_wet=37.5 fx1tomain=70\n'
+        '<region> sample=source.wav effect1=50'
+    )
+    assert imported.complete and (score := imported.instrument) is not None
+    processors = score.body.effect_buses[0].graph.processors
+    assert processors[-1] == HysteresisDistortion(
+        name=processors[-1].name,
+        input_gain=0.875,
+        depth=0.35,
+        tone=0.6025,
+        stages=4,
+        mix=mix,
+    )
+    written = exporter.write(
+        score, output_response=PROFILE, effect_routing=imported.effect_routing
+    )
+    assert written.complete
+    restored = compile_effects(written.contents)
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.effect_buses == score.body.effect_buses
+
+
+def test_export_rejects_partial_distortion_blend_after_another_stage() -> None:
+    imported = compile_effects(
+        '<effect> bus=fx1 type=gain gain=0 fx1tomain=70\n'
+        '<effect> bus=fx1 type=disto disto_dry=100\n'
+        '<region> sample=source.wav effect1=50'
+    )
+    assert imported.complete and (score := imported.instrument) is not None
+    (bus,) = score.body.effect_buses
+    gain, distortion = bus.graph.processors
+    graph = bus.graph.model_copy(
+        update={'processors': [gain, distortion.model_copy(update={'mix': 0.375})]}
+    )
+    body = score.body.model_copy(
+        update={'effect_buses': [bus.model_copy(update={'graph': graph})]}
+    )
+    written = exporter.write(
+        score.model_copy(update={'body': body}),
+        output_response=PROFILE,
+        effect_routing=imported.effect_routing,
+    )
+    assert not written.complete
+    assert any(
+        d.location == InstrumentLocation(path='body.effect_buses[0]')
+        for d in written.unimplemented
+    )
 
 
 def test_static_limiter_round_trips_the_peak_follower() -> None:

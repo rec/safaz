@@ -131,6 +131,7 @@ def _import_pair(
     declarations: list[ParsedEffect],
 ) -> tuple[float, dict[int, EffectBus], list[SfzEffectRouting]] | None:
     processors: dict[int, list[audio_effects.Processor]] = {}
+    started_buses: set[int] = set()
     return_text: dict[tuple[int, str], str] = {}
     numbers: set[int] = set()
     direct_text = '100'
@@ -151,16 +152,21 @@ def _import_pair(
         explicit_processor = bool(values.keys() & _PROCESSOR_FIELDS)
         if bus in ('', 'main'):
             if not explicit_processor:
+                # sfizz installs a passthrough stage for routing-only declarations.
+                started_buses.add(0)
                 continue
             number = 0
         elif not bus.startswith('fx') or (number := _effect_index(bus[2:])) is None:
             return None
         numbers.add(number)
         if explicit_processor:
-            processor = _effect_processor(values, rate)
+            processor = _effect_processor(
+                values, rate, first=number not in started_buses
+            )
             if processor is None:
                 return None
             processors.setdefault(number, []).append(processor)
+        started_buses.add(number)
     direct = _bounded(direct_text, 0, 100)
     if direct is None:
         return None
@@ -381,9 +387,13 @@ def export_effects(
 
 
 def _effect_processor(
-    values: dict[str, str], rate: float
+    values: dict[str, str], rate: float, *, first: bool
 ) -> audio_effects.Processor | None:
     kind = values.get('type')
+    if kind == 'disto':
+        return _hysteresis_distortion(values, first=first)
+    if values.keys() & _DISTORTION_FIELDS:
+        return None
     if kind == 'strings':
         return _sympathetic_strings(values, rate)
     if values.keys() & _STRINGS_FIELDS:
@@ -504,6 +514,35 @@ def _effect_processor(
         if gain_db is not None:
             return audio_effects.Gain(name='gain', gain_db=gain_db)
     return None
+
+
+def _hysteresis_distortion(
+    values: dict[str, str], *, first: bool
+) -> audio_effects.HysteresisDistortion | None:
+    if values.keys() & (_PROCESSOR_FIELDS - {'type', *_DISTORTION_FIELDS}):
+        return None
+    stages = _bounded(values.get('disto_stages', '1'), 1, 4)
+    dry = _bounded(values.get('disto_dry', '0'), 0, 100)
+    depth = _bounded(values.get('disto_depth', '0'), 0, 100)
+    tone = _bounded(values.get('disto_tone', '100'), 0, 100)
+    wet = _bounded(values.get('disto_wet', '0'), 0, 100)
+    if (
+        stages is None
+        or stages != int(stages)
+        or dry is None
+        or depth is None
+        or tone is None
+        or wet is None
+    ):
+        return None
+    return audio_effects.HysteresisDistortion(
+        name='disto',
+        stages=int(stages),
+        input_gain=_float32(dry) / 100,
+        depth=_float32(depth) / 100,
+        tone=_float32(tone) / 100,
+        mix=_float32(wet) / 100 if first else 1.0,
+    )
 
 
 def _sympathetic_strings(
@@ -711,7 +750,7 @@ def _effect_opcodes(
     for name in graph.order():
         if connections.get((name, 'input')) != source:
             return None
-        opcodes = _stage_opcodes(processors[name], rate)
+        opcodes = _stage_opcodes(processors[name], rate, first=not stages)
         if opcodes is None:
             return None
         if not opcodes and len(processors) > 1:
@@ -723,7 +762,20 @@ def _effect_opcodes(
     return stages
 
 
-def _stage_opcodes(processor: audio_effects.Processor, rate: float) -> list[str] | None:
+def _stage_opcodes(
+    processor: audio_effects.Processor, rate: float, *, first: bool
+) -> list[str] | None:
+    if isinstance(processor, audio_effects.HysteresisDistortion):
+        if not first and processor.mix != 1:
+            return None
+        return [
+            'type=disto',
+            f'disto_stages={processor.stages}',
+            f'disto_dry={processor.input_gain * 100!r}',
+            f'disto_depth={processor.depth * 100!r}',
+            f'disto_tone={processor.tone * 100!r}',
+            f'disto_wet={processor.mix * 100!r}',
+        ]
     if isinstance(processor, audio_effects.SympatheticStrings):
         percent = processor.wet * 100
         if processor.mix != 1 or _float32(_float32(percent) / 100) != _float32(
@@ -972,6 +1024,13 @@ _COMPRESSOR_FIELDS = {
     'comp_stlink',
 }
 _STRINGS_FIELDS = {'strings_number', 'strings_wet'}
+_DISTORTION_FIELDS = {
+    'disto_stages',
+    'disto_dry',
+    'disto_depth',
+    'disto_tone',
+    'disto_wet',
+}
 _AUTO_PAN_FIELDS = {
     'apan_waveform',
     'apan_freq',
@@ -992,6 +1051,7 @@ _PROCESSOR_FIELDS = {
     *_GATE_FIELDS,
     *_COMPRESSOR_FIELDS,
     *_STRINGS_FIELDS,
+    *_DISTORTION_FIELDS,
     *_AUTO_PAN_FIELDS,
 }
 _SECTION_FIELDS = {'output', 'bus', 'directtomain', *_PROCESSOR_FIELDS}

@@ -312,6 +312,22 @@ def test_static_effect_width_uses_pinned_crossmix(
         pytest.param('type=limiter', 'fx1', False, id='limiter-driven-fx'),
         pytest.param('type=limiter', 'main', False, id='limiter-driven-main'),
         pytest.param('type=gate', 'fx1', False, id='gate-defaults'),
+        pytest.param('type=disto', 'main', False, id='disto-first-defaults'),
+        pytest.param('type=disto', 'fx1', False, id='disto-later-defaults'),
+        pytest.param(
+            'type=disto disto_dry=87.5 disto_depth=36.5 '
+            'disto_tone=65.25 disto_wet=37.5',
+            'main',
+            False,
+            id='disto-first-blend',
+        ),
+        pytest.param(
+            'type=disto disto_dry=100 disto_depth=65.75 disto_tone=92.5 '
+            'disto_stages=4 disto_wet=0',
+            'fx1',
+            False,
+            id='disto-later-four-stages',
+        ),
         pytest.param('type=strings', 'fx1', False, id='strings-defaults'),
         pytest.param(
             'type=strings strings_number=0 strings_wet=100',
@@ -412,14 +428,17 @@ def test_static_effect_preserves_stereo_response(
     gate = stage.startswith('type=gate')
     compressor = stage.startswith('type=comp')
     strings = stage.startswith('type=strings')
+    distortion = stage.startswith('type=disto')
     dynamics = limiter or gate or compressor
-    clocked = lofi or dynamics or strings or stage.startswith('type=apan')
+    clocked = lofi or dynamics or strings or distortion or stage.startswith('type=apan')
     if clocked:
         # An excitation confined to the onset block keeps the pinned
         # stream's held boundary frame out of the processor comparison.
         time = np.arange(240) / harness.RATE
         if strings:
             excitation[: len(time)] = 0.31 * np.cos(2 * pi * 34.6478 * time)
+        elif distortion:
+            excitation[: len(time)] = 0.48 * np.sin(2 * pi * 937 * time)
         else:
             excitation[: len(time)] = 0.22 * np.cos(
                 2 * pi * 749 * time
@@ -427,7 +446,13 @@ def test_static_effect_preserves_stereo_response(
     soundfile.write(folder / 'source.wav', excitation, harness.RATE, subtype='PCM_16')
     sfz = folder / 'instrument.sfz'
     end = harness.RATE - 1 if step_response else 4095
-    stage_gain = 18 if bus == 'fx1' and (limiter or stage == 'type=gate') else -6
+    stage_gain = (
+        0
+        if distortion
+        else 18
+        if bus == 'fx1' and (limiter or stage == 'type=gate')
+        else -6
+    )
     main_drive = (
         '<effect> output=1 bus=main type=gain gain=18\n'
         if limiter and bus == 'main'
@@ -503,16 +528,18 @@ def test_static_effect_preserves_stereo_response(
         onsets,
         reference,
         comparison=(
-            0,
+            -256 if distortion else 0,
             12288
             if strings
             else 8192
-            if lofi or dynamics
+            if lofi or dynamics or distortion
             else 32000
             if step_response
             else 256,
         ),
-        replay_offset=384 if lofi or strings else 128 if dynamics else 16,
+        replay_offset=384 if lofi or strings or distortion else 128 if dynamics else 16,
+        # The four-stage cascade's measured end-to-end peak is 3.94e-6.
+        tolerance=5e-6 if 'disto_stages=4' in stage else harness.FLOAT_ERROR,
     )
 
 
@@ -643,6 +670,7 @@ def _compare_renderers(
     *,
     comparison: tuple[int, int] = (64, 128),
     replay_offset: int | None = None,
+    tolerance: float = harness.FLOAT_ERROR,
 ) -> None:
     score, binding = imported.instrument, imported.binding
     assert score is not None and binding is not None
@@ -703,6 +731,6 @@ def _compare_renderers(
                 audio[frames],
                 reference[frames],
                 rtol=0,
-                atol=harness.FLOAT_ERROR,
+                atol=tolerance,
                 err_msg=f'{backend} effect-bus response at frame {onset}',
             )

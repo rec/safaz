@@ -260,6 +260,14 @@ accepts -100 through 0 dB, `comp_ratio` accepts 1 through 50, and
 ratio defaults to one. The other four values default to zero. Export
 preserves these settings for the independent detector. Stereo linking
 and controller opcodes retain diagnostics.
+Static `type=disto` accepts one through four `disto_stages` and percentages
+from 0 through 100 for `disto_dry`, `disto_depth`, `disto_tone`, and `disto_wet`.
+The defaults are one stage, zero drive, zero depth, brightest tone, and zero
+wet blend. `disto_dry` scales the input to the distortion. The wet blend
+applies only to the first effect on a bus, including any routing-only
+declaration in the stage count. Later distortion stages use full processed
+output. Export writes that effective blend and diagnoses a partial portable
+blend on a later stage. Controller opcodes retain diagnostics.
 Static `type=strings` accepts whole `strings_number` values from 0
 through 88 and `strings_wet` percentages from 0 through 100. The
 defaults are 88 strings and zero wet return. The bank receives the
