@@ -192,7 +192,7 @@ source location.
 `output_response="sfizz_static_buses"` also imports and exports parallel
 `<effect>` buses `fx1` through `fx256` within each selected stereo pair.
 Each bus supports identity or an ordered chain of explicit `type=gain`,
-`type=width` and `type=filter` stages. Put each stage in its own
+`type=width`, `type=filter` and `type=eq` stages. Put each stage in its own
 `<effect>` section with the same output and bus. Export writes one section
 per stage of a linear stereo graph and folds omitted-type identity
 sections into the bus's routing.
@@ -209,6 +209,11 @@ lesser of 20 kHz and 99.9% of Nyquist. `filter_resonance` accepts 0 to
 40 dB and defaults to 0 dB. The filter processes both channels of the
 bus before its returns. Filter modulation and other filter types retain
 source-located diagnostics.
+Static EQ stages support `eq_type=peak` (the default), `lshelf` and
+`hshelf`. Set `eq_freq` explicitly within the filter cutoff bounds.
+`eq_bw` accepts 0.01 to 4 octaves and defaults to 1 octave. `eq_gain`
+accepts -96 to 60 dB and defaults to 0 dB. Settings that reach the
+pinned player's minimum Q and EQ controller opcodes retain diagnostics.
 Inherited `effectN` values send a percentage of each slot's post-pan signal
 to the numbered bus. The last inherited or local value wins for each index.
 The last `directtomain` scales every slot's dry signal on that pair.

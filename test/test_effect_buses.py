@@ -5,6 +5,7 @@ from ufor.audio_effects import (
     ChannelMatrix,
     Connection,
     Crossfader,
+    Equalizer,
     Filter,
     Gain,
     InputSource,
@@ -12,7 +13,7 @@ from ufor.audio_effects import (
 )
 from ufor.samples.instrument import GeneratedSampleSlot, SampleSlot
 from ufor.samples.metadata import AudioMetadata
-from ufor.samples.processing import FilterResponse
+from ufor.samples.processing import EqualizerResponse, FilterResponse
 from ufor.time import Rate, Timebase
 
 from safaz import compiler, exporter, parser
@@ -153,6 +154,7 @@ def test_static_effect_chain_round_trips_in_authored_order() -> None:
         <effect> bus=fx1 type=gain gain=-6 directtomain=20
         <effect> bus=fx2 fx2tomix=30
         <effect> bus=fx1 type=filter filter_cutoff=800.125 filter_resonance=7.25
+        <effect> bus=fx1 type=eq eq_freq=2000 eq_type=hshelf eq_gain=-9.25 eq_bw=1.5
         <effect> bus=fx1 type=width width=0
         <effect> bus=fx1 fx1tomain=25 fx1tomix=50
         <effect> bus=fx1 type=gain gain=0
@@ -161,7 +163,7 @@ def test_static_effect_chain_round_trips_in_authored_order() -> None:
     )
     assert imported.complete and (score := imported.instrument) is not None
     chain, parallel = score.body.effect_buses
-    first, filtered, width, last = chain.graph.processors
+    first, filtered, equalized, width, last = chain.graph.processors
     assert isinstance(first, Gain) and first.gain_db == -6
     assert isinstance(filtered, Filter)
     section = filtered.filters[0]
@@ -170,12 +172,21 @@ def test_static_effect_chain_round_trips_in_authored_order() -> None:
         800.125,
         10 ** (7.25 / 20),
     )
+    assert isinstance(equalized, Equalizer)
+    band = equalized.bands[0]
+    assert (band.response, band.frequency_hz, band.gain_db, band.bandwidth_octaves) == (
+        EqualizerResponse.high_shelf,
+        2000,
+        -9.25,
+        1.5,
+    )
     assert isinstance(width, ChannelMatrix)
     assert isinstance(last, Gain) and last.gain_db == 0
     assert chain.graph.dependencies() == {
         first.name: set(),
         filtered.name: {first.name},
-        width.name: {filtered.name},
+        equalized.name: {filtered.name},
+        width.name: {equalized.name},
         last.name: {width.name},
     }
     assert len(parallel.graph.processors) == 1
@@ -269,6 +280,9 @@ def test_static_width_effect_rejects_noncanonical_channel_matrix() -> None:
         '<effect> bus=fx1 type=filter filter_cutoff=800 filter_type=lpf_1p',
         '<effect> bus=fx1 type=filter filter_cutoff=800 filter_cutoff_oncc1=90',
         '<effect> bus=fx1 type=gain filter_cutoff=800 fx1tomain=50',
+        '<effect> bus=fx1 type=eq eq_gain=6 fx1tomain=50',
+        '<effect> bus=fx1 type=eq eq_freq=800 eq_gain=80 fx1tomain=50',
+        '<effect> bus=fx1 type=eq eq_freq=800 eq_freq_oncc1=400 fx1tomain=50',
         '<effect> bus=fx1 fx1tomain=101',
         '<effect> bus=fx1 fx1tomain=50\n<effect> bus=main type=gain gain=-6',
         '<effect> bus=fx1 type=gain gain=6 fx1tomain=50\n<effect> bus=fx1 type=fverb',

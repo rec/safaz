@@ -12,10 +12,17 @@ from ufor.samples.instrument import (
     SampleInstrumentScore,
     SampleSlot,
 )
-from ufor.samples.processing import ChannelRoute, ResonantFilter
+from ufor.samples.processing import ChannelRoute, EqualizerBand, ResonantFilter
 from ufor.streams import AudioType
 
-from .filters import FILTER_RESPONSES, cutoff_limit, inverse_value
+from .filters import (
+    EQ_MAX_GAIN_DB,
+    EQ_RESPONSES,
+    FILTER_RESPONSES,
+    cutoff_limit,
+    eq_resonance,
+    inverse_value,
+)
 from .model import (
     InstrumentLocation,
     Opcode,
@@ -326,7 +333,7 @@ def _effect_processor(
 ) -> audio_effects.Processor | None:
     kind = values.get('type')
     if kind == 'filter':
-        if values.keys() & {'gain', 'width'}:
+        if values.keys() & {'gain', 'width', *_EQ_FIELDS}:
             return None
         response = FILTER_RESPONSES.get(values.get('filter_type', 'lpf_2p'))
         cutoff = _bounded(values.get('filter_cutoff', '0'), 1, cutoff_limit(rate))
@@ -345,6 +352,35 @@ def _effect_processor(
             ],
         )
     if values.keys() & _FILTER_FIELDS:
+        return None
+    if kind == 'eq':
+        if values.keys() & {'gain', 'width'}:
+            return None
+        eq_type = EQ_RESPONSES.get(values.get('eq_type', 'peak'))
+        frequency = _bounded(values.get('eq_freq', '0'), 1, cutoff_limit(rate))
+        width = _bounded(values.get('eq_bw', '1'), 0.01, 4)
+        gain = _bounded(values.get('eq_gain', '0'), -96, EQ_MAX_GAIN_DB)
+        if (
+            eq_type is None
+            or frequency is None
+            or width is None
+            or gain is None
+            or eq_resonance(frequency, width, rate) <= 0.001
+        ):
+            return None
+        return audio_effects.Equalizer(
+            name='eq',
+            bands=[
+                EqualizerBand(
+                    name='band',
+                    response=eq_type,
+                    frequency_hz=frequency,
+                    gain_db=gain,
+                    bandwidth_octaves=width,
+                )
+            ],
+        )
+    if values.keys() & _EQ_FIELDS:
         return None
     if kind == 'width' and 'gain' not in values:
         width = _bounded(values['width'], -100, 100) if 'width' in values else None
@@ -514,6 +550,25 @@ def _stage_opcodes(processor: audio_effects.Processor, rate: float) -> list[str]
                 f'filter_cutoff={section.cutoff_hz!r}',
                 f'filter_resonance={resonance!r}',
             ]
+    if isinstance(processor, audio_effects.Equalizer) and len(processor.bands) == 1:
+        band = processor.bands[0]
+        eq_type = next(n for n, r in EQ_RESPONSES.items() if r == band.response)
+        width = band.bandwidth_octaves
+        if (
+            width is not None
+            and 0.01 <= width <= 4
+            and 1 <= band.frequency_hz <= cutoff_limit(rate)
+            and eq_resonance(band.frequency_hz, width, rate) > 0.001
+            and -96 <= band.gain_db <= EQ_MAX_GAIN_DB
+            and processor == audio_effects.Equalizer(name=processor.name, bands=[band])
+        ):
+            return [
+                'type=eq',
+                f'eq_type={eq_type}',
+                f'eq_freq={band.frequency_hz!r}',
+                f'eq_bw={width!r}',
+                f'eq_gain={band.gain_db!r}',
+            ]
     return None
 
 
@@ -584,7 +639,8 @@ def _issue(issues: list[UnimplementedFeature], path: str, reason: str) -> None:
 
 
 _FILTER_FIELDS = {'filter_type', 'filter_cutoff', 'filter_resonance'}
-_PROCESSOR_FIELDS = {'type', 'gain', 'width', *_FILTER_FIELDS}
+_EQ_FIELDS = {'eq_type', 'eq_freq', 'eq_bw', 'eq_gain'}
+_PROCESSOR_FIELDS = {'type', 'gain', 'width', *_FILTER_FIELDS, *_EQ_FIELDS}
 _SECTION_FIELDS = {'output', 'bus', 'directtomain', *_PROCESSOR_FIELDS}
 _RETURN = re.compile(r'fx([0-9]+)to(main|mix)')
 _MAX_EFFECT_BUS = 256

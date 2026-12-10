@@ -262,9 +262,30 @@ def test_static_effect_width_uses_pinned_crossmix(
     _compare_renderers(imported, folder, onsets, reference)
 
 
-@pytest.mark.parametrize('kind', [None, 'lpf_2p', 'hpf_2p', 'bpf_2p', 'brf_2p'])
-def test_static_effect_filter_preserves_stereo_impulse_response(
-    kind: str | None,
+@pytest.mark.parametrize(
+    'stage',
+    [
+        pytest.param('type=filter filter_cutoff=1700.5', id='filter-defaults'),
+        *[
+            pytest.param(
+                'type=filter filter_cutoff=1700.5 filter_resonance=9.25 '
+                f'filter_type={k}',
+                id=k,
+            )
+            for k in ('lpf_2p', 'hpf_2p', 'bpf_2p', 'brf_2p')
+        ],
+        pytest.param('type=eq eq_freq=1700.5 eq_gain=9.25', id='eq-defaults'),
+        *[
+            pytest.param(
+                f'type=eq eq_freq=1700.5 eq_gain={g} eq_bw=1.375 eq_type={k}',
+                id=k,
+            )
+            for k, g in [('peak', -9.25), ('lshelf', 6.5), ('hshelf', -6.5)]
+        ],
+    ],
+)
+def test_static_effect_preserves_stereo_impulse_response(
+    stage: str,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -273,17 +294,16 @@ def test_static_effect_filter_preserves_stereo_impulse_response(
         pytest.skip('Effect filters require the pinned sfizz MIDI probe')
     source, _, _, output = reference_paths
     harness.verify_source(source)
-    folder = output / f'effect-filter-{kind}'
+    folder = output / f'effect-impulse-{request.node.callspec.id}'
     folder.mkdir()
     impulse = np.zeros(harness.RATE)
     impulse[0] = 0.125
     soundfile.write(folder / 'source.wav', impulse, harness.RATE, subtype='PCM_16')
     sfz = folder / 'instrument.sfz'
-    settings = '' if kind is None else f' filter_type={kind} filter_resonance=9.25'
     sfz.write_text(
         '<control> set_cc7=127\n'
         '<effect> output=1 bus=fx1 type=gain gain=-6 directtomain=25 fx1tomix=65\n'
-        f'<effect> output=1 bus=fx1 type=filter filter_cutoff=1700.5{settings}\n'
+        f'<effect> output=1 bus=fx1 {stage}\n'
         '<global> sample=source.wav end=4095 loop_mode=one_shot amp_veltrack=0 '
         'pitch_keytrack=0 output=1 effect1=75\n'
         '<region> key=60 pan=-100\n'
