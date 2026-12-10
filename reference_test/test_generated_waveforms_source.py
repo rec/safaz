@@ -472,6 +472,100 @@ def test_unison_detune_cc_shifts_the_stack_alongside_pitch_cc(
             )
 
 
+@pytest.mark.parametrize(
+    ('mode', 'count', 'depth'),
+    [(0, 2, None), (0, 2, 60), (1, 1, 60), (2, 2, 60), (2, 5, 125)],
+    ids=['ring-default', 'ring', 'pm-spelling', 'fm', 'through-zero-fm'],
+)
+def test_pinned_two_oscillator_modes_follow_sampled_modulation(
+    mode: int,
+    count: int,
+    depth: int | None,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Two-oscillator synthesis requires the pinned sfizz probe')
+    source, _, _, output = reference_paths
+    harness.verify_source(source)
+    folder = output / f'generated-two-oscillators-{mode}-{count}-{depth}'
+    folder.mkdir()
+    rate = harness.RATE
+    onset = 256
+    phase = 0.125
+    audio = _render(
+        probe,
+        folder,
+        'sine',
+        69,
+        f'volume=-24 oscillator_mode={mode} oscillator_multi={count} '
+        f'oscillator_phase={phase} oscillator_detune=1200 '
+        + (f'oscillator_mod_depth={depth}' if depth is not None else ''),
+    )
+    if depth is None:
+        assert not np.any(audio)
+        return
+    # Both oscillators start on the same negative-going sine table. The
+    # modulator runs an octave above the carrier for a +1200-cent detune.
+    frames = np.arange(rate - onset)
+    modulator = -(depth / 100) * np.sin(2 * np.pi * (880 * frames / rate + phase))
+    if mode == 0:
+        expected = -np.sin(2 * np.pi * (440 * frames / rate + phase)) * modulator
+    else:
+        step = 440 / rate * (1 + modulator[:-1])
+        position = phase + np.r_[0, np.cumsum(step)]
+        expected = -np.sin(2 * np.pi * position)
+    window = slice(128, 8192)
+    rendered = audio[onset:, 0]
+    gain = (rendered[window] @ expected[window]) / np.sum(expected[window] ** 2)
+    assert gain > 0.01
+    np.testing.assert_allclose(
+        rendered[window], expected[window] * gain, rtol=0, atol=2 * harness.PCM_ERROR
+    )
+    if mode == 1:
+        fm_folder = folder / 'mode-2'
+        fm_folder.mkdir()
+        fm = _render(
+            probe,
+            fm_folder,
+            'sine',
+            69,
+            f'volume=-24 oscillator_mode=2 oscillator_multi={count} '
+            f'oscillator_phase={phase} oscillator_detune=1200 '
+            f'oscillator_mod_depth={depth}',
+        )
+        np.testing.assert_array_equal(audio, fm)
+
+
+def test_pinned_fm_keeps_stereo_routing_when_the_authored_count_exceeds_two(
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Two-oscillator synthesis requires the pinned sfizz probe')
+    _, _, _, output = reference_paths
+    for count in (2, 3):
+        folder = output / f'generated-fm-routing-{count}'
+        folder.mkdir()
+        audio = _render(
+            probe,
+            folder,
+            'sine',
+            69,
+            'volume=-24 oscillator_mode=2 oscillator_mod_depth=60 '
+            f'oscillator_multi={count} pan=0 position=100',
+        )
+        assert np.max(np.abs(audio[:, 1])) > 0.02
+        if count == 2:
+            np.testing.assert_allclose(
+                audio[:, 0], audio[:, 1], atol=harness.FLOAT_ERROR
+            )
+        else:
+            assert np.max(np.abs(audio[:, 0])) < harness.FLOAT_ERROR
+
+
 def test_pinned_generated_saw_drops_its_fourth_harmonic_at_one_table_boundary(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,

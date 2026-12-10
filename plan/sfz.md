@@ -106,8 +106,18 @@ The pinned detune CC fixture combines a curved, stepped, smoothed
 confirm that detune CC shifts the whole stack while preserving the component
 intervals. On re-export the pinned render is identical. Both enge offline
 backends and native live agree across the transition, and native live restores
-the in-flight ramp. Pinned transition-phase equivalence, two-operator
-modulation and nonzero oscillator modes remain open.
+the in-flight ramp. Pinned transition-phase equivalence remains open.
+
+Pinned sine renders qualify three two-oscillator spellings. Mode zero with
+count two multiplies the carrier and scaled modulator. With the default
+modulation depth it produces silence. Modes one and two render identically
+as frequency modulation. The carrier advances using the current modulator
+sample and reverses phase advance when the instantaneous frequency becomes
+negative. Both oscillators share the fixed onset phase. With mode two,
+counts of three or more retain stereo position processing even though the
+synthesis still uses two oscillators. uFor represents this signal with an
+`oscillator_pair` source. enge playback, safaz conversion and controller
+routes specific to the two-oscillator modes remain open.
 
 At 48 kHz, the pinned mono `*noise` fixture verifies uniform noise with a
 standard deviation of `1/sqrt(3)` relative to the sine's peak. `*gnoise`
