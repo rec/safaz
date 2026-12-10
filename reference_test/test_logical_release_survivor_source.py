@@ -24,6 +24,170 @@ from safaz.reader import read
 
 
 @pytest.mark.parametrize(
+    ('timeline', 'starts'),
+    [
+        pytest.param(
+            [
+                (512, 'n', 60, 127),
+                (768, 'c', 66, 127),
+                (1024, 'n', 61, 127),
+                (1280, 'f', 60, 0),
+                (1536, 'f', 61, 0),
+                (1792, 'c', 66, 0),
+            ],
+            ([1792], [1536]),
+            id='captures-only-keys-down-at-press',
+        ),
+        pytest.param(
+            [
+                (512, 'n', 60, 127),
+                (768, 'c', 66, 127),
+                (1024, 'c', 66, 0),
+                (2560, 'f', 60, 0),
+            ],
+            ([1024, 2560], []),
+            id='pedal-up-dispatches-captured-key-still-down',
+        ),
+        pytest.param(
+            [
+                (512, 'n', 60, 127),
+                (768, 'c', 66, 1),
+                (1024, 'f', 60, 0),
+                (1280, 'c', 66, 0),
+            ],
+            ([1280], []),
+            id='default-threshold-is-one',
+        ),
+        pytest.param(
+            [
+                (512, 'n', 60, 127),
+                (768, 'c', 66, 127),
+                (1024, 'f', 60, 0),
+                (1280, 'c', 64, 127),
+                (1536, 'c', 66, 0),
+                (1792, 'c', 64, 0),
+            ],
+            ([1792], []),
+            id='sostenuto-up-transfers-release-to-sustain',
+        ),
+        pytest.param(
+            [
+                (512, 'n', 60, 127),
+                (768, 'c', 66, 127),
+                (1024, 'c', 64, 127),
+                (1280, 'f', 60, 0),
+                (1536, 'c', 64, 0),
+                (1792, 'c', 66, 0),
+            ],
+            ([1792], []),
+            id='sustain-up-leaves-sostenuto-capture',
+        ),
+        pytest.param(
+            [
+                (512, 'n', 60, 32),
+                (768, 'c', 66, 127),
+                (1024, 'f', 60, 0),
+                (1280, 'c', 66, 0),
+            ],
+            ([1280], []),
+            id='capture-includes-velocity-outside-release-range',
+        ),
+    ],
+)
+def test_sostenuto_captures_release_keys_at_pedal_down(
+    timeline: list[tuple[int, str, int, int]],
+    starts: tuple[list[int], list[int]],
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Exact event timing requires the pinned sfizz MIDI probe')
+    source, _, _, output = reference_paths
+    harness.verify_source(source)
+    rate = harness.RATE
+    folder = output / request.node.name
+    folder.mkdir()
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<global> amp_veltrack=0 pitch_keytrack=0 trigger=release '
+        'loop_mode=one_shot rt_dead=on end=767 lovel=64\n'
+        '<region> sample=left.wav key=60\n'
+        '<region> sample=right.wav key=61\n'
+    )
+    for channel, name in enumerate(('left.wav', 'right.wav')):
+        audio = np.zeros((rate, 2))
+        audio[:, channel] = 0.125
+        soundfile.write(folder / name, audio, rate, subtype='PCM_16')
+    events = folder / 'events.txt'
+    events.write_text(
+        ''.join(f'{t} {m} {number} {value}\n' for t, m, number, value in timeline)
+    )
+    reference = _release_probe(probe, sfz, events, 256)
+    soundfile.write(folder / 'reference.wav', reference, rate, subtype='FLOAT')
+    changes = np.diff(reference, axis=0, prepend=0)
+    assert (
+        tuple(np.flatnonzero(c > 100 * harness.PCM_ERROR).tolist() for c in changes.T)
+        == starts
+    )
+
+
+@pytest.mark.parametrize(
+    ('press', 'sustain', 'holds'),
+    [
+        pytest.param(1024, 'on', True, id='press-captures-started-attack'),
+        pytest.param(256, 'on', False, id='attack-starts-after-press'),
+        pytest.param(1024, 'off', False, id='attack-capture-depends-on-sustain-switch'),
+    ],
+)
+def test_sostenuto_holds_only_a_captured_attack(
+    press: int,
+    sustain: str,
+    holds: bool,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Exact event timing requires the pinned sfizz MIDI probe')
+    source, _, _, output = reference_paths
+    harness.verify_source(source)
+    rate = harness.RATE
+    folder = output / request.node.name
+    folder.mkdir()
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<region> sample=attack.wav key=60 amp_veltrack=0 pitch_keytrack=0 '
+        f'loop_mode=loop_continuous loop_start=0 loop_end=3999 sustain_sw={sustain}\n'
+    )
+    soundfile.write(folder / 'attack.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    released, pedal_up = 4096, 8192
+    timeline = sorted(
+        [
+            (512, 'n', 60, 127),
+            (press, 'c', 66, 127),
+            (released, 'f', 60, 0),
+            (pedal_up, 'c', 66, 0),
+        ]
+    )
+    events = folder / 'events.txt'
+    events.write_text(
+        ''.join(f'{t} {m} {number} {value}\n' for t, m, number, value in timeline)
+    )
+    reference = _release_probe(probe, sfz, events, 256)
+    soundfile.write(folder / 'reference.wav', reference, rate, subtype='FLOAT')
+    assert np.min(reference[1024:released, 0]) > 100 * harness.PCM_ERROR
+    held = reference[released + 3072 : pedal_up, 0]
+    if holds:
+        assert np.min(held) > 100 * harness.PCM_ERROR
+    else:
+        assert np.max(np.abs(held)) <= harness.PCM_ERROR
+    assert np.max(np.abs(reference[pedal_up + 4096 :, 0])) <= harness.PCM_ERROR
+
+
+@pytest.mark.parametrize(
     ('pedal', 'eligible'), [('none', True), ('sustain', True), ('none', False)]
 )
 def test_logical_release_dispatches_chokes_at_physical_note_off(

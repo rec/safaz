@@ -660,8 +660,8 @@ without a terminal hold remain open.
   surviving or choked voice. A mid-note octave CC accelerates the source
   traversal and suppresses a release that sounds with the CC held at zero.
   Pinned sfizz and all three enge paths agree on both admission outcomes.
-  Sostenuto, choke-triggered release dispatch, and release-layer voice pools
-  still need qualification.
+  Choke-triggered release dispatch and release-layer voice pools still need
+  qualification.
   The pinned `rt_dead` fixture uses a release-only region and a matching
   note with no attack sample. Explicit `off` stays silent. Explicit `on`
   plays at note-off, or at pedal-up if sustain holds the release. The
@@ -672,6 +672,22 @@ without a terminal hold remain open.
   replays it from a snapshot. The callback profile also accepts
   `rt_dead=on` to bypass its attack check on individual release regions.
   [Surviving attack reference](../reference_test/test_logical_release_survivor_source.py)
+  Pinned sfizz's sostenuto uses CC66 with a default threshold of MIDI value
+  1. Its attack voice stays held after note-off if it started before the
+  pedal press, and a voice started with the pedal already down releases
+  normally at note-off. With `sustain_sw=off`, the tested attack also
+  releases normally despite the sostenuto press.
+  Release regions capture pressed keys at pedal-down. The `rt_dead=on`
+  fixture plays a captured tail at pedal-up even if the key is still down,
+  and that key can play another tail at its later physical note-off. The
+  capture includes keys whose velocity falls below the release region's
+  `lovel`. Keys pressed after the pedal went down still release normally.
+  Releasing sostenuto while sustain is down transfers the captured releases
+  to sustain. Releasing sustain first leaves the sostenuto capture in place.
+  Implement the attack latch and the release-region capture as distinct
+  behaviors. Keep captured release keys and velocities in resumable state.
+  Per-region controller overrides, repeated keys, and callback liveness for
+  sostenuto releases still need qualification.
   The logical release profile stores selection per trigger at physical
   note-off. Shared uFor tests cover
   overlapping same-key release history, and the pinned reference covers
