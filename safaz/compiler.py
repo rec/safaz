@@ -182,6 +182,7 @@ def compile_instrument(
     logical_release_response: Literal[
         'diagnose', 'sfizz_note_off', 'sfizz_callback'
     ] = 'diagnose',
+    sostenuto_response: Literal['diagnose', 'sfizz_default'] = 'diagnose',
     release_velocity_response: Literal[
         'paired_onset', 'sfizz_latest_key'
     ] = 'paired_onset',
@@ -244,6 +245,15 @@ def compile_instrument(
     if logical_release_response not in ('diagnose', 'sfizz_note_off', 'sfizz_callback'):
         raise ValueError(
             f'Unknown SFZ logical-release response: {logical_release_response}'
+        )
+    if sostenuto_response not in ('diagnose', 'sfizz_default'):
+        raise ValueError(f'Unknown SFZ sostenuto response: {sostenuto_response}')
+    sostenuto = sostenuto_response == 'sfizz_default'
+    if sostenuto and (
+        logical_release_response != 'sfizz_callback' or midi_binding is None
+    ):
+        raise ValueError(
+            'SFZ sostenuto requires the callback release profile and a MIDI binding'
         )
     if release_velocity_response not in ('paired_onset', 'sfizz_latest_key'):
         raise ValueError(f'Unknown SFZ release velocity: {release_velocity_response}')
@@ -524,6 +534,8 @@ def compile_instrument(
         custom_curves, curve_indices = _custom_curves(source.curves, unimplemented)
     if any(number > 127 for number in controller_numbers):
         raise ValueError('SFZ controller number must be between 0 and 127')
+    if sostenuto:
+        controller_numbers.add(66)
     binding = _midi_binding(
         source, name, title, midi_binding, unimplemented, controller_numbers
     )
@@ -701,8 +713,12 @@ def compile_instrument(
                     logical_release_at_note_off='release' in release_history_triggers,
                     logical_release_checks_callback_attacks=logical_release_response
                     == 'sfizz_callback'
-                    and any(
-                        s.trigger == enums.TriggerKind.logical_release for s in slots
+                    and (
+                        sostenuto
+                        or any(
+                            s.trigger == enums.TriggerKind.logical_release
+                            for s in slots
+                        )
                     ),
                     suppress_delayed_release_chokes=logical_release_response
                     == 'sfizz_callback'
@@ -749,7 +765,12 @@ def compile_instrument(
                         key_pressure_control='key-pressure'
                         if has_key_pressure_modulation
                         else None,
-                        sustain=selection.Sustain(control='sustain'),
+                        sustain=selection.Sustain(
+                            control='sustain', threshold=1 / 127 if sostenuto else 0.5
+                        ),
+                        sostenuto=selection.Sustain(control='cc-66', threshold=1 / 127)
+                        if sostenuto and binding is not None
+                        else None,
                         articulations=articulations,
                     ),
                     slots=slots,

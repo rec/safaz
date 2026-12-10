@@ -141,6 +141,7 @@ def write(
     logical_release_response: Literal[
         'diagnose', 'sfizz_note_off', 'sfizz_callback'
     ] = 'diagnose',
+    sostenuto_response: Literal['diagnose', 'sfizz_default'] = 'diagnose',
     release_velocity_response: Literal[
         'paired_onset', 'sfizz_latest_key'
     ] = 'paired_onset',
@@ -179,6 +180,8 @@ def write(
         raise ValueError(
             f'Unknown SFZ logical-release response: {logical_release_response}'
         )
+    if sostenuto_response not in ('diagnose', 'sfizz_default'):
+        raise ValueError(f'Unknown SFZ sostenuto response: {sostenuto_response}')
     if release_velocity_response not in ('paired_onset', 'sfizz_latest_key'):
         raise ValueError(f'Unknown SFZ release velocity: {release_velocity_response}')
     if controller_trigger_response not in ('portable_message', 'sfizz_changes'):
@@ -292,7 +295,18 @@ def write(
             instrument.body.physical_release_without_attack,
             'Physical-release export needs a profile matching the attack requirement',
         )
-    _instrument_issues(instrument, issues)
+    sostenuto = sostenuto_response == 'sfizz_default'
+    expected_sostenuto = (
+        selection.Sustain(control='cc-66', threshold=1 / 127) if sostenuto else None
+    )
+    if instrument.body.settings.sostenuto != expected_sostenuto:
+        _issue(
+            issues,
+            'body.settings.sostenuto',
+            instrument.body.settings.sostenuto,
+            'SFZ export requires a matching sostenuto profile',
+        )
+    _instrument_issues(instrument, issues, sostenuto=sostenuto)
     latest_key_velocity = release_velocity_response == 'sfizz_latest_key'
     if latest_key_velocity != instrument.body.release_velocity_from_latest_key and any(
         s.trigger in (enums.TriggerKind.release, enums.TriggerKind.logical_release)
@@ -312,6 +326,13 @@ def write(
         control_lines,
         global_lines,
     ) = _midi_export(instrument, midi_binding, issues)
+    if sostenuto and (not callback_release or controllers.get('cc-66') != 66):
+        _issue(
+            issues,
+            'body.settings.sostenuto',
+            instrument.body.settings.sostenuto,
+            'SFZ sostenuto requires callback release selection and the CC66 binding',
+        )
     limits = _polyphony_limits(
         instrument, polyphony_overflow, timed_choke_response, issues
     )
@@ -593,7 +614,10 @@ def write(
 
 
 def _instrument_issues(
-    document: SampleInstrumentScore, issues: list[UnimplementedFeature]
+    document: SampleInstrumentScore,
+    issues: list[UnimplementedFeature],
+    *,
+    sostenuto: bool,
 ) -> None:
     instrument = document.body.settings
     if document.body.pan_law != processing.PanLaw.sfizz:
@@ -625,7 +649,9 @@ def _instrument_issues(
                 value,
                 'SFZ alternate-selection behavior is not represented',
             )
-    canonical_sustain = selection.Sustain(control='sustain')
+    canonical_sustain = selection.Sustain(
+        control='sustain', threshold=1 / 127 if sostenuto else 0.5
+    )
     if instrument.sustain != canonical_sustain:
         _issue(
             issues,

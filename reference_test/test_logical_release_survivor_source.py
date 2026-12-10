@@ -131,6 +131,22 @@ def test_sostenuto_captures_release_keys_at_pedal_down(
         tuple(np.flatnonzero(c > 100 * harness.PCM_ERROR).tolist() for c in changes.T)
         == starts
     )
+    prepared, performance, reexport = _prepare_sostenuto_sampler(sfz, timeline)
+    np.testing.assert_array_equal(
+        _release_probe(probe, reexport, events, 256), reference
+    )
+    for backend in ('numpy', 'native', 'live'):
+        rendered, _ = _render_release_callbacks(
+            prepared, performance, backend, 256, timeline[-1][0]
+        )
+        soundfile.write(folder / f'{backend}.wav', rendered, rate, subtype='FLOAT')
+        changes = np.diff(rendered, axis=0, prepend=0)
+        assert (
+            tuple(
+                np.flatnonzero(c > 100 * harness.PCM_ERROR).tolist() for c in changes.T
+            )
+            == starts
+        )
 
 
 @pytest.mark.parametrize(
@@ -157,10 +173,11 @@ def test_sostenuto_holds_only_a_captured_attack(
     folder = output / request.node.name
     folder.mkdir()
     sfz = folder / 'instrument.sfz'
+    switch = ' sustain_sw=off' if sustain == 'off' else ''
     sfz.write_text(
         '<control> set_cc7=127\n'
         '<region> sample=attack.wav key=60 amp_veltrack=0 pitch_keytrack=0 '
-        f'loop_mode=loop_continuous loop_start=0 loop_end=3999 sustain_sw={sustain}\n'
+        f'loop_mode=loop_continuous loop_start=0 loop_end=3999{switch}\n'
     )
     soundfile.write(folder / 'attack.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
     released, pedal_up = 4096, 8192
@@ -185,6 +202,36 @@ def test_sostenuto_holds_only_a_captured_attack(
     else:
         assert np.max(np.abs(held)) <= harness.PCM_ERROR
     assert np.max(np.abs(reference[pedal_up + 4096 :, 0])) <= harness.PCM_ERROR
+    if sustain == 'off':
+        disabled = read(
+            sfz,
+            logical_release_response='sfizz_callback',
+            sostenuto_response='sfizz_default',
+            midi_binding=SfzMidiBindingRequest(
+                instrument=ScoreReference(path='instrument.toml'),
+                part='main',
+                repeated_key_release='oldest',
+            ),
+        )
+        assert any(i.location.opcode == 'sustain_sw' for i in disabled.unimplemented)
+        return
+    prepared, performance, reexport = _prepare_sostenuto_sampler(sfz, timeline)
+    np.testing.assert_array_equal(
+        _release_probe(probe, reexport, events, 256), reference
+    )
+    window = slice(released + 3072, pedal_up)
+    for backend in ('numpy', 'native', 'live'):
+        rendered, _ = _render_release_callbacks(
+            prepared, performance, backend, 256, pedal_up
+        )
+        soundfile.write(folder / f'{backend}.wav', rendered, rate, subtype='FLOAT')
+        np.testing.assert_allclose(
+            rendered[window] * harness.MASTER_GAIN,
+            reference[window],
+            atol=2 * harness.PCM_ERROR,
+            rtol=0,
+        )
+        assert np.max(np.abs(rendered[pedal_up + 4096 :, 0])) <= harness.PCM_ERROR
 
 
 @pytest.mark.parametrize(
@@ -672,6 +719,57 @@ def test_logical_release_checks_another_surviving_attack(
             rtol=0,
             atol=2 * harness.PCM_ERROR,
         )
+
+
+def _prepare_sostenuto_sampler(
+    sfz: Path, timeline: list[tuple[int, str, int, int]]
+) -> tuple[sample_instrument.PreparedSampler, list[PerformanceEvent], Path]:
+    binding = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+    compiled = read(
+        sfz,
+        logical_release_response='sfizz_callback',
+        sostenuto_response='sfizz_default',
+        midi_binding=binding,
+    )
+    assert compiled.complete and compiled.instrument and compiled.binding, (
+        compiled.unimplemented
+    )
+    exported = write(
+        compiled.instrument,
+        midi_binding=compiled.binding,
+        logical_release_response='sfizz_callback',
+        sostenuto_response='sfizz_default',
+    )
+    assert exported.complete, exported.unimplemented
+    reexport = sfz.with_name('roundtrip.sfz')
+    reexport.write_text(exported.contents)
+    restored = read(
+        reexport,
+        logical_release_response='sfizz_callback',
+        sostenuto_response='sfizz_default',
+        midi_binding=binding,
+    )
+    assert restored.complete and restored.instrument and restored.binding
+    assert restored.instrument.body == compiled.instrument.body
+    converter = MidiConverter(
+        source='reference-test',
+        binding=restored.binding,
+        instrument=restored.instrument,
+    )
+    prepared = sample_instrument.prepare(
+        restored.instrument,
+        {
+            a.name: soundfile.read(
+                sfz.parent / Path(a.location.path).name, always_2d=True
+            )[0]
+            for a in restored.instrument.assets
+        },
+    )
+    return prepared, _convert_timeline(converter, timeline), reexport
 
 
 def _convert_timeline(

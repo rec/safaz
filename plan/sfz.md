@@ -684,10 +684,14 @@ without a terminal hold remain open.
   `lovel`. Keys pressed after the pedal went down still release normally.
   Releasing sostenuto while sustain is down transfers the captured releases
   to sustain. Releasing sustain first leaves the sostenuto capture in place.
-  Implement the attack latch and the release-region capture as distinct
-  behaviors. Keep captured release keys and velocities in resumable state.
-  Per-region controller overrides, repeated keys, and callback liveness for
-  sostenuto releases still need qualification.
+  `sostenuto_response="sfizz_default"` imports and exports the implicit
+  CC66 configuration with `sfizz_callback`. uFor keeps the attack latch and
+  the release-region capture separate and preserves both in checkpoints,
+  including the transfer to sustain. Both offline backends and native live
+  verify the default control behavior. Explicit pedal switches and
+  per-region controller overrides remain diagnosed. Repeated keys and
+  callback attack eligibility for sostenuto release layers still need
+  qualification.
   The logical release profile stores selection per trigger at physical
   note-off. Shared uFor tests cover
   overlapping same-key release history, and the pinned reference covers

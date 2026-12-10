@@ -1253,6 +1253,16 @@ When sustain delays the release, the voice starts at pedal-up without
 dispatching its group chokes. The callback profile preserves this rule
 alongside the selected timed choke profile.
 
+`sostenuto_response="sfizz_default"` adds the default sostenuto pedal to
+`sfizz_callback` with a shared MIDI binding. CC66 captures attacks already
+started and separately captures release regions' pressed keys. CC64 and
+CC66 use the pinned player's threshold of MIDI value 1. Pedal-up can start
+a captured release while its key is still held. If sustain is already down,
+the captured release waits for sustain to come up. Checkpoints retain both
+captures and transferred releases. Use the same profile when exporting.
+Explicit per-region pedal switches, controller numbers and thresholds are
+diagnosed.
+
 `release_velocity_response="sfizz_latest_key"` uses the latest note-on
 velocity for the released key in its part. Physical note-off captures the
 velocity for region selection and playback, including tails delayed by

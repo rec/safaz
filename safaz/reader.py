@@ -57,6 +57,7 @@ def read(
     logical_release_response: Literal[
         'diagnose', 'sfizz_note_off', 'sfizz_callback'
     ] = 'diagnose',
+    sostenuto_response: Literal['diagnose', 'sfizz_default'] = 'diagnose',
     release_velocity_response: Literal[
         'paired_onset', 'sfizz_latest_key'
     ] = 'paired_onset',
@@ -141,6 +142,7 @@ def read(
         timed_choke_response=timed_choke_response,
         release_key_response=release_key_response,
         logical_release_response=logical_release_response,
+        sostenuto_response=sostenuto_response,
         release_velocity_response=release_velocity_response,
         controller_trigger_response=controller_trigger_response,
         filter_response=filter_response,
