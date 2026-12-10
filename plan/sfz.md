@@ -674,10 +674,15 @@ without a terminal hold remain open.
   is down transfers the captured release to sustain. A second fixture
   chains two groups through logical release layers. Both layers start on
   the choking frame, and the cycle ends after one retirement per attack.
-  Pinned sfizz and all three enge paths
-  match the audible tail, including checkpoint replay at the choke.
-  Ordering of multiple competing chokes, chokes of attacks already in
-  release, and release-layer voice pools still need qualification.
+  Pinned sfizz and all three enge paths match the audible tail, including
+  checkpoint replay at the choke. A note choke during an ordinary release
+  shortens the still-allocated attack and dispatches another release layer.
+  A controller choke shortens the same fade and leaves release-layer
+  dispatch unchanged. An attack that reaches EOF before the choke is
+  skipped. Both offline backends and native live reproduce those outcomes,
+  including replay from a checkpoint after the original note-off.
+  Ordering of multiple competing chokes and release-layer voice pools
+  still need qualification.
   The pinned `rt_dead` fixture uses a release-only region and a matching
   note with no attack sample. Explicit `off` stays silent. Explicit `on`
   plays at note-off, or at pedal-up if sustain holds the release. The
