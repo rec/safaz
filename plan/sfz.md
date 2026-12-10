@@ -481,7 +481,14 @@ without a terminal hold remain open.
   offline backends and native live reproduce the signed waveform and
   independent depth factors. Native live replays the release from a
   snapshot. safaz round-trips the wave, phase, depth, and controller
-  amounts. Composite and timed bipolar amplitude remain open.
+  amounts. Timed triangle and parabolic waves, a scaled two-wave
+  composite, and a timed step table match pinned sfizz through delay,
+  fade, and release. safaz round-trips those deterministic sources and
+  all three enge paths verify signed playback. Native live replays from a
+  snapshot during release. A held depth CC also matches the pinned
+  composite equation. Live depth on timed or composite waveforms still
+  needs uFor route-depth support for generator graphs. Bipolar seeded
+  amplitude also remains open.
   Live pan CCs, numbered pan LFOs and fixed linear pan envelopes use per-frame
   mono pan or stereo balance in enge. Pinned sfizz qualification covers held
   CC values with a moving LFO and linear pan envelope release.

@@ -388,8 +388,7 @@ def numbered_lfos(
             _add_unimplemented(
                 unimplemented,
                 amplitude[0],
-                'Signed SFZ numbered amplitude requires one untimed '
-                'triangle, parabolic, ramp or saw wave',
+                'Signed SFZ numbered amplitude requires a deterministic waveform',
             )
             del depths['amplitude']
         for field in NUMBERED_DEPTH_FIELDS:
@@ -2071,9 +2070,12 @@ def numbered_source_extent(body: envelfo.LFO | envelfo.Patch) -> float:
 
 
 def signed_numbered_amplitude(body: envelfo.LFO | envelfo.Patch) -> bool:
+    if isinstance(body, envelfo.Patch):
+        return not any(
+            isinstance(v, envelfo.SampleHold) for v in body.envelfos.values()
+        )
     return (
-        isinstance(body, envelfo.LFO)
-        and (
+        (
             body.shape == envelfo.Waveform.parabolic
             or body.shape == envelfo.Waveform.triangle
             and body.duty_cycle in TRIANGLE_WIDTHS.values()

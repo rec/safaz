@@ -406,6 +406,8 @@ def support_table() -> str:
         '`lfoN_volume_onccX`, and `lfoN_pan_onccX` depths on a shared '
         'zero-centered single wave, '
         'including an omitted base and changes crossing zero.',
+        'Numbered `lfoN_amplitude` preserves signed gain on deterministic '
+        'single waves, composite waves, and step tables, including delay and fade.',
         'Plain `lfoN_amplitude_onccX` depths multiply the authored base on an '
         'untimed triangle, parabolic, ramp or saw. A zero factor or omitted base '
         'silences the route.',

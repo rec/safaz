@@ -13,7 +13,7 @@ from middy.messages import ControlChange, NoteOff, NoteOn
 from ufor.interface import ScoreReference
 
 from safaz.exporter import write
-from safaz.model import SfzMidiBindingRequest
+from safaz.model import SfzLocation, SfzMidiBindingRequest
 from safaz.reader import read
 
 
@@ -253,6 +253,150 @@ def test_converted_signed_amplitude_survives_release_and_live_restore(
             soundfile.write(
                 tmp_path / f'{label}-{backend}.wav', audio, rate, subtype='FLOAT'
             )
+
+
+@pytest.mark.parametrize(
+    ('shape', 'controlled'),
+    [
+        ('triangle', False),
+        ('parabolic', False),
+        ('composite', False),
+        ('composite', True),
+        ('steps', False),
+    ],
+    ids=['triangle', 'parabolic', 'composite', 'composite-depth', 'steps'],
+)
+def test_timed_numbered_amplitude_uses_the_signed_waveform_through_release(
+    shape: str,
+    controlled: bool,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip(
+            'Signed amplitude qualification requires the pinned sfizz MIDI probe'
+        )
+    folder = reference_paths[3] / f'signed-amplitude-timed-{shape}-{controlled}'
+    folder.mkdir()
+    rate = harness.RATE
+    sample = np.full((rate, 1), 0.125)
+    soundfile.write(folder / 'sample.wav', sample, rate, subtype='PCM_16')
+    onset, note_off = 512, 12288
+    delay, fade, period = 750, 3000, 16384
+    offset = 0.125
+    notes = f'{onset} n 60 127\n{note_off} f 60 0\n'
+    if controlled:
+        notes = '0 c 1 64\n' + notes
+    envelope = 'ampeg_sustain=100 ampeg_decay=0'
+    baseline = _render(probe, folder, 'neutral', envelope, notes)
+    oscillator = {
+        'triangle': 'lfo1_wave=0',
+        'parabolic': 'lfo1_wave=1',
+        'composite': (
+            'lfo1_wave=0 lfo1_scale=0.75 lfo1_offset=0.125 '
+            'lfo1_wave2=1 lfo1_ratio2=0.5 lfo1_scale2=0.5 lfo1_offset2=-0.125'
+        ),
+        'steps': (
+            'lfo1_steps=4 lfo1_step1=75 lfo1_step2=-50 lfo1_step3=25 lfo1_step4=-100'
+        ),
+    }[shape]
+    opcodes = (
+        f'lfo1_freq={rate / period} lfo1_phase={offset} '
+        f'lfo1_delay={delay / rate} lfo1_fade={fade / rate} lfo1_amplitude=50 '
+        f'{oscillator}'
+    )
+    if controlled:
+        opcodes += ' lfo1_amplitude_oncc1=50'
+    reference = _render(probe, folder, 'signed', f'{envelope} {opcodes}', notes)
+    frames = np.arange(len(reference))
+    turns = np.maximum(0, frames - onset - delay) / period
+    signal = _signed_wave(1 if shape == 'parabolic' else 0, turns + offset)
+    if shape == 'composite':
+        signal = 0.75 * signal + 0.5 * _signed_wave(1, turns / 2 + offset)
+    if shape == 'steps':
+        signal = np.array([0.75, -0.5, 0.25, -1])[
+            (4 * ((turns + offset) % 1)).astype(int)
+        ]
+    gain = 0.5 * signal * np.minimum(1, (turns * period) / fade)
+    if controlled:
+        gain *= 0.5 * 64 / 127
+    np.testing.assert_allclose(
+        reference, baseline * gain[:, None], rtol=0, atol=harness.PCM_ERROR
+    )
+    assert np.min(reference[note_off:, 0]) < -4 * harness.PCM_ERROR
+
+    binding = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+    sfz = folder / 'signed.sfz'
+    compiled = read(
+        sfz,
+        amplitude_lfo_response='sfizz_waveforms',
+        lfo_depth_response='portable_step',
+        midi_binding=binding,
+    )
+    if controlled:
+        (issue,) = compiled.unimplemented
+        assert compiled.instrument and isinstance(issue.location, SfzLocation)
+        assert issue.location.opcode == 'lfo1_amplitude_oncc1'
+        assert 'without delay or fade' in issue.reason
+        return
+    assert compiled.complete and compiled.instrument and compiled.binding, (
+        compiled.unimplemented
+    )
+    score = compiled.instrument
+    exported = write(
+        score, midi_binding=compiled.binding, lfo_depth_response='portable_step'
+    )
+    assert exported.complete, exported.unimplemented
+    roundtrip = folder / 'roundtrip.sfz'
+    roundtrip.write_text(exported.contents)
+    restored = read(
+        roundtrip,
+        amplitude_lfo_response='sfizz_waveforms',
+        lfo_depth_response='portable_step',
+        midi_binding=binding,
+    )
+    assert restored.complete and restored.instrument, restored.unimplemented
+    assert restored.instrument.body == score.body
+    converter = MidiConverter(source='keys', binding=compiled.binding, instrument=score)
+    performance = [
+        *converter.feed(
+            NoteOn(channel=1, note=60, velocity=127), tick=onset, ordinal=0
+        ),
+        *converter.feed(
+            NoteOff(channel=1, note=60, velocity=0), tick=note_off, ordinal=1
+        ),
+    ]
+    prepared = sample_instrument.prepare(score, {score.assets[0].name: sample})
+    actions = sample_instrument.prepare_trace(prepared, performance, seed=0).actions
+    live = NativeLiveEngine(
+        {'sampler': sample_instrument.PersistentSampler(prepared)}, rate
+    )
+    audio = np.empty((rate, 2))
+    split = note_off + 61
+    live.advance_into({'sampler': actions}, [], 0, split, audio[:split])
+    saved = live.snapshot()
+    live.advance_into({'sampler': []}, [], split, rate, audio[split:])
+    live.restore(saved)
+    replay = np.empty_like(audio[split:])
+    live.advance_into({'sampler': []}, [], split, rate, replay)
+    np.testing.assert_array_equal(replay, audio[split:])
+    for backend in ('numpy', 'native'):
+        offline = sample_instrument.OfflineSampler(prepared, backend).advance(
+            actions, 0, rate
+        )
+        np.testing.assert_allclose(offline, audio, rtol=0, atol=harness.FLOAT_ERROR)
+    soundfile.write(folder / 'portable.wav', audio, rate, subtype='FLOAT')
+    np.testing.assert_allclose(
+        audio * harness.MASTER_GAIN,
+        reference[:rate],
+        rtol=0,
+        atol=3 * harness.PCM_ERROR,
+    )
 
 
 def _signed_wave(wave: int, phase: np.ndarray) -> np.ndarray:

@@ -1207,13 +1207,28 @@ def test_numbered_linear_amplitude_round_trips_alongside_volume(
     'oscillator',
     ['lfo1_wave2=0', 'lfo1_wave=1 lfo1_delay=0.1', 'lfo1_wave=1 lfo1_fade=0.1'],
 )
-def test_unsupported_bipolar_numbered_amplitude_diagnoses_only_signed_gain(
+def test_timed_or_composite_bipolar_amplitude_keeps_the_shared_volume_route(
     oscillator: str,
 ) -> None:
     result = _compile(
         '<region> sample=audio/glass.wav amp_veltrack=0 '
         f'lfo1_freq=5 {oscillator} lfo1_amplitude=25 lfo1_volume=6',
         amplitude_lfo_response='sfizz_waveforms',
+    )
+    assert result.complete and result.instrument is not None, result.unimplemented
+    slot = result.instrument.body.slots[0]
+    assert [r.name for r in slot.modulation.routes] == [
+        'numbered-lfo-1-volume',
+        'numbered-lfo-1-amplitude',
+    ]
+    assert slot.modulation.routes[1].points[0].amount < 0
+
+
+def test_seeded_bipolar_amplitude_diagnoses_only_signed_gain() -> None:
+    result = _compile(
+        '<region> sample=audio/glass.wav amp_veltrack=0 '
+        'lfo1_freq=5 lfo1_wave2=12 lfo1_amplitude=25 lfo1_volume=6',
+        amplitude_lfo_response='portable_seeded',
     )
     assert result.instrument is not None
     slot = result.instrument.body.slots[0]
@@ -1222,7 +1237,7 @@ def test_unsupported_bipolar_numbered_amplitude_diagnoses_only_signed_gain(
     issue = result.unimplemented[0]
     assert isinstance(issue.location, SfzLocation)
     assert issue.location.opcode == 'lfo1_amplitude'
-    assert 'one untimed triangle, parabolic, ramp or saw wave' in issue.reason
+    assert 'requires a deterministic waveform' in issue.reason
 
 
 def test_numbered_cutoff_lfos_round_trip_independent_filters_and_shared_source() -> (
