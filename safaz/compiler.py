@@ -64,6 +64,7 @@ from .filters import (
 from .flex_envelope import FlexEnvelopeResponse, flex_envelopes
 from .generated import (
     BAND_LIMITED_SOURCE_WAVES,
+    NOISE_SOURCES,
     GeneratedSourceResponse,
     shift_sine_phase,
 )
@@ -352,6 +353,7 @@ def compile_instrument(
         'diagnose',
         'sfizz_fixed_phase',
         'portable_band_limited',
+        'portable_noise',
     ):
         raise ValueError(
             f'Unknown SFZ generated source response: {generated_source_response}'
@@ -2847,7 +2849,18 @@ def _generated_source(
 ) -> GeneratedSource | None:
     sample = values['sample']
     waveform = BAND_LIMITED_SOURCE_WAVES.get(sample)
-    if waveform is not None and response != 'portable_band_limited':
+    noise = NOISE_SOURCES.get(sample)
+    if noise is not None and response != 'portable_noise':
+        _add_unimplemented(
+            issues,
+            declarations['sample'],
+            'Generated SFZ noise requires generated_source_response="portable_noise"',
+        )
+        return None
+    if waveform is not None and response not in (
+        'portable_band_limited',
+        'portable_noise',
+    ):
         _add_unimplemented(
             issues,
             declarations['sample'],
@@ -2863,16 +2876,11 @@ def _generated_source(
             'generated_source_response="sfizz_fixed_phase"',
         )
         return None
-    if waveform is None and sample not in ('*sine', '*silence'):
+    if noise is None and waveform is None and sample not in ('*sine', '*silence'):
         _add_unimplemented(
             issues,
             declarations['sample'],
-            'Generated source profile supports *sine and *silence'
-            if response == 'sfizz_fixed_phase'
-            else (
-                'Generated source profile supports *sine, *silence, '
-                '*triangle, *square, and *saw'
-            ),
+            f'{sample} has no mapping in the selected generated source profile',
         )
         return None
     if control_triggered or values.get('trigger', 'attack') != 'attack':
@@ -2927,6 +2935,8 @@ def _generated_source(
         return SineSource(phase_cycles=shift_sine_phase(phase_cycles % 1))
     if waveform is not None:
         return BandLimitedSource(waveform=waveform, phase_cycles=0)
+    if noise is not None:
+        return noise
     return SilenceSource()
 
 

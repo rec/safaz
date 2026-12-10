@@ -390,6 +390,13 @@ pitch crosses the table boundary near 5209.7 Hz. The portable profile
 uses the positive-fundamental, ideal-gain convention above and its own
 resolved-pitch band limiting. Alternate oscillator phases, unison,
 oscillator quality and generated source file bounds remain diagnosed.
+`generated_source_response="portable_noise"` also maps note-on
+`sample=*noise` to uniform noise with a peak of one and `sample=*gnoise`
+to the mean of four uniforms with a peak of `sqrt(3)/2`. Export uses these
+spellings for the corresponding exact portable levels. The portable voice
+draws from its own seeded sequence and uses elapsed voice frames as the sample
+index. Pinned sfizz provides the distribution and level reference. Its shared
+random stream produces a different sample sequence.
 [Pinned generated-waveform reference](../reference_test/test_generated_waveforms_source.py)
 
 ## Local SFZ includes

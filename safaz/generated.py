@@ -1,9 +1,12 @@
-"""Explicit conversion profiles for fixed-phase SFZ generators."""
+"""Explicit conversion profiles for SFZ generators."""
 
+from math import sqrt
 from typing import Literal
 
+from ufor.samples.source import NoiseSource
+
 GeneratedSourceResponse = Literal[
-    'diagnose', 'sfizz_fixed_phase', 'portable_band_limited'
+    'diagnose', 'sfizz_fixed_phase', 'portable_band_limited', 'portable_noise'
 ]
 
 BAND_LIMITED_SOURCE_WAVES: dict[str, Literal['triangle', 'square', 'saw']] = {
@@ -11,6 +14,11 @@ BAND_LIMITED_SOURCE_WAVES: dict[str, Literal['triangle', 'square', 'saw']] = {
     '*triangle': 'triangle',
     '*square': 'square',
     '*saw': 'saw',
+}
+
+NOISE_SOURCES = {
+    '*noise': NoiseSource(distribution='uniform', peak=1),
+    '*gnoise': NoiseSource(distribution='sum_of_four_uniforms', peak=sqrt(3) / 2),
 }
 
 

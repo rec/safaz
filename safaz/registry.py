@@ -271,6 +271,8 @@ def support_table() -> str:
         '`generated_source_response="portable_band_limited"` also maps '
         '`*tri`/`*triangle`, `*square`, and `*saw` to portable phase-zero '
         'band-limited waves. Export spells the triangle `*triangle`. '
+        '`generated_source_response="portable_noise"` adds `*noise` and '
+        '`*gnoise` with seeded per-voice streams. '
         'Generated slots participate in note release and chokes without a '
         'file asset. Other waveforms, random phase and file traversal '
         'remain diagnosed.',

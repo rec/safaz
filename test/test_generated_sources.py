@@ -10,7 +10,12 @@ from ufor.samples.instrument import (
     SampleInstrumentScore,
     SampleSlot,
 )
-from ufor.samples.source import BandLimitedSource, SilenceSource, SineSource
+from ufor.samples.source import (
+    BandLimitedSource,
+    NoiseSource,
+    SilenceSource,
+    SineSource,
+)
 from ufor.samples.trace import VoiceStart, prepare
 
 from safaz.exporter import write
@@ -253,6 +258,38 @@ def test_band_limited_source_diagnoses_unsupported_controls_at_their_location(
         1,
         25,
     )
+
+
+@pytest.mark.parametrize(
+    ('sample', 'distribution', 'peak'),
+    [('noise', 'uniform', 1.0), ('gnoise', 'sum_of_four_uniforms', 0.8660254037844386)],
+)
+def test_noise_generators_round_trip_without_file_assets(
+    tmp_path: Path,
+    sample: str,
+    distribution: Literal['uniform', 'sum_of_four_uniforms'],
+    peak: float,
+) -> None:
+    sfz = tmp_path / 'noise.sfz'
+    sfz.write_text(f'<region> sample=*{sample} key=69 pitch_keytrack=0\n')
+    disabled = read(sfz, generated_source_response='portable_band_limited')
+    (issue,) = disabled.unimplemented
+    assert isinstance(issue.location, SfzLocation) and issue.location.opcode == 'sample'
+    assert 'portable_noise' in issue.reason
+    result = read(sfz, generated_source_response='portable_noise')
+    assert result.complete and result.instrument is not None, result.unimplemented
+    document = result.instrument
+    assert not document.assets and not document.body.slices
+    (slot,) = document.body.slots
+    assert isinstance(slot, GeneratedSampleSlot)
+    assert slot.source == NoiseSource(distribution=distribution, peak=peak)
+    assert slot.mapping.reference_pitch_hz is None
+    exported = write(document, generated_source_response='portable_noise')
+    assert exported.complete and f'sample=*{sample}\n' in exported.contents
+    sfz.write_text(exported.contents)
+    restored = read(sfz, generated_source_response='portable_noise')
+    assert restored.complete and restored.instrument is not None, restored.unimplemented
+    assert restored.instrument.body.slots == [slot]
 
 
 def _generated_lifecycle(

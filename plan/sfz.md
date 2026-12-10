@@ -76,7 +76,20 @@ blends between bounded tables as resolved pitch changes. Both offline
 backends and native live agree on signed harmonic levels, note release and
 snapshot replay. The live allocation audit also covers crossing Nyquist
 and reentering the audible range. Exact sfizz table and gain matching,
-noise generators, unison and waveguides remain open.
+unison and waveguides remain open.
+
+At 48 kHz, the pinned mono `*noise` fixture verifies uniform noise with a
+standard deviation of `1/sqrt(3)` relative to the sine's peak. `*gnoise`
+uses a bounded sum of four uniform values with standard deviation `0.25`.
+The probe checks both distributions' fourth moments and lag-one
+correlation. Pinned sfizz draws `*noise` from a shared generator in
+callback order and initializes `*gnoise` from that shared generator.
+The `portable_noise` profile imports and exports those levels as bounded
+mono sources. uFor prepares a noise-v1 key for each voice. Both enge offline
+backends and native live reproduce the two seeded distributions on overlapping
+voices with different keys. Irregular callback partitions preserve the voice
+sample clock, and native live snapshot replay is exact. Shared sfizz random
+stream parity and stereo generated noise remain open.
 [Generated waveform reference](../reference_test/test_generated_waveforms_source.py)
 
 Static FX1 `type=width` maps to a stereo channel matrix. The pinned
@@ -190,6 +203,12 @@ units with 128- and 256-frame callbacks. The native live fixture replays a
 snapshot exactly at a callback boundary. Scalar sfizz resampler timing,
 additional rates, and dynamic detector controls remain open.
 [Pinned linked dynamics fixture](../reference_test/test_linked_bus_dynamics_source.py)
+
+The static bus profile now covers all 13 effect types registered in the
+pinned sfizz source. Further effect types need a reference player that
+implements them. The pinned bus parser declares static `directtomain`,
+`fxNtomain` and `fxNtomix` gains. Dynamic controls and routing beyond those
+returns still need an explicit portable contract.
 
 The pinned `type=strings` fixture at 48 kHz verifies the mono return
 added equally to both dry channels. Opposed stereo inputs leave less than

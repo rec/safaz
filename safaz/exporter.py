@@ -21,7 +21,7 @@ from ufor.samples.instrument import (
     effective_settings,
 )
 from ufor.samples.onset import OnsetGrid
-from ufor.samples.source import BandLimitedSource, SineSource
+from ufor.samples.source import BandLimitedSource, NoiseSource, SineSource
 from ufor.samples.window import SourceWindowControls
 from ufor.streams import AudioType
 
@@ -40,7 +40,7 @@ from .filters import (
     nearby_values,
 )
 from .flex_envelope import flex_envelope_export, flex_envelope_values
-from .generated import GeneratedSourceResponse, shift_sine_phase
+from .generated import NOISE_SOURCES, GeneratedSourceResponse, shift_sine_phase
 from .loop_crossfade import DEFAULT_CROSSFADE_SECONDS, pre_entry_crossfade_frames
 from .model import (
     InstrumentLocation,
@@ -231,6 +231,7 @@ def write(
         'diagnose',
         'sfizz_fixed_phase',
         'portable_band_limited',
+        'portable_noise',
     ):
         raise ValueError(
             f'Unknown SFZ generated source response: {generated_source_response}'
@@ -755,9 +756,11 @@ def _region(
     pitched_source = False
     oscillator_phase: float | None = None
     if isinstance(slot, GeneratedSampleSlot):
-        if (
-            isinstance(slot.source, BandLimitedSource)
-            and generated_source_response != 'portable_band_limited'
+        if isinstance(
+            slot.source, BandLimitedSource
+        ) and generated_source_response not in (
+            'portable_band_limited',
+            'portable_noise',
         ):
             _issue(
                 issues,
@@ -765,6 +768,18 @@ def _region(
                 slot.source,
                 'Generated SFZ waveform requires '
                 'generated_source_response="portable_band_limited"',
+            )
+            return None
+        if (
+            isinstance(slot.source, NoiseSource)
+            and generated_source_response != 'portable_noise'
+        ):
+            _issue(
+                issues,
+                f'{path}.source',
+                slot.source,
+                'Generated SFZ noise requires '
+                'generated_source_response="portable_noise"',
             )
             return None
         if generated_source_response == 'diagnose':
@@ -799,6 +814,19 @@ def _region(
                 return None
             sample = f'*{slot.source.waveform}'
             oscillator_phase = 0.0
+        elif isinstance(slot.source, NoiseSource):
+            noise_sample = next(
+                (n for n, s in NOISE_SOURCES.items() if s == slot.source), None
+            )
+            if noise_sample is None:
+                _issue(
+                    issues,
+                    f'{path}.source',
+                    slot.source,
+                    'Generated noise level has no exact SFZ generator mapping',
+                )
+                return None
+            sample = noise_sample
         else:
             sample = '*silence'
         source_channels = 1
