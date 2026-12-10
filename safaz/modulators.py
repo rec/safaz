@@ -1225,15 +1225,22 @@ def _numbered_depth_modulation(
         ),
     )
     reason = None
-    if not isinstance(body, envelfo.LFO) or body.center or body.delay or body.fade_in:
+    if amplitude and not signed_numbered_amplitude(body):
+        reason = 'SFZ numbered amplitude depth requires a deterministic waveform'
+    elif not amplitude and (
+        not isinstance(body, envelfo.LFO) or body.center or body.delay or body.fade_in
+    ):
         reason = (
             'SFZ numbered LFO depth requires a zero-centered single wave '
             'without delay or fade'
         )
-    elif amplitude and not signed_numbered_amplitude(body):
+    elif (
+        amplitude
+        and isinstance(body, envelfo.Patch)
+        and numbered_signal_minimum(body) >= 0
+    ):
         reason = (
-            'SFZ numbered amplitude depth requires one untimed '
-            'triangle, parabolic, ramp or saw'
+            'SFZ numbered amplitude depth requires a signed timed or composite waveform'
         )
     elif amplitude and any(lo < 0 for lo, _ in ranges):
         reason = 'SFZ numbered amplitude depth requires nonnegative factors'

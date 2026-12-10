@@ -608,9 +608,10 @@ with velocity gain and the dB-based volume LFO. Zero depth silences the region.
 Deterministic waveforms can produce signed gain. Seeded generators
 require a nonnegative signal for this destination.
 
-On a single untimed triangle, parabolic, ramp, or saw with
-`lfo_depth_response="portable_step"`, plain `lfoN_amplitude_onccK` controls
-multiply the authored depth. Each factor is its
+With `lfo_depth_response="portable_step"`, plain `lfoN_amplitude_onccK`
+controls multiply the authored depth on a single untimed triangle,
+parabolic, ramp, or saw, and on deterministic timed and composite
+waveforms with signed output. Each factor is its
 amount (0–10,000 percent) times the normalized CC value. An omitted base or a
 zero factor silences the route. The portable profile applies each CC change on
 the event frame and keeps oscillator phase. Export preserves the base and the

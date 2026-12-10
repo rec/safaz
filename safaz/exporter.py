@@ -3996,10 +3996,18 @@ def _numbered_audio_lfo_export(
         else 'volume'
     )
     body = slot.envelfos.get(carrier.source)
-    if not isinstance(body, envelfo.LFO) or body.center or body.delay or body.fade_in:
+    if linear_amplitude and isinstance(body, envelfo.Patch):
+        if not signed_numbered_amplitude(body) or numbered_signal_minimum(body) >= 0:
+            return None
+        extent = subwave_extent(body)
+    elif isinstance(body, envelfo.LFO) and not (
+        body.center or body.delay or body.fade_in
+    ):
+        extent = 1.0
+    else:
         return None
     depth_field = eq_destination or spatial or field
-    endpoint = carrier.points[1].amount
+    endpoint = carrier.points[1].amount / extent
     if endpoint <= 0 or (depth_field == 'volume' and endpoint <= 1):
         return None
     estimate = (
@@ -4020,7 +4028,7 @@ def _numbered_audio_lfo_export(
         else numbered_spatial_route(carrier.source, spatial, carrier.target, scale)
         if spatial is not None
         else numbered_lfo_route(
-            carrier.source, field, scale, signed_amplitude=linear_amplitude
+            carrier.source, field, scale, extent, signed_amplitude=linear_amplitude
         )
     )
     if carrier != basis:
@@ -4118,7 +4126,7 @@ def _numbered_audio_lfo_export(
         else numbered_spatial_route(carrier.source, spatial, carrier.target, 1)
         if spatial is not None
         else numbered_lfo_route(
-            carrier.source, field, 1, signed_amplitude=linear_amplitude
+            carrier.source, field, 1, extent, signed_amplitude=linear_amplitude
         ),
         output_rate,
         filter_destination=filter_destination,

@@ -485,10 +485,12 @@ without a terminal hold remain open.
   composite, and a timed step table match pinned sfizz through delay,
   fade, and release. safaz round-trips those deterministic sources and
   all three enge paths verify signed playback. Native live replays from a
-  snapshot during release. A held depth CC also matches the pinned
-  composite equation. Live depth on timed or composite waveforms still
-  needs uFor route-depth support for generator graphs. Bipolar seeded
-  amplitude also remains open.
+  snapshot during release. A held depth CC matches the pinned composite
+  equation. The portable step profile round-trips that control and all
+  three enge paths verify changes during fade and release. A native
+  snapshot taken before the release-time change replays it exactly.
+  Pinned within-block interpolation for moving depth and bipolar seeded
+  amplitude remain open.
   Live pan CCs, numbered pan LFOs and fixed linear pan envelopes use per-frame
   mono pan or stereo balance in enge. Pinned sfizz qualification covers held
   CC values with a moving LFO and linear pan envelope release.

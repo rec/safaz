@@ -13,7 +13,7 @@ from middy.messages import ControlChange, NoteOff, NoteOn
 from ufor.interface import ScoreReference
 
 from safaz.exporter import write
-from safaz.model import SfzLocation, SfzMidiBindingRequest
+from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
 
 
@@ -338,12 +338,6 @@ def test_timed_numbered_amplitude_uses_the_signed_waveform_through_release(
         lfo_depth_response='portable_step',
         midi_binding=binding,
     )
-    if controlled:
-        (issue,) = compiled.unimplemented
-        assert compiled.instrument and isinstance(issue.location, SfzLocation)
-        assert issue.location.opcode == 'lfo1_amplitude_oncc1'
-        assert 'without delay or fade' in issue.reason
-        return
     assert compiled.complete and compiled.instrument and compiled.binding, (
         compiled.unimplemented
     )
@@ -363,14 +357,41 @@ def test_timed_numbered_amplitude_uses_the_signed_waveform_through_release(
     assert restored.complete and restored.instrument, restored.unimplemented
     assert restored.instrument.body == score.body
     converter = MidiConverter(source='keys', binding=compiled.binding, instrument=score)
-    performance = [
-        *converter.feed(
-            NoteOn(channel=1, note=60, velocity=127), tick=onset, ordinal=0
-        ),
-        *converter.feed(
+    change = onset + delay + 1700
+    change_in_release = note_off + 512
+    performance = (
+        list(
+            converter.feed(
+                ControlChange(channel=1, controller=1, value=64), tick=0, ordinal=0
+            )
+        )
+        if controlled
+        else []
+    )
+    performance.extend(
+        converter.feed(NoteOn(channel=1, note=60, velocity=127), tick=onset, ordinal=0)
+    )
+    if controlled:
+        performance.extend(
+            converter.feed(
+                ControlChange(channel=1, controller=1, value=127),
+                tick=change,
+                ordinal=0,
+            )
+        )
+    performance.extend(
+        converter.feed(
             NoteOff(channel=1, note=60, velocity=0), tick=note_off, ordinal=1
-        ),
-    ]
+        )
+    )
+    if controlled:
+        performance.extend(
+            converter.feed(
+                ControlChange(channel=1, controller=1, value=32),
+                tick=change_in_release,
+                ordinal=0,
+            )
+        )
     prepared = sample_instrument.prepare(score, {score.assets[0].name: sample})
     actions = sample_instrument.prepare_trace(prepared, performance, seed=0).actions
     live = NativeLiveEngine(
@@ -378,12 +399,14 @@ def test_timed_numbered_amplitude_uses_the_signed_waveform_through_release(
     )
     audio = np.empty((rate, 2))
     split = note_off + 61
-    live.advance_into({'sampler': actions}, [], 0, split, audio[:split])
+    before = [a for a in actions if a.tick < split]
+    after = [a for a in actions if a.tick >= split]
+    live.advance_into({'sampler': before}, [], 0, split, audio[:split])
     saved = live.snapshot()
-    live.advance_into({'sampler': []}, [], split, rate, audio[split:])
+    live.advance_into({'sampler': after}, [], split, rate, audio[split:])
     live.restore(saved)
     replay = np.empty_like(audio[split:])
-    live.advance_into({'sampler': []}, [], split, rate, replay)
+    live.advance_into({'sampler': after}, [], split, rate, replay)
     np.testing.assert_array_equal(replay, audio[split:])
     for backend in ('numpy', 'native'):
         offline = sample_instrument.OfflineSampler(prepared, backend).advance(
@@ -391,9 +414,18 @@ def test_timed_numbered_amplitude_uses_the_signed_waveform_through_release(
         )
         np.testing.assert_allclose(offline, audio, rtol=0, atol=harness.FLOAT_ERROR)
     soundfile.write(folder / 'portable.wav', audio, rate, subtype='FLOAT')
+    expected = reference[:rate]
+    if controlled:
+        # The pinned render holds CC1 at 64. Verify event-timed portable changes
+        # independently of the player's controller interpolation.
+        times = np.arange(rate)
+        factor = np.where(
+            times >= change_in_release, 32, np.where(times >= change, 127, 64)
+        )
+        expected = expected * (factor / 64)[:, None]
     np.testing.assert_allclose(
         audio * harness.MASTER_GAIN,
-        reference[:rate],
+        expected,
         rtol=0,
         atol=3 * harness.PCM_ERROR,
     )
