@@ -1259,9 +1259,14 @@ started and separately captures release regions' pressed keys. CC64 and
 CC66 use the pinned player's threshold of MIDI value 1. Pedal-up can start
 a captured release while its key is still held. If sustain is already down,
 the captured release waits for sustain to come up. Checkpoints retain both
-captures and transferred releases. Use the same profile when exporting.
-Explicit per-region pedal switches, controller numbers and thresholds are
-diagnosed.
+captures and transferred releases. The profile also accepts shared
+`sustain_cc`, `sustain_lo`, `sostenuto_cc` and `sostenuto_lo`, and explicit
+`on` for both switches. Thresholds must be greater than zero and at most
+127. Export writes the first 7-bit CC value that reaches each authored
+threshold in pinned sfizz. The pedals use distinct CCs from
+0–119, excluding CC7, CC10 and CC11, and their settings must agree across
+all regions. Disabled pedals and conflicting region settings produce
+source-located diagnostics. Use the same profile for export.
 
 `release_velocity_response="sfizz_latest_key"` uses the latest note-on
 velocity for the released key in its part. Physical note-off captures the

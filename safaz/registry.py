@@ -11,6 +11,7 @@ from typing import Literal
 LfoControlInput = int | Literal['chanaft', 'polyaft']
 CHANNEL_PRESSURE_CC = 129
 POLYPHONIC_PRESSURE_CC = 130
+PEDAL_RESERVED_CCS = frozenset({7, 10, 11})
 PRESSURE_CCS: dict[Literal['chanaft', 'polyaft'], int] = {
     'chanaft': CHANNEL_PRESSURE_CC,
     'polyaft': POLYPHONIC_PRESSURE_CC,
@@ -477,6 +478,8 @@ def support_table() -> str:
         'releases. `rt_dead=on` allows a logical release without an attack. '
         '`logical_release_response="sfizz_callback"` checks allocated attacks '
         'against the release region for omitted `rt_dead` and `rt_dead=off`. '
+        '`sostenuto_response="sfizz_default"` also imports shared '
+        '`sostenuto_cc`, `sostenuto_lo`, `sustain_cc`, and `sustain_lo`. '
         '`release_velocity_response="sfizz_latest_key"` captures '
         'the latest onset velocity for each released key. Export preserves '
         'the shared switch range, sticky default, held conditions and previous '
@@ -713,6 +716,12 @@ PARSABLE_OPCODES = {
     'rt_dead',
     'sample',
     'sample_fadeout',
+    'sostenuto_cc',
+    'sostenuto_lo',
+    'sostenuto_sw',
+    'sustain_cc',
+    'sustain_lo',
+    'sustain_sw',
     'sw_default',
     'sw_hikey',
     'sw_last',
@@ -818,6 +827,12 @@ AMBIGUOUS_OPCODES = {
     'seq_position',
 }
 CONDITIONAL_BINDING_OPCODES = {
+    'sostenuto_cc',
+    'sostenuto_lo',
+    'sostenuto_sw',
+    'sustain_cc',
+    'sustain_lo',
+    'sustain_sw',
     'cutoff_chanaft',
     'cutoff_polyaft',
     'cutoff2_chanaft',
@@ -1256,6 +1271,8 @@ STANDARD_OPCODES: dict[str, tuple[str, str]] = {
     'seq_length': ('SFZ v1', 'Region Logic/Internal Conditions'),
     'seq_position': ('SFZ v1', 'Region Logic/Internal Conditions'),
     'set_ccN': ('SFZ v2', 'Instrument Settings'),
+    'sostenuto_cc': ('ARIA', 'Region Logic/MIDI Conditions'),
+    'sostenuto_lo': ('ARIA', 'Region Logic/MIDI Conditions'),
     'sostenuto_sw': ('SFZ v2', 'Region Logic/MIDI Conditions'),
     'start_hiccN': ('SFZ v2', 'Region Logic/Triggers'),
     'start_loccN': ('SFZ v2', 'Region Logic/Triggers'),
@@ -1273,6 +1290,8 @@ STANDARD_OPCODES: dict[str, tuple[str, str]] = {
     'stop_loccN': ('SFZ v2', 'Region Logic/Triggers'),
     'strings_number': ('SFZ v2', 'Effects'),
     'strings_wet_onccN': ('SFZ v2', 'Effects'),
+    'sustain_cc': ('ARIA', 'Region Logic/MIDI Conditions'),
+    'sustain_lo': ('ARIA', 'Region Logic/MIDI Conditions'),
     'sustain_sw': ('SFZ v2', 'Region Logic/MIDI Conditions'),
     'sw_default': ('SFZ v2', 'Region Logic/MIDI Conditions'),
     'sw_down': ('SFZ v1', 'Region Logic/MIDI Conditions'),

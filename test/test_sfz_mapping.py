@@ -1485,6 +1485,51 @@ def test_pressure_limits_round_trip(
     assert restored.instrument.body == result.instrument.body
 
 
+@pytest.mark.parametrize(
+    ('pedal', 'opcode'),
+    [
+        ('sostenuto_cc=67', 'sostenuto_cc'),
+        ('sostenuto_cc=7', 'sostenuto_cc'),
+        ('sostenuto_lo=0', 'sostenuto_lo'),
+        ('sustain_cc=65', 'sustain_cc'),
+    ],
+)
+def test_sfz_locates_unrepresentable_shared_pedal_settings(
+    pedal: str, opcode: str
+) -> None:
+    result = _compile(
+        '<region> sample=sample.wav key=60\n'
+        f'<region> sample=sample.wav key=61 {pedal}\n',
+        sostenuto_response='sfizz_default',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert not result.complete
+    assert [(i.location.opcode, i.location.line) for i in result.unimplemented] == [
+        (opcode, 2)
+    ]
+
+
+def test_sfz_locates_colliding_shared_pedal_controllers() -> None:
+    result = _compile(
+        '<global> sustain_cc=65 sostenuto_cc=65\n<region> sample=sample.wav',
+        sostenuto_response='sfizz_default',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert not result.complete
+    assert [i.location.opcode for i in result.unimplemented] == [
+        'sustain_cc',
+        'sostenuto_cc',
+    ]
+
+
 def _compile(
     text: str,
     output_channels: list[str] | None = None,
@@ -1498,6 +1543,7 @@ def _compile(
     controller_trigger_response: Literal[
         'portable_message', 'sfizz_changes'
     ] = 'portable_message',
+    sostenuto_response: Literal['diagnose', 'sfizz_default'] = 'diagnose',
 ) -> SfzCompileResult:
     return compiler.compile_instrument(
         parser.parse(text),
@@ -1523,4 +1569,8 @@ def _compile(
         variation_response=variation_response,
         cc_crossfade_response=cc_crossfade_response,
         controller_trigger_response=controller_trigger_response,
+        logical_release_response=(
+            'sfizz_callback' if sostenuto_response == 'sfizz_default' else 'diagnose'
+        ),
+        sostenuto_response=sostenuto_response,
     )

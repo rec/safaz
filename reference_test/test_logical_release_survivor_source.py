@@ -24,7 +24,7 @@ from safaz.reader import read
 
 
 @pytest.mark.parametrize(
-    ('timeline', 'starts'),
+    ('timeline', 'starts', 'pedal_opcodes'),
     [
         pytest.param(
             [
@@ -36,6 +36,7 @@ from safaz.reader import read
                 (1792, 'c', 66, 0),
             ],
             ([1792], [1536]),
+            '',
             id='captures-only-keys-down-at-press',
         ),
         pytest.param(
@@ -46,6 +47,7 @@ from safaz.reader import read
                 (2560, 'f', 60, 0),
             ],
             ([1024, 2560], []),
+            '',
             id='pedal-up-dispatches-captured-key-still-down',
         ),
         pytest.param(
@@ -56,6 +58,7 @@ from safaz.reader import read
                 (1280, 'c', 66, 0),
             ],
             ([1280], []),
+            '',
             id='default-threshold-is-one',
         ),
         pytest.param(
@@ -68,6 +71,7 @@ from safaz.reader import read
                 (1792, 'c', 64, 0),
             ],
             ([1792], []),
+            '',
             id='sostenuto-up-transfers-release-to-sustain',
         ),
         pytest.param(
@@ -80,6 +84,7 @@ from safaz.reader import read
                 (1792, 'c', 66, 0),
             ],
             ([1792], []),
+            '',
             id='sustain-up-leaves-sostenuto-capture',
         ),
         pytest.param(
@@ -90,13 +95,41 @@ from safaz.reader import read
                 (1280, 'c', 66, 0),
             ],
             ([1280], []),
+            '',
             id='capture-includes-velocity-outside-release-range',
+        ),
+        pytest.param(
+            [
+                (512, 'n', 60, 127),
+                (768, 'c', 66, 127),
+                (1024, 'c', 67, 49),
+                (1280, 'f', 60, 0),
+                (2816, 'n', 60, 127),
+                (3072, 'c', 67, 50),
+                (3328, 'f', 60, 0),
+                (3456, 'c', 64, 127),
+                (3584, 'c', 65, 79),
+                (3840, 'c', 67, 0),
+                (4096, 'c', 64, 0),
+                (4352, 'c', 65, 0),
+                (5376, 'n', 60, 127),
+                (5632, 'c', 67, 50),
+                (5888, 'f', 60, 0),
+                (6144, 'c', 65, 80),
+                (6400, 'c', 67, 0),
+                (6656, 'c', 65, 0),
+            ],
+            ([1280, 3840, 6656], []),
+            'sostenuto_cc=67 sostenuto_lo=49.5 sustain_cc=65 sustain_lo=80.0000001 '
+            'sostenuto_sw=on sustain_sw=on',
+            id='shared-controller-and-pedal-thresholds',
         ),
     ],
 )
 def test_sostenuto_captures_release_keys_at_pedal_down(
     timeline: list[tuple[int, str, int, int]],
     starts: tuple[list[int], list[int]],
+    pedal_opcodes: str,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -112,7 +145,7 @@ def test_sostenuto_captures_release_keys_at_pedal_down(
     sfz.write_text(
         '<control> set_cc7=127\n'
         '<global> amp_veltrack=0 pitch_keytrack=0 trigger=release '
-        'loop_mode=one_shot rt_dead=on end=767 lovel=64\n'
+        f'loop_mode=one_shot rt_dead=on end=767 lovel=64 {pedal_opcodes}\n'
         '<region> sample=left.wav key=60\n'
         '<region> sample=right.wav key=61\n'
     )

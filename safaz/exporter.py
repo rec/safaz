@@ -15,6 +15,7 @@ from ufor.samples import controls, crossfade, enums, playback, processing, selec
 from ufor.samples.instrument import (
     GeneratedSampleSlot,
     SampleInstrumentScore,
+    SampleSettings,
     Slot,
     effective_selection,
     effective_settings,
@@ -98,6 +99,7 @@ from .registry import (
     DIRECT_PRESSURE_TARGETS,
     FLEX_DEPTH_CC,
     FLEX_ENVELOPE,
+    PEDAL_RESERVED_CCS,
     POLYPHONIC_PRESSURE_CC,
     PRESSURE_CCS,
     LfoControlInput,
@@ -296,10 +298,7 @@ def write(
             'Physical-release export needs a profile matching the attack requirement',
         )
     sostenuto = sostenuto_response == 'sfizz_default'
-    expected_sostenuto = (
-        selection.Sustain(control='cc-66', threshold=1 / 127) if sostenuto else None
-    )
-    if instrument.body.settings.sostenuto != expected_sostenuto:
+    if (instrument.body.settings.sostenuto is not None) != sostenuto:
         _issue(
             issues,
             'body.settings.sostenuto',
@@ -326,12 +325,11 @@ def write(
         control_lines,
         global_lines,
     ) = _midi_export(instrument, midi_binding, issues)
-    if sostenuto and (not callback_release or controllers.get('cc-66') != 66):
-        _issue(
-            issues,
-            'body.settings.sostenuto',
-            instrument.body.settings.sostenuto,
-            'SFZ sostenuto requires callback release selection and the CC66 binding',
+    if sostenuto:
+        global_lines.extend(
+            _pedal_opcodes(
+                instrument.body.settings, controllers, callback_release, issues
+            )
         )
     limits = _polyphony_limits(
         instrument, polyphony_overflow, timed_choke_response, issues
@@ -649,10 +647,7 @@ def _instrument_issues(
                 value,
                 'SFZ alternate-selection behavior is not represented',
             )
-    canonical_sustain = selection.Sustain(
-        control='sustain', threshold=1 / 127 if sostenuto else 0.5
-    )
-    if instrument.sustain != canonical_sustain:
+    if not sostenuto and instrument.sustain != selection.Sustain(control='sustain'):
         _issue(
             issues,
             'body.settings.sustain',
@@ -1267,6 +1262,66 @@ def _trigger_opcodes(
         'Sustain-transition triggers require an external SFZ input binding',
     )
     return []
+
+
+def _pedal_opcodes(
+    settings: SampleSettings,
+    controllers: dict[str, int],
+    callback_release: bool,
+    issues: list[UnimplementedFeature],
+) -> list[str]:
+    if (sostenuto := settings.sostenuto) is None:
+        return []
+    number = controllers.get(sostenuto.control)
+    if (
+        not callback_release
+        or number is None
+        or number in PEDAL_RESERVED_CCS
+        or not 0 <= number < 120
+    ):
+        _issue(
+            issues,
+            'body.settings.sostenuto',
+            sostenuto,
+            'SFZ sostenuto requires callback release selection and a distinct MIDI CC',
+        )
+        return []
+    sustain = settings.sustain
+    sustain_number = controllers.get(sustain.control) if sustain is not None else None
+    if (
+        sustain is None
+        or sustain_number is None
+        or not 0 <= sustain_number < 120
+        or sustain_number in PEDAL_RESERVED_CCS
+        or sustain_number == number
+    ):
+        _issue(
+            issues,
+            'body.settings.sustain',
+            sustain,
+            'SFZ sustain requires a distinct MIDI CC without implicit gain or pan',
+        )
+        return []
+    sustain_low = _velocity_number(sustain.threshold)
+    sostenuto_low = _velocity_number(sostenuto.threshold)
+    if sustain_low is None or sostenuto_low is None:
+        _issue(
+            issues,
+            'body.settings.sostenuto',
+            sostenuto,
+            'SFZ shared pedal export requires whole MIDI thresholds',
+        )
+        return []
+    return [
+        f'{name}={value}'
+        for name, value, default in (
+            ('sustain_cc', sustain_number, 64),
+            ('sustain_lo', sustain_low, 1),
+            ('sostenuto_cc', number, 66),
+            ('sostenuto_lo', sostenuto_low, 1),
+        )
+        if value != default
+    ]
 
 
 def _midi_export(

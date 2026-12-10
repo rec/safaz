@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from math import isfinite, prod
 from pathlib import PurePosixPath
+from struct import pack, unpack
 from typing import Literal
 
 from ufor import envelfo, modulation, segments
@@ -138,6 +139,7 @@ from .registry import (
     LOOP_POINT_CC,
     NUMBERED_EQ_FIELDS,
     OPCODE_ALIASES,
+    PEDAL_RESERVED_CCS,
     POLYPHONIC_PRESSURE_CC,
     SAMPLE_WINDOW_CC,
     lfo_parameter_control,
@@ -406,6 +408,9 @@ def compile_instrument(
             )
         )
     unimplemented = list(source.unimplemented)
+    sustain_cc, sustain_low, sostenuto_cc, sostenuto_low = _shared_pedal_settings(
+        source.regions, sostenuto, unimplemented
+    )
     controller_defaults = _controller_defaults(source.control_opcodes, unimplemented)
     articulations = _keyswitches(source.regions, unimplemented)
     controller_numbers = {
@@ -535,7 +540,7 @@ def compile_instrument(
     if any(number > 127 for number in controller_numbers):
         raise ValueError('SFZ controller number must be between 0 and 127')
     if sostenuto:
-        controller_numbers.add(66)
+        controller_numbers.update((sustain_cc, sostenuto_cc))
     binding = _midi_binding(
         source, name, title, midi_binding, unimplemented, controller_numbers
     )
@@ -766,9 +771,17 @@ def compile_instrument(
                         if has_key_pressure_modulation
                         else None,
                         sustain=selection.Sustain(
-                            control='sustain', threshold=1 / 127 if sostenuto else 0.5
+                            control='sustain'
+                            if sustain_cc == 64
+                            else f'cc-{sustain_cc}',
+                            threshold=sustain_low / 127 if sostenuto else 0.5,
                         ),
-                        sostenuto=selection.Sustain(control='cc-66', threshold=1 / 127)
+                        sostenuto=selection.Sustain(
+                            control='sustain'
+                            if sostenuto_cc == 64
+                            else f'cc-{sostenuto_cc}',
+                            threshold=sostenuto_low / 127,
+                        )
                         if sostenuto and binding is not None
                         else None,
                         articulations=articulations,
@@ -1167,6 +1180,105 @@ def _note_voice_pools(
             )
         return []
     return pools
+
+
+def _shared_pedal_settings(
+    regions: list[ParsedRegion],
+    enabled: bool,
+    issues: list[UnimplementedFeature],
+) -> tuple[int, int, int, int]:
+    settings = {
+        'sustain_lo': (1, 1, 127),
+        'sostenuto_cc': (66, 0, 119),
+        'sostenuto_lo': (1, 1, 127),
+        'sustain_cc': (64, 0, 119),
+    }
+    declarations = [
+        {
+            o.opcode: o
+            for o in r.opcodes
+            if o.opcode in settings
+            or o.opcode
+            in (
+                'sustain_sw',
+                'sostenuto_sw',
+            )
+        }
+        for r in regions
+    ]
+    opcodes = dict.fromkeys(o for r in declarations for o in r.values())
+    if not enabled:
+        for opcode in opcodes:
+            _add_unimplemented(
+                issues,
+                opcode,
+                'SFZ pedal opcodes require sostenuto_response="sfizz_default"',
+            )
+        return 64, 1, 66, 1
+    for opcode in opcodes:
+        if opcode.opcode.endswith('_sw') and opcode.value != 'on':
+            _add_unimplemented(
+                issues, opcode, 'The shared SFZ pedal profile requires both switches on'
+            )
+    resolved = {}
+    for name, (default, low, high) in settings.items():
+        values = set()
+        sources = dict.fromkeys(r.get(name) for r in declarations)
+        for opcode in sources:
+            if opcode is None:
+                values.add(default)
+                continue
+            try:
+                value = (
+                    _pedal_threshold(opcode)
+                    if name.endswith('_lo')
+                    else _integer(opcode.value, name, minimum=low, maximum=high)
+                )
+                if name.endswith('_cc') and value in PEDAL_RESERVED_CCS:
+                    raise ValueError(f'SFZ {name} cannot share the gain or pan control')
+            except ValueError as error:
+                _add_unimplemented(issues, opcode, str(error))
+                continue
+            values.add(value)
+        if len(values) > 1:
+            for opcode in sources:
+                if opcode is not None:
+                    _add_unimplemented(
+                        issues,
+                        opcode,
+                        'SFZ pedal settings must agree across all regions',
+                    )
+        resolved[name] = next(iter(values)) if len(values) == 1 else default
+    if resolved['sustain_cc'] == resolved['sostenuto_cc']:
+        for opcode in opcodes:
+            if opcode.opcode.endswith('_cc'):
+                _add_unimplemented(
+                    issues,
+                    opcode,
+                    'SFZ sustain and sostenuto require distinct controllers',
+                )
+        resolved['sustain_cc'], resolved['sostenuto_cc'] = 64, 66
+    return (
+        resolved['sustain_cc'],
+        resolved['sustain_lo'],
+        resolved['sostenuto_cc'],
+        resolved['sostenuto_lo'],
+    )
+
+
+def _pedal_threshold(opcode: ParsedOpcode) -> int:
+    value = _number(opcode.value, opcode.opcode)
+    if not 0 < value <= 127:
+        raise ValueError(f'{opcode.opcode} must be greater than zero and at most 127')
+    # sfizz rounds the authored number and division to float32 before
+    # comparing it with the normalized 7-bit CC. Export the first CC that passes.
+    raw = unpack('!f', pack('!f', value))[0]
+    normalized = unpack('!f', pack('!f', raw / 127))[0]
+    if normalized == 0:
+        raise ValueError(f'{opcode.opcode} is too small for a positive threshold')
+    return next(
+        n for n in range(1, 128) if unpack('!f', pack('!f', n / 127))[0] >= normalized
+    )
 
 
 def _midi_binding(

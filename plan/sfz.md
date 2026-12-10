@@ -688,8 +688,13 @@ without a terminal hold remain open.
   CC66 configuration with `sfizz_callback`. uFor keeps the attack latch and
   the release-region capture separate and preserves both in checkpoints,
   including the transfer to sustain. Both offline backends and native live
-  verify the default control behavior. Explicit pedal switches and
-  per-region controller overrides remain diagnosed. Repeated keys and
+  verify the default control behavior. The same profile round-trips
+  shared controller assignments and thresholds for both pedals. The
+  custom fixture verifies CC65 and CC67, ignored CC64 and CC66
+  presses, and the sustain handoff on either side of the authored
+  threshold. Fractional thresholds export as the lowest 7-bit value
+  that activates the pinned player. Disabled pedals and differing region
+  settings remain diagnosed. Repeated keys and
   callback attack eligibility for sostenuto release layers still need
   qualification.
   The logical release profile stores selection per trigger at physical
