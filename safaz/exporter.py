@@ -756,6 +756,18 @@ def _region(
     pitched_source = False
     oscillator_phase: float | None = None
     if isinstance(slot, GeneratedSampleSlot):
+        if slot.random_phase and generated_source_response not in (
+            'portable_band_limited',
+            'portable_noise',
+        ):
+            _issue(
+                issues,
+                f'{path}.random_phase',
+                slot.random_phase,
+                'Random oscillator phase requires '
+                'generated_source_response="portable_band_limited"',
+            )
+            return None
         if isinstance(
             slot.source, BandLimitedSource
         ) and generated_source_response not in (
@@ -821,6 +833,8 @@ def _region(
             sample = noise_sample
         else:
             sample = '*silence'
+        if slot.random_phase:
+            oscillator_phase = -1.0
         source_channels = 1
     else:
         sample_slice = next(s for s in document.body.slices if s.name == slot.slice)

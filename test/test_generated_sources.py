@@ -245,7 +245,6 @@ def test_band_limited_source_requires_portable_profile_for_import_and_export(
 @pytest.mark.parametrize(
     ('opcode', 'value'),
     [
-        ('oscillator_phase', '-1'),
         ('oscillator_phase', '1.25'),
         ('oscillator_quality', '1'),
         ('loop_end', '1'),
@@ -295,6 +294,38 @@ def test_noise_generators_round_trip_without_file_assets(
     sfz.write_text(exported.contents)
     restored = read(sfz, generated_source_response='portable_noise')
     assert restored.complete and restored.instrument is not None, restored.unimplemented
+    assert restored.instrument.body.slots == [slot]
+
+
+@pytest.mark.parametrize('sample', ['sine', 'tri', 'square', 'saw'])
+def test_random_oscillator_phase_round_trips_as_one_seeded_draw(
+    tmp_path: Path, sample: str
+) -> None:
+    sfz = tmp_path / 'random-phase.sfz'
+    sfz.write_text(f'<region> sample=*{sample} key=69 oscillator_phase=-2\n')
+    result = read(sfz, generated_source_response='portable_band_limited')
+    assert result.complete and result.instrument is not None, result.unimplemented
+    score = result.instrument
+    (slot,) = score.body.slots
+    assert isinstance(slot, GeneratedSampleSlot) and slot.random_phase
+    assert isinstance(slot.source, (BandLimitedSource, SineSource))
+    assert slot.source.phase_cycles == 0
+    events = [Trigger(tick=0, ordinal=0, part='main', trigger_id='note', key=69)]
+    starts = [
+        next(
+            a
+            for a in prepare(score.body, events, seed=i).actions
+            if isinstance(a, VoiceStart)
+        )
+        for i in (0, 1)
+    ]
+    assert starts[0].oscillator_phase_cycles is not None
+    assert starts[0].oscillator_phase_cycles != starts[1].oscillator_phase_cycles
+    exported = write(score, generated_source_response='portable_band_limited')
+    assert exported.complete and 'oscillator_phase=-1\n' in exported.contents
+    sfz.write_text(exported.contents)
+    restored = read(sfz, generated_source_response='portable_band_limited')
+    assert restored.complete and restored.instrument is not None
     assert restored.instrument.body.slots == [slot]
 
 

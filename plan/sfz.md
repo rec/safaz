@@ -73,7 +73,12 @@ verified non-block-aligned onset. Pinned sfizz resolves negative
 `oscillator_phase` with a fresh draw between `0.0001` and `0.9999` turns
 from its shared generator. The sine retrigger fixture verifies that the
 measured phase varies between notes and stays coherent during each note.
-Portable seeded phase selection and random-phase conversion remain open.
+The portable generator profiles import negative phase for sine, triangle,
+square and saw and export the canonical value `-1`. uFor resolves one
+uniform phase per voice over a full cycle from the performance seed and
+voice ID. Both enge offline engines and native live start from that phase.
+The band-limited tests cover pitch changes, callback splits and snapshot replay.
+Reproducing the pinned player's shared random sequence remains open.
 The `portable_band_limited` profile imports and exports those three shapes
 with fixed phase from zero through one cycle, ideal signed coefficients and a
 pitch-dependent harmonic limit. Pinned 440 Hz renders verify the relative
@@ -84,6 +89,11 @@ backends and native live agree on signed harmonic levels, note release and
 snapshot replay. The live allocation audit also covers crossing Nyquist
 and reentering the audible range. Exact sfizz table and gain matching,
 unison and waveguides remain open.
+
+Pinned three-oscillator sine unison at `oscillator_detune=100` uses a
+center-frequency component on the right, a component 100 cents below center
+at half gain in both channels, and a component 100 cents above center on the
+left. Portable unison source declarations and playback remain open.
 
 At 48 kHz, the pinned mono `*noise` fixture verifies uniform noise with a
 standard deviation of `1/sqrt(3)` relative to the sine's peak. `*gnoise`
@@ -96,7 +106,12 @@ mono sources. uFor prepares a noise-v1 key for each voice. Both enge offline
 backends and native live reproduce the two seeded distributions on overlapping
 voices with different keys. Irregular callback partitions preserve the voice
 sample clock, and native live snapshot replay is exact. Shared sfizz random
-stream parity and stereo generated noise remain open.
+stream parity and portable stereo generated noise remain open. Pinned
+`oscillator_multi=2` sends the same noise waveform to both centered outputs.
+With `oscillator_multi=3`, the two outputs have independent draws at the
+same RMS level as the centered mono case. uFor defines stereo noise with
+ordered left and right inputs and alternating draw indices for each frame.
+safaz conversion and enge playback for that stereo layout remain open.
 [Generated waveform reference](../reference_test/test_generated_waveforms_source.py)
 
 Static FX1 `type=width` maps to a stereo channel matrix. The pinned

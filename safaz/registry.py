@@ -272,10 +272,11 @@ def support_table() -> str:
         '`*tri`/`*triangle`, `*square`, and `*saw` to portable '
         'band-limited waves with fixed phase from zero through one cycle. '
         'Export spells the triangle `*triangle`. '
+        'Negative phase selects one seeded phase per periodic voice. '
         '`generated_source_response="portable_noise"` adds `*noise` and '
         '`*gnoise` with seeded per-voice streams. '
         'Generated slots participate in note release and chokes without a '
-        'file asset. Other waveforms, random phase and file traversal '
+        'file asset. Other waveforms and file traversal '
         'remain diagnosed.',
         '',
         'Static two-pole `lpf_2p`, `hpf_2p`, `bpf_2p`, and `brf_2p` filters '

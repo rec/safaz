@@ -1529,16 +1529,18 @@ def _slot(
     if (sample := values.get('sample')) is None:
         raise ValueError(f'Region {index}: sample is required')
     generated = None
+    random_phase = False
     if sample.startswith('*'):
-        generated = _generated_source(
+        source = _generated_source(
             values,
             declarations,
             generated_source_response,
             control_trigger is not None,
             unimplemented,
         )
-        if generated is None:
+        if source is None:
             return None
+        generated, random_phase = source
     elif 'oscillator_phase' in declarations:
         _add_unimplemented(
             unimplemented,
@@ -1617,6 +1619,7 @@ def _slot(
         kwargs['slice'] = f'slice-{index}'
     else:
         kwargs['source'] = generated
+        kwargs['random_phase'] = random_phase
     if control_trigger is not None:
         kwargs['trigger'] = enums.TriggerKind.control
         kwargs['control_trigger'] = control_trigger
@@ -2846,7 +2849,7 @@ def _generated_source(
     response: GeneratedSourceResponse,
     control_triggered: bool,
     issues: list[UnimplementedFeature],
-) -> GeneratedSource | None:
+) -> tuple[GeneratedSource, bool] | None:
     sample = values['sample']
     waveform = BAND_LIMITED_SOURCE_WAVES.get(sample)
     noise = NOISE_SOURCES.get(sample)
@@ -2891,16 +2894,17 @@ def _generated_source(
         )
         return None
     phase_cycles = 0.0
+    random_phase = False
     if (phase := declarations.get('oscillator_phase')) is not None:
         phase_cycles = _number(phase.value, 'oscillator_phase')
-        if sample == '*sine':
-            if not 0 <= phase_cycles <= 1:
-                _add_unimplemented(
-                    issues, phase, 'Fixed SFZ sine phase must be between 0 and 1 cycles'
-                )
-                return None
-        elif waveform is not None:
-            if not 0 <= phase_cycles <= 1:
+        if sample == '*sine' or waveform is not None:
+            if phase_cycles < 0 and response in (
+                'portable_band_limited',
+                'portable_noise',
+            ):
+                random_phase = True
+                phase_cycles = 0.0
+            elif not 0 <= phase_cycles <= 1:
                 _add_unimplemented(
                     issues,
                     phase,
@@ -2940,12 +2944,16 @@ def _generated_source(
             )
         return None
     if sample == '*sine':
-        return SineSource(phase_cycles=shift_sine_phase(phase_cycles % 1))
+        return SineSource(
+            phase_cycles=0 if random_phase else shift_sine_phase(phase_cycles % 1)
+        ), random_phase
     if waveform is not None:
-        return BandLimitedSource(waveform=waveform, phase_cycles=phase_cycles % 1)
+        return BandLimitedSource(
+            waveform=waveform, phase_cycles=phase_cycles % 1
+        ), random_phase
     if noise is not None:
-        return noise
-    return SilenceSource()
+        return noise, False
+    return SilenceSource(), False
 
 
 def _sample_onset_grid(

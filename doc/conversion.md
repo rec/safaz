@@ -389,8 +389,12 @@ are about −0.811 for triangle, −1.040 for square, and +0.520 for saw.
 At oscillator quality 1, the pinned saw drops its fourth harmonic as
 pitch crosses the table boundary near 5209.7 Hz. The portable profile
 uses the positive-fundamental, ideal-gain convention above and its own
-resolved-pitch band limiting. Random oscillator phase, unison,
-oscillator quality and generated source file bounds remain diagnosed.
+resolved-pitch band limiting. Under `portable_band_limited` and `portable_noise`,
+negative `oscillator_phase` selects a new phase per voice for sine, triangle,
+square and saw. Export writes the canonical `oscillator_phase=-1`. The portable
+phase is drawn uniformly over one cycle from the performance seed and voice ID.
+Pinned sfizz draws from its shared stream over a slightly narrower interval.
+Unison, oscillator quality and generated source file bounds remain diagnosed.
 `generated_source_response="portable_noise"` also maps note-on
 `sample=*noise` to uniform noise with a peak of one and `sample=*gnoise`
 to the mean of four uniforms with a peak of `sqrt(3)/2`. Export uses these

@@ -176,6 +176,65 @@ def test_pinned_generated_noise_has_its_authored_distribution(
     assert abs(np.mean(centered[1:] * centered[:-1])) < 0.025
 
 
+@pytest.mark.parametrize('name', ['noise', 'gnoise'])
+def test_pinned_noise_uses_independent_stereo_draws_at_three_oscillators(
+    name: str,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Generated stereo noise requires the pinned sfizz probe')
+    source, _, _, output = reference_paths
+    harness.verify_source(source)
+    deviations = []
+    for count in (2, 3):
+        folder = output / f'generated-{name}-channels-{count}'
+        folder.mkdir()
+        audio = _render(probe, folder, name, 69, f'pan=0 oscillator_multi={count}')
+        samples = audio[4096 : harness.RATE]
+        left, right = samples.T
+        levels = np.std(samples.astype(np.float64), axis=0)
+        assert min(levels) > 0.02
+        assert levels[0] == pytest.approx(levels[1], rel=0.035)
+        deviations.append(levels.mean())
+        if count == 2:
+            np.testing.assert_allclose(left, right, rtol=0, atol=harness.FLOAT_ERROR)
+        else:
+            assert abs(np.corrcoef(left, right)[0, 1]) < 0.025
+    assert deviations[1] == pytest.approx(deviations[0], rel=0.035)
+
+
+def test_pinned_three_oscillator_unison_spreads_detuned_sines_across_stereo(
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Generated oscillator unison requires the pinned sfizz probe')
+    source, _, _, output = reference_paths
+    harness.verify_source(source)
+    folder = output / 'generated-unison-three'
+    folder.mkdir()
+    audio = _render(
+        probe, folder, 'sine', 69, 'pan=0 oscillator_multi=3 oscillator_detune=100'
+    )
+    age = np.arange(4096, 46080)
+    frequencies = 440 * 2 ** (np.array([0, -100, 100]) / 1200)
+    angles = 2 * np.pi * age[:, None] * frequencies / harness.RATE
+    basis = np.concatenate((np.sin(angles), np.cos(angles)), axis=1)
+    coefficients, _, _, _ = np.linalg.lstsq(basis, audio[age + 256], rcond=None)
+    levels = np.hypot(coefficients[:3], coefficients[3:])
+    assert levels[2, 0] > 0.02 and levels[0, 1] > 0.02
+    assert levels[2, 0] == pytest.approx(levels[0, 1], rel=0.005)
+    np.testing.assert_allclose(
+        levels / np.max(levels, axis=0),
+        [[0, 1], [0.5, 0.5], [1, 0]],
+        rtol=0,
+        atol=0.005,
+    )
+
+
 def test_pinned_generated_saw_drops_its_fourth_harmonic_at_one_table_boundary(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,

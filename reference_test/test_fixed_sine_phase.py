@@ -14,13 +14,14 @@ from enge.sample_instrument import (
 )
 from ufor.events import Trigger
 from ufor.interface import ScoreReference
+from ufor.samples.trace import VoiceStart
 
 from safaz.exporter import write
 from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
 
 
-@pytest.mark.parametrize('authored', [0, 0.125, 0.25, 0.5, 1])
+@pytest.mark.parametrize('authored', [0, 0.125, 0.25, 0.5, 1, -1])
 def test_pinned_sine_phase_is_relative_to_note_onset(
     authored: float,
     reference_paths: tuple[Path, Path, Path, Path],
@@ -33,6 +34,8 @@ def test_pinned_sine_phase_is_relative_to_note_onset(
     folder.mkdir()
     onset = 777
     rate = harness.RATE
+    random_phase = authored < 0
+    profile = 'portable_band_limited' if random_phase else 'sfizz_fixed_phase'
     path = folder / 'instrument.sfz'
     path.write_text(
         '<control> set_cc7=127\n'
@@ -53,15 +56,18 @@ def test_pinned_sine_phase_is_relative_to_note_onset(
     basis = np.column_stack((np.sin(angle), np.cos(angle)))
     measured = pinned[onset + age, 0]
     coefficients = 2 * basis.T @ measured / len(age)
-    assert coefficients[0] > 0.001
-    assert abs(coefficients[1]) < 0.08 * coefficients[0], coefficients
+    if random_phase:
+        assert np.linalg.norm(coefficients) > 0.001
+    else:
+        assert coefficients[0] > 0.001
+        assert abs(coefficients[1]) < 0.08 * coefficients[0], coefficients
     np.testing.assert_allclose(
         measured, basis @ coefficients, rtol=0, atol=2 * harness.PCM_ERROR
     )
 
     imported = read(
         path,
-        generated_source_response='sfizz_fixed_phase',
+        generated_source_response=profile,
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -71,7 +77,7 @@ def test_pinned_sine_phase_is_relative_to_note_onset(
     assert imported.complete and imported.instrument is not None, imported.unimplemented
     exported = write(
         imported.instrument,
-        generated_source_response='sfizz_fixed_phase',
+        generated_source_response=profile,
         midi_binding=imported.binding,
     )
     assert exported.complete, exported.unimplemented
@@ -83,9 +89,15 @@ def test_pinned_sine_phase_is_relative_to_note_onset(
         check=True,
         timeout=120,
     )
-    np.testing.assert_array_equal(
-        np.fromfile(canonical_raw, dtype=np.float32), pinned.ravel()
-    )
+    reexported = np.fromfile(canonical_raw, dtype=np.float32).reshape(-1, 2)
+    if random_phase:
+        assert 'oscillator_phase=-1\n' in exported.contents
+        other = 2 * basis.T @ reexported[onset + age, 0] / len(age)
+        assert np.linalg.norm(other) == pytest.approx(
+            np.linalg.norm(coefficients), rel=0.005
+        )
+    else:
+        np.testing.assert_array_equal(reexported, pinned)
 
     prepared = prepare(imported.instrument, {})
     actions = prepare_trace(
@@ -103,7 +115,13 @@ def test_pinned_sine_phase_is_relative_to_note_onset(
         seed=0,
     ).actions
     expected = np.zeros((rate, 2))
-    angle = 2 * np.pi * (440 * np.arange(rate - onset) / rate + authored + 0.5)
+    start = next(a for a in actions if isinstance(a, VoiceStart))
+    if random_phase:
+        assert start.oscillator_phase_cycles is not None
+        portable_phase = start.oscillator_phase_cycles
+    else:
+        portable_phase = authored + 0.5
+    angle = 2 * np.pi * (440 * np.arange(rate - onset) / rate + portable_phase)
     expected[onset:, 0] = 10 ** ((-24 + 3) / 20) * np.sin(angle)
     live = NativeLiveEngine({'sampler': PersistentSampler(prepared, voices=1)}, rate)
     live_audio = np.empty_like(expected)
