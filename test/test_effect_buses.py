@@ -353,10 +353,10 @@ def test_static_width_effect_rejects_noncanonical_channel_matrix() -> None:
         '<effect> bus=fx1 type=apan apan_waveform=12 fx1tomain=50',
         '<effect> bus=fx1 type=apan apan_freq=1e30 fx1tomain=50',
         '<effect> bus=fx1 type=limiter gain=6 fx1tomain=50',
-        '<effect> bus=fx1 type=gate gate_stlink=1 fx1tomain=50',
+        '<effect> bus=fx1 type=gate gate_stlink=2 fx1tomain=50',
         '<effect> bus=fx1 type=gate gate_hold_oncc1=2 fx1tomain=50',
         '<effect> bus=fx1 type=gate gate_release=11 fx1tomain=50',
-        '<effect> bus=fx1 type=comp comp_stlink=1 fx1tomain=50',
+        '<effect> bus=fx1 type=comp comp_stlink=0.5 fx1tomain=50',
         '<effect> bus=fx1 type=comp comp_gain_oncc1=2 fx1tomain=50',
         '<effect> bus=fx1 type=comp comp_ratio=0.5 fx1tomain=50',
         '<effect> bus=fx1 type=strings strings_wet_oncc1=2 fx1tomain=50',
@@ -545,6 +545,35 @@ def test_static_gate_round_trips_independent_detector(
     ]
     written = exporter.write(score, output_response=PROFILE)
     assert written.complete
+    restored = compile_effects(written.contents)
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.effect_buses == score.body.effect_buses
+
+
+@pytest.mark.parametrize(
+    ('processor', 'definition'),
+    [
+        ('gate', OversampledGate(name='gate', detector_link='callback_held_right')),
+        (
+            'comp',
+            OversampledCompressor(name='comp', detector_link='callback_held_right'),
+        ),
+    ],
+)
+def test_static_linked_dynamics_round_trip_callback_held_detection(
+    processor: str, definition: OversampledGate | OversampledCompressor
+) -> None:
+    imported = compile_effects(
+        f'<effect> bus=fx1 type={processor} {processor}_stlink=1 fx1tomain=70\n'
+        '<region> sample=source.wav effect1=50'
+    )
+    assert imported.complete and (score := imported.instrument) is not None
+    assert score.body.effect_buses[0].graph.processors == [definition]
+    written = exporter.write(
+        score, output_response=PROFILE, effect_routing=imported.effect_routing
+    )
+    assert written.complete
+    assert f'{processor}_stlink=1' in written.contents
     restored = compile_effects(written.contents)
     assert restored.complete and restored.instrument is not None
     assert restored.instrument.body.effect_buses == score.body.effect_buses

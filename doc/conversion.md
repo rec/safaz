@@ -250,16 +250,20 @@ Static `type=gate` supports independent-channel detection with
 `gate_stlink=0` or an omitted stereo-link setting. `gate_threshold`
 accepts -100 through 0 dB. `gate_attack`, `gate_release` and
 `gate_hold` accept 0 through 10 seconds. All four settings default
-to zero. Export keeps the independent detector and the fixed settings.
-Stereo linking and controller opcodes retain diagnostics.
+to zero. Export preserves the detector mode and fixed settings.
 Static `type=comp` supports independent-channel compression with
 `comp_stlink=0` or an omitted stereo-link setting. `comp_gain` sets
 the input gain from -100 to 100 dB before detection. `comp_threshold`
 accepts -100 through 0 dB, `comp_ratio` accepts 1 through 50, and
 `comp_attack` and `comp_release` accept 0 through 10 seconds. The
 ratio defaults to one. The other four values default to zero. Export
-preserves these settings for the independent detector. Stereo linking
-and controller opcodes retain diagnostics.
+preserves these settings and the detector mode.
+`gate_stlink=1` and `comp_stlink=1` select the shared detector.
+It adds the magnitude of the current left oversample to the magnitude
+of the right channel's second oversample at the start of the callback.
+That right magnitude stays fixed through the callback. Matching the pinned
+player requires using the same render block boundaries. Detector controller
+opcodes retain diagnostics.
 Static `type=disto` accepts one through four `disto_stages` and percentages
 from 0 through 100 for `disto_dry`, `disto_depth`, `disto_tone`, and `disto_wet`.
 The defaults are one stage, zero drive, zero depth, brightest tone, and zero

@@ -700,6 +700,7 @@ def _compare_renderers(
     comparison: tuple[int, int] = (64, 128),
     replay_offset: int | None = None,
     tolerance: float = harness.FLOAT_ERROR,
+    callback_frames: int | None = None,
 ) -> None:
     score, binding = imported.instrument, imported.binding
     assert score is not None and binding is not None
@@ -716,7 +717,7 @@ def _compare_renderers(
     )
     decoded, _ = soundfile.read(folder / 'source.wav', always_2d=True)
     prepared = sample_instrument.prepare(score, {score.assets[0].name: decoded})
-    block_size = 256
+    block_size = callback_frames or 256
     engine = NativeLiveEngine(
         {'sampler': sample_instrument.PersistentSampler(prepared, voices=4)}, block_size
     )
@@ -724,6 +725,7 @@ def _compare_renderers(
     boundaries = list(range(0, harness.RATE, block_size)) + [harness.RATE]
     split = onsets[0] + replay_offset if replay_offset is not None else None
     if split is not None and split not in boundaries:
+        assert callback_frames is None
         boundaries.append(split)
         boundaries.sort()
     for first, last in pairwise(boundaries):
@@ -735,24 +737,25 @@ def _compare_renderers(
             engine.restore(snapshot)
             engine.advance_into({'sampler': batch}, [], first, last, repeated)
             np.testing.assert_array_equal(repeated, live[first:last])
-    for backend, rendered in (
-        (
-            'numpy',
-            sample_instrument.OfflineSampler(prepared, 'numpy').advance(
-                actions, 0, harness.RATE
-            ),
-        ),
-        (
-            'native',
-            sample_instrument.OfflineSampler(prepared, 'native').advance(
-                actions, 0, harness.RATE
-            ),
-        ),
-        ('native-live', live),
-    ):
+    offline = {}
+    for backend in ('numpy', 'native'):
+        sampler = sample_instrument.OfflineSampler(prepared, backend)
+        if callback_frames is None:
+            offline[backend] = sampler.advance(actions, 0, harness.RATE)
+        else:
+            offline[backend] = np.concatenate(
+                [
+                    sampler.advance(
+                        [a for a in actions if first <= a.tick < last], first, last
+                    )
+                    for first, last in pairwise(boundaries)
+                ]
+            )
+    for backend, rendered in (*offline.items(), ('native-live', live)):
         audio = rendered * harness.MASTER_GAIN
+        suffix = f'-{block_size}' if callback_frames is not None else ''
         soundfile.write(
-            folder / f'enge-{backend}.wav', audio, harness.RATE, subtype='FLOAT'
+            folder / f'enge-{backend}{suffix}.wav', audio, harness.RATE, subtype='FLOAT'
         )
         for onset in onsets:
             frames = slice(onset + comparison[0], onset + comparison[1])

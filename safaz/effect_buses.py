@@ -619,7 +619,8 @@ def _oversampled_compressor(
 ) -> audio_effects.OversampledCompressor | None:
     if values.keys() & (_PROCESSOR_FIELDS - {'type', *_COMPRESSOR_FIELDS}):
         return None
-    if _bounded(values.get('comp_stlink', '0'), 0, 0) is None:
+    link = _bounded(values.get('comp_stlink', '0'), 0, 1)
+    if link not in (0, 1):
         return None
     threshold = _bounded(values.get('comp_threshold', '0'), -100, 0)
     attack = _bounded(values.get('comp_attack', '0'), 0, 10)
@@ -641,6 +642,9 @@ def _oversampled_compressor(
         release_seconds=release,
         ratio=ratio,
         input_gain_db=gain,
+        detector_link=audio_effects.OversampledDetectorLink.callback_held_right
+        if link == 1
+        else audio_effects.OversampledDetectorLink.independent,
     )
 
 
@@ -649,7 +653,8 @@ def _oversampled_gate(
 ) -> audio_effects.OversampledGate | None:
     if values.keys() & (_PROCESSOR_FIELDS - {'type', *_GATE_FIELDS}):
         return None
-    if _bounded(values.get('gate_stlink', '0'), 0, 0) is None:
+    link = _bounded(values.get('gate_stlink', '0'), 0, 1)
+    if link not in (0, 1):
         return None
     threshold = _bounded(values.get('gate_threshold', '0'), -100, 0)
     attack = _bounded(values.get('gate_attack', '0'), 0, 10)
@@ -669,6 +674,9 @@ def _oversampled_gate(
         attack_seconds=attack,
         release_seconds=release,
         hold_seconds=hold,
+        detector_link=audio_effects.OversampledDetectorLink.callback_held_right
+        if link == 1
+        else audio_effects.OversampledDetectorLink.independent,
     )
 
 
@@ -894,6 +902,12 @@ def _stage_opcodes(
             f'comp_release={processor.release_seconds!r}',
             f'comp_ratio={processor.ratio!r}',
             f'comp_gain={processor.input_gain_db!r}',
+            *(
+                ['comp_stlink=1']
+                if processor.detector_link
+                == audio_effects.OversampledDetectorLink.callback_held_right
+                else []
+            ),
         ]
     if isinstance(processor, audio_effects.OversampledGate):
         if (
@@ -907,6 +921,12 @@ def _stage_opcodes(
             f'gate_attack={processor.attack_seconds!r}',
             f'gate_release={processor.release_seconds!r}',
             f'gate_hold={processor.hold_seconds!r}',
+            *(
+                ['gate_stlink=1']
+                if processor.detector_link
+                == audio_effects.OversampledDetectorLink.callback_held_right
+                else []
+            ),
         ]
     if isinstance(processor, audio_effects.PeakFollowerLimiter):
         return ['type=limiter'] if processor.mix == 1 else None
