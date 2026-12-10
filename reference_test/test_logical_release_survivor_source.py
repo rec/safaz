@@ -267,6 +267,115 @@ def test_sostenuto_holds_only_a_captured_attack(
         assert np.max(np.abs(rendered[pedal_up + 4096 :, 0])) <= harness.PCM_ERROR
 
 
+def test_sostenuto_retains_the_velocity_captured_before_a_same_key_retrigger(
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Exact event timing requires the pinned sfizz MIDI probe')
+    source, _, _, output = reference_paths
+    harness.verify_source(source)
+    rate = harness.RATE
+    folder = output / 'sostenuto-retriggered-key'
+    folder.mkdir()
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<region> sample=release.wav key=60 pitch_keytrack=0 amp_veltrack=100 '
+        'trigger=release rt_dead=on loop_mode=one_shot end=767\n'
+    )
+    soundfile.write(
+        folder / 'release.wav', np.full(rate, 0.125), rate, subtype='PCM_16'
+    )
+    timeline = [
+        (512, 'n', 60, 64),
+        (768, 'f', 60, 0),
+        (2560, 'n', 60, 112),
+        (2816, 'f', 60, 0),
+        (4352, 'n', 60, 64),
+        (4608, 'c', 66, 127),
+        (4864, 'n', 60, 112),
+        (5120, 'f', 60, 0),
+        (5376, 'c', 66, 0),
+        (6656, 'f', 60, 0),
+    ]
+    events = folder / 'events.txt'
+    events.write_text(
+        ''.join(f'{t} {m} {number} {value}\n' for t, m, number, value in timeline)
+    )
+    reference = _release_probe(probe, sfz, events, 256)
+    soundfile.write(folder / 'reference.wav', reference, rate, subtype='FLOAT')
+    starts = [768, 2816, 5376, 6656]
+    signal = reference[:, 0]
+    assert (
+        np.flatnonzero(np.diff(signal, prepend=0) > 100 * harness.PCM_ERROR).tolist()
+        == starts
+    )
+    windows = [slice(t + 64, t + 256) for t in starts]
+    levels = [float(np.mean(signal[w])) for w in windows]
+    assert levels[1] > 2 * levels[0]
+    np.testing.assert_allclose(levels[2:], levels[:2], atol=harness.PCM_ERROR, rtol=0)
+
+    prepared, performance, reexport = _prepare_sostenuto_sampler(sfz, timeline)
+    np.testing.assert_array_equal(
+        _release_probe(probe, reexport, events, 256), reference
+    )
+    for backend in ('numpy', 'native', 'live'):
+        rendered, releases = _render_release_callbacks(
+            prepared, performance, backend, 256, starts[-1]
+        )
+        assert releases == starts
+        soundfile.write(folder / f'{backend}.wav', rendered, rate, subtype='FLOAT')
+        for window in windows:
+            np.testing.assert_allclose(
+                rendered[window] * harness.MASTER_GAIN,
+                reference[window],
+                atol=2 * harness.PCM_ERROR,
+                rtol=0,
+            )
+
+
+def test_sostenuto_latch_is_per_attack_for_retriggered_keys(
+    reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Exact event timing requires the pinned sfizz MIDI probe')
+    source, _, _, output = reference_paths
+    harness.verify_source(source)
+    rate = harness.RATE
+    folder = output / 'sostenuto-retriggered-attacks'
+    folder.mkdir()
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<global> key=60 amp_veltrack=0 pitch_keytrack=0 '
+        'loop_mode=loop_continuous loop_start=0 loop_end=3999\n'
+        '<region> sample=left.wav hivel=63\n'
+        '<region> sample=right.wav lovel=64\n'
+    )
+    for channel, name in enumerate(('left.wav', 'right.wav')):
+        audio = np.zeros((rate, 2))
+        audio[:, channel] = 0.125
+        soundfile.write(folder / name, audio, rate, subtype='PCM_16')
+    events = folder / 'events.txt'
+    events.write_text(
+        '512 n 60 32\n'
+        '1024 c 66 127\n'
+        '1536 n 60 96\n'
+        '4096 f 60 0\n'
+        '8192 c 66 0\n'
+        '12288 f 60 0\n'
+    )
+    reference = _release_probe(probe, sfz, events, 256)
+    soundfile.write(folder / 'reference.wav', reference, rate, subtype='FLOAT')
+    assert np.min(reference[2048:4096]) > 100 * harness.PCM_ERROR
+    assert np.min(reference[7168:8192, 0]) > 100 * harness.PCM_ERROR
+    assert np.max(np.abs(reference[7168:8192, 1])) <= harness.PCM_ERROR
+    assert np.max(np.abs(reference[11264:12288])) <= harness.PCM_ERROR
+
+
 @pytest.mark.parametrize(
     ('pedal', 'eligible'), [('none', True), ('sustain', True), ('none', False)]
 )
@@ -654,16 +763,18 @@ def test_logical_release_rt_dead_without_an_attack(
     [(61, 127, True), (62, 127, False), (61, 32, False)],
     ids=['compatible', 'outside-key-range', 'outside-velocity-range'],
 )
+@pytest.mark.parametrize('pedal', ['sustain', 'sostenuto', 'transferred'])
 def test_logical_release_checks_another_surviving_attack(
     key: int,
     velocity: int,
     compatible: bool,
+    pedal: str,
     reference_paths: tuple[Path, Path, Path, Path],
 ) -> None:
     source, executable, _, output = reference_paths
     harness.verify_source(source)
     rate = harness.RATE
-    folder = output / f'logical-release-survivor-{key}-{velocity}'
+    folder = output / f'logical-release-survivor-{pedal}-{key}-{velocity}'
     folder.mkdir()
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
@@ -689,18 +800,38 @@ def test_logical_release_checks_another_surviving_attack(
         samples[name] = soundfile.read(path, always_2d=True)[0]
 
     performance = mido.MidiFile(type=0, ticks_per_beat=960)
-    performance.add_track().extend(
-        [
-            mido.MetaMessage('set_tempo', tempo=500_000),
-            mido.Message('control_change', control=64, value=127),
-            mido.Message('note_on', note=60, velocity=127, time=100),
-            mido.Message('note_on', note=key, velocity=velocity, time=300),
-            mido.Message('note_off', note=60, time=200),
-            mido.Message('control_change', control=64, value=0, time=200),
-            mido.Message('note_off', note=key, time=1600),
-            mido.Message('control_change', control=1, value=0, time=100),
-        ]
+    track = performance.add_track()
+    track.append(mido.MetaMessage('set_tempo', tempo=500_000))
+    timeline = [
+        (100, mido.Message('note_on', note=60, velocity=127)),
+        (400, mido.Message('note_on', note=key, velocity=velocity)),
+        (600, mido.Message('note_off', note=60)),
+        (2400, mido.Message('note_off', note=key)),
+        (2500, mido.Message('control_change', control=1, value=0)),
+    ]
+    if pedal == 'sustain':
+        timeline.append((0, mido.Message('control_change', control=64, value=127)))
+    else:
+        timeline.append((200, mido.Message('control_change', control=66, value=127)))
+    if pedal == 'transferred':
+        timeline.extend(
+            [
+                (650, mido.Message('control_change', control=64, value=127)),
+                (700, mido.Message('control_change', control=66, value=0)),
+            ]
+        )
+    timeline.append(
+        (
+            800,
+            mido.Message(
+                'control_change', control=66 if pedal == 'sostenuto' else 64, value=0
+            ),
+        )
     )
+    previous = 0
+    for tick, message in sorted(timeline, key=lambda event: event[0]):
+        track.append(message.copy(time=tick - previous))
+        previous = tick
     path = folder / 'performance.mid'
     performance.save(path)
     pedal_up = 800 * 25
@@ -721,6 +852,7 @@ def test_logical_release_checks_another_surviving_attack(
     compiled = read(
         sfz,
         logical_release_response='sfizz_callback',
+        sostenuto_response='diagnose' if pedal == 'sustain' else 'sfizz_default',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',

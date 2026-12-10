@@ -694,9 +694,18 @@ without a terminal hold remain open.
   presses, and the sustain handoff on either side of the authored
   threshold. Fractional thresholds export as the lowest 7-bit value
   that activates the pinned player. Disabled pedals and differing region
-  settings remain diagnosed. Repeated keys and
-  callback attack eligibility for sostenuto release layers still need
-  qualification.
+  settings remain diagnosed. The surviving-attack fixture qualifies the
+  key and velocity check at sostenuto-up and again after transfer to
+  sustain. A release-only fixture verifies that a same-key retrigger
+  preserves the captured velocity at pedal-up and uses the later
+  velocity at physical note-off. Both offline backends and native live
+  reproduce those releases. In the repeated-key attack fixture, a single
+  note-off releases the newer, uncaptured attack. The older attack on the
+  same key stays latched until sostenuto-up. The pinned player applies
+  note-off to all attack voices on the key and checks each voice's pedal
+  latch. uFor currently addresses attacks by the MIDI binding's paired
+  trigger, so this attack dispatch and its interaction with voice pools
+  remain open.
   The logical release profile stores selection per trigger at physical
   note-off. Shared uFor tests cover
   overlapping same-key release history, and the pinned reference covers
