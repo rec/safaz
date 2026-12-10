@@ -14,6 +14,50 @@ from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
 
 
+@pytest.mark.parametrize('pedal', ['none', 'sustain'])
+@pytest.mark.parametrize('dead', ['off', 'on'])
+def test_logical_release_rt_dead_without_an_attack(
+    dead: str,
+    pedal: str,
+    reference_paths: tuple[Path, Path, Path, Path],
+) -> None:
+    source, executable, _, output = reference_paths
+    harness.verify_source(source)
+    rate = harness.RATE
+    folder = output / f'logical-release-rt-dead-{dead}-{pedal}'
+    folder.mkdir()
+    (folder / 'instrument.sfz').write_text(
+        '<control> set_cc7=127\n'
+        '<global> amp_veltrack=0 pitch_keytrack=0\n'
+        '<region> sample=release.wav key=60 end=1999 '
+        f'trigger=release loop_mode=one_shot rt_dead={dead}\n'
+    )
+    audio = np.zeros((rate, 2))
+    audio[:2000, 0] = 0.125
+    soundfile.write(folder / 'release.wav', audio, rate, subtype='PCM_16')
+    sustain = 127 if pedal == 'sustain' else 0
+    performance = mido.MidiFile(type=0, ticks_per_beat=960)
+    performance.add_track().extend(
+        [
+            mido.MetaMessage('set_tempo', tempo=500_000),
+            mido.Message('control_change', control=64, value=sustain),
+            mido.Message('note_on', note=60, velocity=100, time=100),
+            mido.Message('note_off', note=60, time=400),
+            mido.Message('control_change', control=64, value=0, time=300),
+            mido.Message('control_change', control=1, value=0, time=1200),
+        ]
+    )
+    performance.save(folder / 'performance.mid')
+    reference = harness.render_reference(executable, folder, 256)
+    assert len(reference) >= rate
+    if dead == 'off':
+        assert np.max(np.abs(reference)) <= harness.PCM_ERROR
+    else:
+        tick = (800 if sustain else 500) * 25
+        assert np.max(np.abs(reference[: tick - 64])) <= harness.PCM_ERROR
+        assert np.min(reference[tick + 64 : tick + 512, 0]) > 100 * harness.PCM_ERROR
+
+
 @pytest.mark.parametrize(
     ('key', 'velocity', 'compatible'),
     [(61, 127, True), (62, 127, False), (61, 32, False)],

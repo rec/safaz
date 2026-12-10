@@ -650,6 +650,14 @@ without a terminal hold remain open.
   can move the start or end of an attack, so source metadata alone cannot
   supply that state. Eligibility has to be resolved before chokes and voice
   limits take effect.
+  The pinned `rt_dead` fixture uses a release-only region and a matching
+  note with no attack sample. Explicit `off` stays silent. Explicit `on`
+  plays at note-off, or at pedal-up if sustain holds the release. The
+  pinned player still checks the release region's note conditions. The
+  portable selector currently requires a paired attack to capture logical
+  release candidates, so supporting `rt_dead=on` requires capturing those
+  candidates even when the note starts no attack. Supporting the default
+  `off` requires the renderer's live attack check described above.
   [Surviving attack reference](../reference_test/test_logical_release_survivor_source.py)
   The logical release profile stores selection per trigger at physical
   note-off. Shared uFor tests cover
