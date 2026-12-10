@@ -24,8 +24,8 @@ Numbered `lfoN_pitch` and `lfoN_volume` routes use the same explicit waveform ch
 
 `lfo_depth_response="portable_step"` maps legacy depth CCs and pressure for `amplfo`, `pitchlfo`, and `fillfo` with a single zero-centered wave without delay or fade. It applies additive event-timed dB or cents changes through zero, including a zero base depth. First-filter cutoff keeps the verified bounds.
 The same profile maps independent numbered `lfoN_pitch_onccX`, `lfoN_volume_onccX`, and `lfoN_pan_onccX` depths on a shared zero-centered single wave, including an omitted base and changes crossing zero.
-Numbered `lfoN_amplitude` preserves signed gain on deterministic single waves, composite waves, and step tables, including delay and fade.
-Plain `lfoN_amplitude_onccX` depths multiply the authored base on an untimed triangle, parabolic, ramp or saw and on signed deterministic timed or composite waveforms. A zero factor or omitted base silences the route.
+Numbered `lfoN_amplitude` preserves signed gain on deterministic single waves, composite waves, and step tables, including delay and fade. `portable_seeded` also supports signed sample-and-hold amplitude.
+Plain `lfoN_amplitude_onccX` depths multiply the authored base on an untimed triangle, parabolic, ramp or saw and on signed timed or composite waveforms, including seeded subwaves under `portable_seeded`. A zero factor or omitted base silences the route.
 Plain `lfoN_resonance_onccX` and `lfoN_resonance2_onccX` add depth independently on both filters within the verified Q range.
 Plain `lfoN_eqXfreq_onccN`, `lfoN_eqXgain_onccN`, and `lfoN_eqXbw_onccN` add independent depths within the verified EQ bounds.
 

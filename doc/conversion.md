@@ -500,11 +500,12 @@ writes the oscillator settings once and preserves both destinations.
 
 With the same waveform profiles, numbered `lfoN_amplitude` multiplies
 signed sample gain for deterministic waves, composites, and step tables.
+`portable_seeded` also applies it to wave 12 and composites that include it.
 A depth of 50 percent scales a centered unit wave to −0.5 through +0.5,
 including during release. A composite uses the signed sum of its subwaves.
 Delay and fade apply to the waveform before it multiplies the voice's gain.
 Export preserves the waveform graph, phase, timing, and amplitude depth.
-Bipolar seeded amplitude retains a diagnostic.
+Seeded sample-and-hold keeps the portable draw sequence and timing.
 
 `lfo_beat_response="portable_transport"` uses fixed positive `lfoN_beats`
 periods for numbered pitch, volume, linear amplitude, pan, stereo width,
@@ -605,13 +606,12 @@ across snapshot restore.
 `lfoN_amplitude` uses the same amplitude response profiles and takes a depth
 of 0–10,000 percent. Its linear gain is `depth / 100 * signal` and multiplies
 with velocity gain and the dB-based volume LFO. Zero depth silences the region.
-Deterministic waveforms can produce signed gain. Seeded generators
-require a nonnegative signal for this destination.
+Deterministic and seeded waveforms can produce signed gain.
 
 With `lfo_depth_response="portable_step"`, plain `lfoN_amplitude_onccK`
 controls multiply the authored depth on a single untimed triangle,
-parabolic, ramp, or saw, and on deterministic timed and composite
-waveforms with signed output. Each factor is its
+parabolic, ramp, or saw, and on timed and composite waveforms with signed
+output, including seeded subwaves under `portable_seeded`. Each factor is its
 amount (0–10,000 percent) times the normalized CC value. An omitted base or a
 zero factor silences the route. The portable profile applies each CC change on
 the event frame and keeps oscillator phase. Export preserves the base and the

@@ -407,10 +407,12 @@ def support_table() -> str:
         'zero-centered single wave, '
         'including an omitted base and changes crossing zero.',
         'Numbered `lfoN_amplitude` preserves signed gain on deterministic '
-        'single waves, composite waves, and step tables, including delay and fade.',
+        'single waves, composite waves, and step tables, including delay and fade. '
+        '`portable_seeded` also supports signed sample-and-hold amplitude.',
         'Plain `lfoN_amplitude_onccX` depths multiply the authored base on an '
-        'untimed triangle, parabolic, ramp or saw and on signed deterministic '
-        'timed or composite waveforms. A zero factor or omitted base silences '
+        'untimed triangle, parabolic, ramp or saw and on signed timed or '
+        'composite waveforms, including seeded subwaves under `portable_seeded`. '
+        'A zero factor or omitted base silences '
         'the route.',
         'Plain `lfoN_resonance_onccX` and `lfoN_resonance2_onccX` add '
         'depth independently on both filters within the verified Q range.',

@@ -1224,20 +1224,19 @@ def test_timed_or_composite_bipolar_amplitude_keeps_the_shared_volume_route(
     assert slot.modulation.routes[1].points[0].amount < 0
 
 
-def test_seeded_bipolar_amplitude_diagnoses_only_signed_gain() -> None:
+def test_seeded_bipolar_amplitude_keeps_the_shared_volume_route() -> None:
     result = _compile(
         '<region> sample=audio/glass.wav amp_veltrack=0 '
         'lfo1_freq=5 lfo1_wave2=12 lfo1_amplitude=25 lfo1_volume=6',
         amplitude_lfo_response='portable_seeded',
     )
-    assert result.instrument is not None
+    assert result.complete and result.instrument is not None, result.unimplemented
     slot = result.instrument.body.slots[0]
-    assert [r.name for r in slot.modulation.routes] == ['numbered-lfo-1-volume']
-    assert len(result.unimplemented) == 1
-    issue = result.unimplemented[0]
-    assert isinstance(issue.location, SfzLocation)
-    assert issue.location.opcode == 'lfo1_amplitude'
-    assert 'requires a deterministic waveform' in issue.reason
+    assert [r.name for r in slot.modulation.routes] == [
+        'numbered-lfo-1-volume',
+        'numbered-lfo-1-amplitude',
+    ]
+    assert slot.modulation.routes[1].points[0].amount < 0
 
 
 def test_numbered_cutoff_lfos_round_trip_independent_filters_and_shared_source() -> (

@@ -388,7 +388,7 @@ def numbered_lfos(
             _add_unimplemented(
                 unimplemented,
                 amplitude[0],
-                'Signed SFZ numbered amplitude requires a deterministic waveform',
+                'Signed SFZ numbered amplitude requires a supported waveform',
             )
             del depths['amplitude']
         for field in NUMBERED_DEPTH_FIELDS:
@@ -1226,7 +1226,7 @@ def _numbered_depth_modulation(
     )
     reason = None
     if amplitude and not signed_numbered_amplitude(body):
-        reason = 'SFZ numbered amplitude depth requires a deterministic waveform'
+        reason = 'SFZ numbered amplitude depth requires a supported waveform'
     elif not amplitude and (
         not isinstance(body, envelfo.LFO) or body.center or body.delay or body.fade_in
     ):
@@ -2077,11 +2077,7 @@ def numbered_source_extent(body: envelfo.LFO | envelfo.Patch) -> float:
 
 
 def signed_numbered_amplitude(body: envelfo.LFO | envelfo.Patch) -> bool:
-    if isinstance(body, envelfo.Patch):
-        return not any(
-            isinstance(v, envelfo.SampleHold) for v in body.envelfos.values()
-        )
-    return (
+    return isinstance(body, envelfo.Patch) or (
         (
             body.shape == envelfo.Waveform.parabolic
             or body.shape == envelfo.Waveform.triangle

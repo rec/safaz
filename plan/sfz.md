@@ -489,8 +489,12 @@ without a terminal hold remain open.
   equation. The portable step profile round-trips that control and all
   three enge paths verify changes during fade and release. A native
   snapshot taken before the release-time change replays it exactly.
-  Pinned within-block interpolation for moving depth and bipolar seeded
-  amplitude remain open.
+  Pinned wave 12 uses bipolar amplitude. `portable_seeded` round-trips
+  signed gain from a single sample-and-hold or a composite, with the
+  portable draw stream shared by amplitude and volume. Both offline
+  backends and native live agree during release, including a depth CC
+  change and replay from a native snapshot. Pinned within-block
+  interpolation for moving depth remains open.
   Live pan CCs, numbered pan LFOs and fixed linear pan envelopes use per-frame
   mono pan or stereo balance in enge. Pinned sfizz qualification covers held
   CC values with a moving LFO and linear pan envelope release.

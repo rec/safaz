@@ -431,6 +431,34 @@ def test_timed_numbered_amplitude_uses_the_signed_waveform_through_release(
     )
 
 
+def test_pinned_seeded_wave_has_signed_amplitude(
+    reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip(
+            'Signed sample-and-hold qualification requires the pinned sfizz MIDI probe'
+        )
+    folder = reference_paths[3] / 'signed-amplitude-sample-hold'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    notes = '512 n 60 127\n32768 f 60 0\n'
+    envelope = 'ampeg_sustain=100 ampeg_decay=0'
+    neutral = _render(probe, folder, 'neutral', envelope, notes)
+    held = _render(
+        probe,
+        folder,
+        'sample-hold',
+        f'{envelope} lfo1_freq=93.75 lfo1_wave=12 lfo1_amplitude=50',
+        notes,
+    )
+    signal = held[1024:32768, 0] / neutral[1024:32768, 0]
+    assert np.min(signal) < -0.1
+    assert np.max(signal) > 0.1
+    assert np.max(np.abs(signal)) <= 0.5 + harness.FLOAT_ERROR
+
+
 def _signed_wave(wave: int, phase: np.ndarray) -> np.ndarray:
     if wave == 6:
         return 2 * phase - 1
