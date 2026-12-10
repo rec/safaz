@@ -69,9 +69,16 @@ tables. The live quality-1 fixture uses a single linearly interpolated table
 and verifies the loss of the saw's fourth harmonic between 5190 and 5230 Hz.
 Fixed sine phases from zero through one cycle round-trip. Pinned sfizz and
 the portable render agree on the sine's half-turn phase convention at the
-verified non-block-aligned onset. Random phase remains open.
+verified non-block-aligned onset. Pinned sfizz resolves negative
+`oscillator_phase` with a fresh draw between `0.0001` and `0.9999` turns
+from its shared generator. The sine retrigger fixture verifies that the
+measured phase varies between notes and stays coherent during each note.
+Portable seeded phase selection and random-phase conversion remain open.
 The `portable_band_limited` profile imports and exports those three shapes
-with ideal signed coefficients and a pitch-dependent harmonic limit. enge
+with fixed phase from zero through one cycle, ideal signed coefficients and a
+pitch-dependent harmonic limit. Pinned 440 Hz renders verify the relative
+phase of the fundamental and another harmonic at one-eighth and three-eighths
+of a cycle, and confirm that one cycle wraps to zero. enge
 blends between bounded tables as resolved pitch changes. Both offline
 backends and native live agree on signed harmonic levels, note release and
 snapshot replay. The live allocation audit also covers crossing Nyquist

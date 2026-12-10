@@ -79,6 +79,71 @@ def test_pinned_generated_waves_have_signed_levels_relative_to_sine(
 
 
 @pytest.mark.parametrize(
+    ('waveform', 'harmonic'), [('triangle', 3), ('square', 3), ('saw', 2)]
+)
+def test_pinned_band_limited_phase_shifts_each_harmonic(
+    waveform: str,
+    harmonic: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Generated oscillator phase requires the pinned sfizz probe')
+    source, _, _, output = reference_paths
+    harness.verify_source(source)
+    parent = output / f'generated-phase-{waveform}'
+    parent.mkdir()
+    baseline = parent / 'zero'
+    baseline.mkdir()
+    harmonics = (1, harmonic)
+    unshifted = _coefficients(_render(probe, baseline, waveform, 69), 440, harmonics)
+    assert min(abs(unshifted)) > 0.001
+    for phase in (0.125, 0.375, 1.0):
+        case = parent / str(phase)
+        case.mkdir()
+        audio = _render(probe, case, waveform, 69, f'oscillator_phase={phase}')
+        shifted = _coefficients(audio, 440, harmonics)
+        np.testing.assert_allclose(
+            shifted / unshifted,
+            np.exp(2j * np.pi * phase * np.asarray(harmonics)),
+            rtol=0,
+            atol=0.005,
+        )
+
+
+def test_pinned_negative_oscillator_phase_is_drawn_at_each_note_start(
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Generated oscillator phase requires the pinned sfizz probe')
+    source, _, _, output = reference_paths
+    harness.verify_source(source)
+    onsets = range(256, 44000, 3840)
+    midi = ''.join(f'{t} n 69 127\n{t + 2880} f 69 0\n' for t in onsets)
+    count = 1200  # Eleven cycles at 440 Hz and 48 kHz.
+    basis = np.exp(-2j * np.pi * 440 * np.arange(count) / harness.RATE)
+    for phase in (0, -1):
+        folder = output / f'generated-note-phase-{phase}'
+        folder.mkdir()
+        audio = _render(
+            probe, folder, 'sine', 69, f'oscillator_phase={phase}', midi=midi
+        )
+        starts = np.array([audio[t + 400 : t + 1600, 0] @ basis for t in onsets])
+        later = np.array([audio[t + 1600 : t + 2800, 0] @ basis for t in onsets])
+        assert min(abs(starts)) > 1
+        np.testing.assert_allclose(later / starts, 1, rtol=0, atol=0.005)
+        np.testing.assert_allclose(abs(starts / starts[0]), 1, rtol=0, atol=0.005)
+        spread = np.max(abs(starts / starts[0] - 1))
+        if phase == 0:
+            assert spread < 0.005
+        else:
+            assert spread > 0.6
+
+
+@pytest.mark.parametrize(
     ('name', 'deviation', 'kurtosis', 'peak'),
     [('noise', 1 / np.sqrt(3), 9 / 5, 1), ('gnoise', 0.25, 2.7, np.sqrt(3) / 2)],
 )
@@ -142,10 +207,16 @@ def test_pinned_generated_saw_drops_its_fourth_harmonic_at_one_table_boundary(
 
 
 def _render(
-    probe: str, folder: Path, name: str, key: int, modifiers: str = ''
+    probe: str,
+    folder: Path,
+    name: str,
+    key: int,
+    modifiers: str = '',
+    *,
+    midi: str | None = None,
 ) -> np.ndarray:
     events = folder / 'events.txt'
-    events.write_text(f'256 n {key} 127\n')
+    events.write_text(midi if midi is not None else f'256 n {key} 127\n')
     sfz = folder / f'{name}.sfz'
     sfz.write_text(
         '<control> set_cc7=127\n'

@@ -2899,6 +2899,14 @@ def _generated_source(
                     issues, phase, 'Fixed SFZ sine phase must be between 0 and 1 cycles'
                 )
                 return None
+        elif waveform is not None:
+            if not 0 <= phase_cycles <= 1:
+                _add_unimplemented(
+                    issues,
+                    phase,
+                    'Fixed SFZ waveform phase must be between 0 and 1 cycles',
+                )
+                return None
         elif phase_cycles != 0:
             _add_unimplemented(
                 issues, phase, 'Generated source profile requires oscillator_phase=0'
@@ -2934,7 +2942,7 @@ def _generated_source(
     if sample == '*sine':
         return SineSource(phase_cycles=shift_sine_phase(phase_cycles % 1))
     if waveform is not None:
-        return BandLimitedSource(waveform=waveform, phase_cycles=0)
+        return BandLimitedSource(waveform=waveform, phase_cycles=phase_cycles % 1)
     if noise is not None:
         return noise
     return SilenceSource()

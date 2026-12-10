@@ -804,16 +804,8 @@ def _region(
                 return None
             sample = '*sine'
         elif isinstance(slot.source, BandLimitedSource):
-            if slot.source.phase_cycles != 0:
-                _issue(
-                    issues,
-                    f'{path}.source.phase_cycles',
-                    slot.source.phase_cycles,
-                    'Generated source profile requires phase-zero band-limited waves',
-                )
-                return None
             sample = f'*{slot.source.waveform}'
-            oscillator_phase = 0.0
+            oscillator_phase = slot.source.phase_cycles
         elif isinstance(slot.source, NoiseSource):
             noise_sample = next(
                 (n for n, s in NOISE_SOURCES.items() if s == slot.source), None

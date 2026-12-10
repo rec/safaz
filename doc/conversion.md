@@ -374,8 +374,9 @@ import and export those sources. Export requires an exact portable phase
 round trip.
 
 `generated_source_response="portable_band_limited"` also imports
-`*tri` and `*triangle`, `*square`, and `*saw`, using phase-zero
-band-limited sources. Export spells both triangle aliases `*triangle`.
+`*tri` and `*triangle`, `*square`, and `*saw` as band-limited sources.
+Fixed `oscillator_phase` is measured in cycles from zero through one, with
+one wrapping to zero. Export spells both triangle aliases `*triangle`.
 The portable triangle starts at zero and rises toward its peak at a
 quarter cycle. The square is positive in its first half-cycle. The
 centered saw rises through zero and jumps down at a half-cycle.
@@ -388,7 +389,7 @@ are about −0.811 for triangle, −1.040 for square, and +0.520 for saw.
 At oscillator quality 1, the pinned saw drops its fourth harmonic as
 pitch crosses the table boundary near 5209.7 Hz. The portable profile
 uses the positive-fundamental, ideal-gain convention above and its own
-resolved-pitch band limiting. Alternate oscillator phases, unison,
+resolved-pitch band limiting. Random oscillator phase, unison,
 oscillator quality and generated source file bounds remain diagnosed.
 `generated_source_response="portable_noise"` also maps note-on
 `sample=*noise` to uniform noise with a peak of one and `sample=*gnoise`
