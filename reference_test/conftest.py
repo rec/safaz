@@ -84,6 +84,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
         '--sfizz-pressure-probe', help='Pinned sfizz channel pressure client'
     )
+    parser.addoption('--sfizz-effect-probe', help='Pinned sfizz stereo effect client')
     parser.addoption('--sfizz-build', help='Build directory containing CMakeCache.txt')
     parser.addoption(
         '--sfizz-envelope-probe', help='Diagnostic client of frozen sfizz classes'

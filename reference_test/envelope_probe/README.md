@@ -106,3 +106,15 @@ Use a writable copy of the pinned checkout when the original is read-only,
 since sfizz's CMake configuration writes generated headers in the checkout.
 With all submodules already present, `-DSFIZZ_GIT_SUBMODULE_CHECK=OFF`
 keeps configuration from updating their metadata.
+
+## Stereo effect input
+
+Build the `effect_probe` target with the same configuration. It runs one
+pinned effect on interleaved stereo float32 samples at 48 kHz in 256-frame
+blocks. The two file arguments are followed by `type=...` and any static
+effect opcodes as separate `name=value` arguments.
+
+Pass its executable as `--sfizz-effect-probe` when running
+`reference_test/test_distortion_effect_source.py` to compare both offline enge
+backends with the pinned effect driven by the same input samples. The Fverb
+reference tests use it to measure the predelay limit separately from the sampler.

@@ -17,3 +17,7 @@ target_link_libraries(envelope_probe PRIVATE sfizz::internal)
 add_executable(midi_pressure_probe midi_pressure.cpp)
 target_compile_features(midi_pressure_probe PRIVATE cxx_std_17)
 target_link_libraries(midi_pressure_probe PRIVATE sfizz::static)
+
+add_executable(effect_probe effect.cpp)
+target_compile_features(effect_probe PRIVATE cxx_std_17)
+target_link_libraries(effect_probe PRIVATE sfizz::internal)

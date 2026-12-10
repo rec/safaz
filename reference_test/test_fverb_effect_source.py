@@ -71,3 +71,46 @@ def test_fverb_separates_dry_input_and_wet_controls(
     hall_start = np.flatnonzero(np.max(np.abs(hall), axis=1) > tolerance)[0]
     delayed = np.flatnonzero(np.max(np.abs(rendered['predelay']), axis=1) > tolerance)
     assert delayed[0] > hall_start + 2000
+
+
+def test_fverb_clamps_long_predelays_to_the_same_buffer_length(
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-effect-probe')
+    if not probe:
+        pytest.skip('Long Fverb predelay requires the pinned sfizz effect probe')
+    source, _, _, output = reference_paths
+    harness.verify_source(source)
+    folder = output / 'fverb-predelay-limit'
+    folder.mkdir()
+    rate = harness.RATE
+    excitation = np.zeros((2 * rate, 2), dtype=np.float32)
+    excitation[8192, 0] = 0.75
+    input_path = folder / 'source.f32'
+    excitation.tofile(input_path)
+    rendered = {}
+    for seconds in (1, 2, 10):
+        raw = folder / f'predelay-{seconds}.f32'
+        subprocess.run(
+            [
+                probe,
+                str(input_path),
+                str(raw),
+                'type=fverb',
+                'reverb_input=100',
+                'reverb_wet=100',
+                f'reverb_predelay={seconds}',
+            ],
+            check=True,
+            timeout=120,
+        )
+        audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+        assert len(audio) == 2 * rate
+        soundfile.write(raw.with_suffix('.wav'), audio, rate, subtype='FLOAT')
+        rendered[seconds] = audio
+    np.testing.assert_array_equal(rendered[10], rendered[2])
+    first = np.flatnonzero(np.max(np.abs(rendered[1]), axis=1) > harness.FLOAT_ERROR)
+    capped = np.flatnonzero(np.max(np.abs(rendered[2]), axis=1) > harness.FLOAT_ERROR)
+    # Float smoothing followed by truncation leaves the one-second tap at 47,999.
+    assert capped[0] - first[0] == 65536 - (rate - 1)
