@@ -151,9 +151,13 @@ The pinned effect factory also registers `type=limiter`, `type=comp`,
 needs a playback contract and qualification before it can join the
 static-bus profile. In the pinned source, linked `gate` and `comp`
 use the right channel's second oversampled value throughout each
-callback when constructing the detector signal. A stereo-link fixture
-must establish the resulting block dependence before either spelling
-can map to portable linked dynamics.
+callback when constructing the detector signal. The stereo-link fixture
+holds the left input constant and places a right-channel burst across a
+128-frame callback boundary inside one 256-frame callback. At 48 kHz,
+the linked gate opens the left channel in the shorter-block render and
+the linked compressor attenuates it. The unlinked left responses agree
+across both schedules. Exact linked playback needs an explicit callback
+schedule. [Pinned linked dynamics fixture](../reference_test/test_linked_bus_dynamics_source.py)
 
 The [SFZ v1 description](https://sfzformat.com/legacy/) assigns `sync_beats`
 and `sync_offset` to sample onset against the host song position. The pinned
