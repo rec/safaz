@@ -432,8 +432,17 @@ def test_static_effect_preserves_stereo_response(
     audio = []
     for instrument in (sfz, restored):
         raw = instrument.with_suffix('.f32')
+        rendered_instrument = instrument
+        if step_response:
+            # Keep sfizz's streaming preload cutoff out of the filter measurement.
+            rendered_instrument = instrument.with_stem(f'{instrument.stem}-preloaded')
+            rendered_instrument.write_text(
+                instrument.read_text().replace(
+                    '<control>', '<control> hint_ram_based=1', 1
+                )
+            )
         subprocess.run(
-            [probe, str(instrument), str(events), str(raw), '4'],
+            [probe, str(rendered_instrument), str(events), str(raw), '4'],
             check=True,
             timeout=120,
         )
