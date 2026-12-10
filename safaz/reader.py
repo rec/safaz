@@ -100,7 +100,9 @@ def read(
     amplitude_cc_response: Literal[
         'diagnose', 'portable_ramp', 'sfizz_callback'
     ] = 'diagnose',
-    pan_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    pan_cc_response: Literal[
+        'diagnose', 'portable_ramp', 'sfizz_callback'
+    ] = 'diagnose',
     filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     filter_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
     direct_key_pressure_response: DirectKeyPressureResponse = 'diagnose',

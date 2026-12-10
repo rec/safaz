@@ -565,8 +565,16 @@ without a terminal hold remain open.
   relative epsilon units. The first 20 enge callbacks match the pinned
   rising sample ramp within `6 / 32768` sample units. Both offline
   backends and native live replay the release snapshot exactly.
-  Other sfizz builds and callback timing for direct spatial, filter,
-  and EQ controls still need qualification.
+  `pan_cc_response="sfizz_callback"` applies the trajectory to mono pan,
+  stereo balance, width, and output position. Pinned 256- and 257-frame
+  fixtures qualify each stage and the combined stereo matrix on the
+  primary and auxiliary pairs. They cover fractional steps, reversed and
+  bipolar curves, smoothing, and release-time changes. enge preserves the
+  rounded smoother target while bounding the signal passed to the stage.
+  The first 20 callbacks agree within `12 / 32768` sample units in both
+  offline backends and native live, with exact snapshot replay and a
+  silent main pair for the auxiliary fixture. Other sfizz builds and
+  callback timing for direct filter and EQ controls still need qualification.
   Live CCs also modulate both cutoffs and resonances through the filter
   bounds shared with tracking, envelopes, and LFOs. The reference fixtures
   check held filter values against pinned sfizz and verify portable ramp

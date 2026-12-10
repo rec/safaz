@@ -1111,6 +1111,12 @@ or custom curves, steps and smoothing. Stereo sources can combine all three
 stages on one pair. Processing applies input balance first, then width mixing,
 then output position. Each stage saturates its own sum at ±100 percent.
 
+Select `pan_cc_response="sfizz_callback"` to apply callback timing to
+ordinary MIDI CCs 0 through 127 on any of these stages. The controller curve,
+steps, and smoothing determine the per-frame contribution before each stage
+saturates. Export with the MIDI binding preserves the effective timing
+settings and the selected output pair.
+
 `pan_lfo_response="sfizz_waveforms"` maps numbered `lfoN_pan` to the same
 mono pan or stereo balance, and maps `lfoN_width` and `lfoN_position` to
 the other two stereo stages. The LFO can share its waveform and timing with

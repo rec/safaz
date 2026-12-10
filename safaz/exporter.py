@@ -4402,7 +4402,9 @@ def _continuous_cc_export(
         or (
             callback is not None
             and not key_pressure
-            and (pressure or target not in ('amplitude', 'pitch', 'volume'))
+            and (
+                pressure or not (spatial or target in ('amplitude', 'pitch', 'volume'))
+            )
         )
         or (
             key_pressure
@@ -4558,7 +4560,10 @@ def _callback_cc_export(
         depth is None
         or (
             step := callback_pressure_authored_step(
-                depth, response.step, percent=cc < 128 and target == 'amplitude'
+                depth,
+                response.step,
+                percent=cc < 128
+                and (target == 'amplitude' or target in STEREO_TARGETS),
             )
         )
         is None

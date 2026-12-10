@@ -232,7 +232,9 @@ def compile_instrument(
     amplitude_cc_response: Literal[
         'diagnose', 'portable_ramp', 'sfizz_callback'
     ] = 'diagnose',
-    pan_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    pan_cc_response: Literal[
+        'diagnose', 'portable_ramp', 'sfizz_callback'
+    ] = 'diagnose',
     filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     filter_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
     direct_key_pressure_response: DirectKeyPressureResponse = 'diagnose',
@@ -366,7 +368,7 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ volume CC response: {volume_cc_response}')
     if amplitude_cc_response not in ('diagnose', 'portable_ramp', 'sfizz_callback'):
         raise ValueError(f'Unknown SFZ amplitude CC response: {amplitude_cc_response}')
-    if pan_cc_response not in ('diagnose', 'portable_ramp'):
+    if pan_cc_response not in ('diagnose', 'portable_ramp', 'sfizz_callback'):
         raise ValueError(f'Unknown SFZ pan CC response: {pan_cc_response}')
     if filter_cc_response not in ('diagnose', 'portable_ramp'):
         raise ValueError(f'Unknown SFZ filter CC response: {filter_cc_response}')
@@ -4276,7 +4278,9 @@ def _continuous_cc(
                 else target
             )
             reason = f'SFZ {target} CC requires {profile}_cc_response="portable_ramp"'
-            if target in ('amplitude', 'pitch', 'volume') and 0 <= number <= 127:
+            if (
+                spatial or target in ('amplitude', 'pitch', 'volume')
+            ) and 0 <= number <= 127:
                 reason += ' or "sfizz_callback"'
         elif not midi_available and channel_pressure:
             reason = (
@@ -4325,7 +4329,7 @@ def _continuous_cc(
         if callback_pressure or callback_cc:
             try:
                 normalized = callback_pressure_step(
-                    depth, step, percent=callback_cc and amplitude
+                    depth, step, percent=callback_cc and (amplitude or spatial)
                 )
             except OverflowError:
                 _add_unimplemented(

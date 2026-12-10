@@ -1085,6 +1085,122 @@ def test_direct_pitch_uses_the_callback_cc_trajectory(
         )
 
 
+@pytest.mark.parametrize('block', [256, 257])
+@pytest.mark.parametrize(
+    ('case', 'stereo', 'controls'),
+    [
+        pytest.param(
+            'mono-pan',
+            False,
+            'pan=-45 pan_oncc21=90 pan_curvecc21=2 pan_stepcc21=15 pan_smoothcc21=2',
+            id='mono-pan',
+        ),
+        pytest.param(
+            'stereo-balance',
+            True,
+            'pan=40 pan_oncc21=-80 pan_stepcc21=20',
+            id='stereo-balance',
+        ),
+        pytest.param(
+            'stereo-width',
+            True,
+            'width=30 width_oncc21=45 width_curvecc21=1 width_smoothcc21=2',
+            id='stereo-width',
+        ),
+        pytest.param(
+            'output-position',
+            True,
+            'position=-20 position_oncc21=60 position_curvecc21=2 position_stepcc21=10',
+            id='output-position',
+        ),
+        pytest.param(
+            'combined',
+            True,
+            'pan=40 pan_oncc21=-80 width=30 width_oncc22=45 width_curvecc22=1 '
+            'width_smoothcc22=2 position=-20 position_oncc23=60 '
+            'position_curvecc23=2 position_stepcc23=10',
+            id='combined',
+        ),
+        pytest.param(
+            'auxiliary',
+            True,
+            'output=1 pan=40 pan_oncc21=-80 width=30 width_oncc22=45 '
+            'position=-20 position_oncc23=60 position_curvecc23=2 position_stepcc23=10',
+            id='auxiliary',
+        ),
+    ],
+)
+def test_direct_spatial_uses_the_callback_cc_trajectory(
+    block: int,
+    case: str,
+    stereo: bool,
+    controls: str,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Direct spatial CC qualification requires the pinned sfizz probe')
+    folder = reference_paths[3] / f'direct-spatial-callback-{block}-{case}'
+    folder.mkdir()
+    rate = harness.RATE
+    sample = np.tile((0.125, 0.03125), (rate, 1)) if stereo else np.full(rate, 0.125)
+    soundfile.write(folder / 'sample.wav', sample, rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
+        f'loop_mode=no_loop ampeg_release=0.45 {controls}\n'
+    )
+    timeline = [
+        (block, 'n', 60, 127),
+        (2 * block + 101, 'c', 21, 96),
+        (2 * block + 159, 'c', 22, 100),
+        (2 * block + 179, 'c', 21, 127),
+        (4 * block + 63, 'c', 23, 100),
+        (8 * block + 63, 'c', 21, 21),
+        (9 * block + 111, 'c', 21, 32),
+        (12 * block, 'f', 60, 0),
+        (13 * block + 97, 'c', 21, 127),
+        (13 * block + 179, 'c', 22, 50),
+        (14 * block + 89, 'c', 23, 21),
+    ]
+    events = folder / 'events.txt'
+    events.write_text(''.join(f'{t} {m} {k} {v}\n' for t, m, k, v in timeline))
+    audio = _probe_callback_pressure(
+        sfz,
+        events,
+        folder / 'reference.f32',
+        probe,
+        block,
+        preload=True,
+        channels=4 if case == 'auxiliary' else 2,
+    )
+    if case == 'auxiliary':
+        assert not np.any(audio[: 20 * block, :2])
+    assert np.max(np.ptp(audio[2 * block : 12 * block], axis=0)) > 0.01
+    for actual in _render_callback_pressure(
+        sfz,
+        events,
+        timeline,
+        probe,
+        audio,
+        direct_cc_callback=True,
+        roundtrip_rtol=3 * np.finfo(np.float32).eps,
+        block=block,
+        preload=True,
+        replay_from=13 * block,
+    ):
+        if case == 'auxiliary':
+            assert not np.any(actual[: 20 * block, :2])
+        np.testing.assert_allclose(
+            actual[: 20 * block],
+            audio[: 20 * block],
+            rtol=0,
+            atol=6 * harness.PCM_ERROR,
+        )
+
+
 def _render_callback_pressure(
     sfz: Path,
     events: Path,
@@ -1104,7 +1220,15 @@ def _render_callback_pressure(
     folder = sfz.parent
     rate = harness.RATE
     cc_response = 'sfizz_callback' if direct_cc_callback else 'portable_ramp'
+    channels = audio.shape[1]
+    output_response = 'stereo_pairs' if channels == 4 else 'diagnose'
     options = dict(
+        output_channels=(
+            ['main-left', 'main-right', 'aux-left', 'aux-right']
+            if channels == 4
+            else None
+        ),
+        output_response=output_response,
         direct_key_pressure_response='sfizz_callback',
         flex_envelope_response=flex_envelope_response,
         lfo_rate_response=lfo_rate_response,
@@ -1119,7 +1243,7 @@ def _render_callback_pressure(
         pitch_cc_response=cc_response,
         volume_cc_response=cc_response,
         amplitude_cc_response=cc_response,
-        pan_cc_response='portable_ramp',
+        pan_cc_response=cc_response,
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -1132,6 +1256,7 @@ def _render_callback_pressure(
     )
     exported = write(
         imported.instrument,
+        output_response=output_response,
         midi_binding=imported.binding,
         direct_key_pressure_response='sfizz_callback',
         lfo_rate_response=lfo_rate_response,
@@ -1142,7 +1267,13 @@ def _render_callback_pressure(
     roundtrip.write_text(exported.contents)
     roundtrip_raw = folder / 'roundtrip.f32'
     roundtrip_audio = _probe_callback_pressure(
-        roundtrip, events, roundtrip_raw, probe, block, preload=preload
+        roundtrip,
+        events,
+        roundtrip_raw,
+        probe,
+        block,
+        preload=preload,
+        channels=channels,
     )
     # The unpaced probe can exhaust its preloaded frames on either render.
     # Every event in these fixtures occurs inside the preloaded window.
@@ -1191,7 +1322,7 @@ def _render_callback_pressure(
             if live is None
             else None
         )
-        actual = np.empty((rate, 2))
+        actual = np.empty((rate, channels))
         for start in range(0, rate, block):
             end = min(start + block, rate)
             batch = [a for a in trace if start <= a.tick < end]
@@ -1218,7 +1349,14 @@ def _render_callback_pressure(
 
 
 def _probe_callback_pressure(
-    sfz: Path, events: Path, raw: Path, probe: str, block: int, *, preload: bool
+    sfz: Path,
+    events: Path,
+    raw: Path,
+    probe: str,
+    block: int,
+    *,
+    preload: bool,
+    channels: int = 2,
 ) -> np.ndarray:
     if preload:
         player_sfz = sfz.with_stem(f'{sfz.stem}-preloaded')
@@ -1227,11 +1365,11 @@ def _probe_callback_pressure(
         )
         sfz = player_sfz
     subprocess.run(
-        [probe, str(sfz), str(events), str(raw), '2', str(block)],
+        [probe, str(sfz), str(events), str(raw), str(channels), str(block)],
         check=True,
         timeout=120,
     )
-    audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+    audio = np.fromfile(raw, dtype=np.float32).reshape(-1, channels)
     soundfile.write(raw.with_suffix('.wav'), audio, harness.RATE, subtype='FLOAT')
     return audio
 

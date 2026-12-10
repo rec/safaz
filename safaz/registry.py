@@ -454,7 +454,9 @@ def support_table() -> str:
         'for ordinary MIDI CCs and preserves controller steps and smoothing.',
         '`pan_cc_response="portable_ramp"` maps pan CCs to mono pan or stereo '
         'input balance. Stereo width and output position CCs use independent '
-        'stages. Each stage saturates its summed value at the endpoints.',
+        'stages. Each stage saturates its summed value at the endpoints. '
+        '`pan_cc_response="sfizz_callback"` applies callback timing to ordinary '
+        'MIDI controllers for each of these stages.',
         '`pan_lfo_response="sfizz_waveforms"` maps numbered LFOs to those '
         'same stages. Fixed linear envelopes can also drive each stage. '
         'The generators can share a waveform or envelope across destinations.',
@@ -531,7 +533,7 @@ def support_table() -> str:
         '`output_response="stereo_pairs"` imports and exports dry mono and stereo '
         'regions over the caller’s ordered stereo pairs. Static pan, width and '
         'position can be represented by routes to the selected pair.',
-        'With `pan_cc_response="portable_ramp"`, mono pan and all three '
+        'With either pan CC profile, mono pan and all three '
         'independent stereo stages can be modulated within the selected pair.',
         '`output_response="sfizz_static_buses"` adds parallel buses `fx1` '
         'through `fx256` per pair with ordered static `type=gain` and '

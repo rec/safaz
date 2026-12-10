@@ -264,6 +264,37 @@ def test_pan_cc_round_trips_on_the_selected_pair(output: int, stereo: bool) -> N
     assert recovered.binding.body == result.binding.body
 
 
+def test_spatial_callback_controls_round_trip_on_an_auxiliary_pair() -> None:
+    result = _compile(
+        '<curve> curve_index=17 v000=-0.75 v064=0.25 v127=0.9\n'
+        '<region> sample=sample.wav output=1 amp_veltrack=0 '
+        'width=25 width_oncc21=63 width_curvecc21=17 width_stepcc21=8 '
+        'position_oncc22=-40 position_smoothcc22=2',
+        midi_binding=MIDI,
+        sample_channels=2,
+        callback_cc=True,
+    )
+    assert result.complete and result.instrument and result.binding, (
+        result.unimplemented
+    )
+    (slot,) = result.instrument.body.slots
+    assert [r.output for r in slot.channels] == OUTPUTS[2:]
+    assert {r.target.parameter for r in slot.modulation.routes} == {
+        'stereo_width',
+        'stereo_position',
+    }
+    assert all(isinstance(b, ControlBinding) and b.callback for b in slot.bindings)
+    written = exporter.write(
+        result.instrument, output_response='stereo_pairs', midi_binding=result.binding
+    )
+    assert written.complete, written.unimplemented
+    recovered = _compile(
+        written.contents, midi_binding=MIDI, sample_channels=2, callback_cc=True
+    )
+    assert recovered.complete and recovered.instrument, recovered.unimplemented
+    assert recovered.instrument.body == result.instrument.body
+
+
 def test_auxiliary_mono_pan_cc_preserves_unsupported_generator_diagnostics() -> None:
     result = _compile(
         '<region> sample=sample.wav output=1 pan=-100 pan_oncc1=200 '
@@ -373,6 +404,7 @@ def _compile(
     sample_channels: int = 1,
     response: OutputResponse = 'stereo_pairs',
     midi_binding: SfzMidiBindingRequest | None = None,
+    callback_cc: bool = False,
 ) -> SfzCompileResult:
     return compiler.compile_instrument(
         parser.parse(sfz),
@@ -393,7 +425,7 @@ def _compile(
         output_channels=OUTPUTS if outputs is None else outputs,
         output_response=response,
         midi_binding=midi_binding,
-        pan_cc_response='portable_ramp',
+        pan_cc_response='sfizz_callback' if callback_cc else 'portable_ramp',
         pan_lfo_response='sfizz_waveforms',
         flex_envelope_response='portable_linear',
     )
