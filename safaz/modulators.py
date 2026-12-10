@@ -1065,9 +1065,12 @@ def _lfo_callback_control(
             unimplemented, declaration, 'Callback control step exceeds binary32'
         )
         return None
-    points = [
-        p.amount for p in controller_points(1, curve if curve <= 6 else 0, levels)
-    ]
+    curve_index = curve if curve <= 6 else 0
+    points = (
+        callback_cc_curve(curve_index, levels)
+        if isinstance(control, int)
+        else [p.amount for p in controller_points(1, curve_index, levels)]
+    )
     callback = CallbackControlResponse(
         points=[0.0, 1.0] if control == 'chanaft' or raw_key_pressure else points,
         step=normalized,
@@ -1503,6 +1506,28 @@ def controller_points(
     ]
 
 
+def callback_cc_curve(curve: int, levels: list[float] | None = None) -> list[float]:
+    if levels is not None or curve >= 4:
+        return [p.amount for p in controller_points(1, curve, levels)]
+    start, end = ((0.0, 1.0), (-1.0, 1.0), (1.0, 0.0), (1.0, -1.0))[curve]
+    last = 127
+    increment = _binary32((end - start) / last)
+    lanes = [_binary32(start + i * increment) for i in range(4)]
+    advance = 4 * increment
+    points: list[float] = []
+    # The pinned arm64 reference evaluates complete 16-frame groups in four
+    # lanes and restarts the final scalar group at the fused prefix endpoint.
+    prefix = last // 16 * 16
+    for _ in range(0, prefix, 4):
+        points.extend(lanes)
+        lanes = [_binary32(v + advance) for v in lanes]
+    value = _binary32(start + prefix * increment)
+    for _ in range(prefix, last):
+        points.append(value)
+        value = _binary32(value + increment)
+    return [*points, end]
+
+
 def callback_pressure_step(
     depth: float, step: float, *, percent: bool = False
 ) -> float:
@@ -1540,8 +1565,12 @@ def callback_pressure_authored_step(
 
 
 def _callback_step_input(value: float, percent: bool) -> float:
-    value = unpack('!f', pack('!f', value))[0]
-    return unpack('!f', pack('!f', value / 100))[0] if percent else value
+    value = _binary32(value)
+    return _binary32(value / 100) if percent else value
+
+
+def _binary32(value: float) -> float:
+    return unpack('!f', pack('!f', value))[0]
 
 
 def callback_pressure_points(
@@ -1607,7 +1636,10 @@ def export_callback_cc_curve(
     if response.key_pressure_group is not None or response.initial is not None:
         return None
     for curve in range(7):
-        if response.points == [p.amount for p in controller_points(1, curve)]:
+        if response.points in (
+            callback_cc_curve(curve),
+            [p.amount for p in controller_points(1, curve)],
+        ):
             return curve
     levels = tuple(response.points)
     if len(levels) != 128 or any(abs(v) > 1e16 for v in levels):

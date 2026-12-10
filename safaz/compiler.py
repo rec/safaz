@@ -93,6 +93,7 @@ from .modulators import (
     accepted_lfo,
     additive_parameter,
     amplitude_parameter,
+    callback_cc_curve,
     callback_pressure_curve_index,
     callback_pressure_points,
     callback_pressure_step,
@@ -4330,7 +4331,9 @@ def _continuous_cc(
                 )
                 continue
             callback = processing.CallbackControlResponse(
-                points=[p.amount for p in controller_points(1, curve_index, levels)],
+                points=callback_cc_curve(curve_index, levels)
+                if callback_cc
+                else [p.amount for p in controller_points(1, curve_index, levels)],
                 step=normalized,
                 key_pressure_group=f'sfz-curve-{curve}' if callback_pressure else None,
             )

@@ -21,6 +21,7 @@ from .modulators import (
     ExportControllerCurves,
     RouteDepthModulation,
     _decimal,
+    callback_cc_curve,
     callback_pressure_authored_step,
     callback_pressure_curve_index,
     callback_pressure_step,
@@ -421,7 +422,9 @@ def _flex_depths(
                 )
                 return None
             callback = processing.CallbackControlResponse(
-                points=[p.amount for p in controller_points(1, curve_index, levels)],
+                points=[p.amount for p in controller_points(1, curve_index, levels)]
+                if pressure
+                else callback_cc_curve(curve_index, levels),
                 step=step,
                 initial=initial,
                 key_pressure_group=f'sfz-curve-{curve}' if key_callback else None,
