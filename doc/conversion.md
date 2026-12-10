@@ -729,6 +729,12 @@ when adding a route would cross the verified DSP bounds. Export writes the
 velocity depths, effective controller curves, and smoothing with the
 MIDI binding. Held controller values are qualified against pinned sfizz.
 The portable ramp updates coefficients per sample in enge.
+Select `eq_cc_response="sfizz_callback"` to apply callback timing to
+ordinary MIDI controllers for frequency, gain, and bandwidth. Export
+preserves the effective curve, step, and smoothing with the MIDI binding.
+enge updates filter and EQ coefficients every sample. Pinned sfizz holds
+coefficients for 16 frames, so the reference checks compare callback
+timing and block RMS during transitions.
 
 `lfoN_eqXfreq`, `lfoN_eqXgain`, and `lfoN_eqXbw` add modulation at the
 same destinations. Select `eq_lfo_response="sfizz_waveforms"` for the
@@ -1140,6 +1146,10 @@ destination multiply, including any key or velocity tracking, filter
 envelope, or LFO. If their combined range exceeds the verified bounds,
 safaz retains the static setting and diagnoses the affected routes.
 Export preserves the effective CC curve and ramp with a MIDI binding.
+`filter_cc_response="sfizz_callback"` applies the callback trajectory to
+ordinary MIDI controllers 0 through 127 on both filters. Cutoff changes
+map from cents and resonance changes map from dB after step interpolation
+and smoothing. Export preserves the same settings with the MIDI binding.
 
 `filter_pressure_response="portable_step"` maps `cutoff_chanaft` and
 `cutoff2_chanaft` with `filter_response="sfizz_rbj"` and the shared MIDI

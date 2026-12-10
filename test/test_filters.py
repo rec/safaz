@@ -1973,6 +1973,44 @@ def test_eq_cc_round_trips_combined_velocity_curves_steps_and_defaults() -> None
     )
 
 
+def test_filter_and_eq_ccs_round_trip_their_callback_curve_and_steps() -> None:
+    request = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+    options = dict(
+        midi_binding=request,
+        filter_response='sfizz_rbj',
+        filter_cc_response='sfizz_callback',
+        eq_response='sfizz_rbj',
+        eq_cc_response='sfizz_callback',
+    )
+    original = _compile(
+        '<curve> curve_index=17 v064=0.25\n'
+        '<region> sample=audio/glass.wav amp_veltrack=0 cutoff=1500 '
+        'cutoff_oncc21=740.5 cutoff_curvecc21=17 cutoff_stepcc21=25 '
+        'resonance_oncc22=6 resonance_smoothcc22=2 '
+        'eq1_freq=2500 eq1_gain=4 eq1_freq_oncc21=350 eq1_freq_curvecc21=17 '
+        'eq1_gain_oncc22=3 eq1_gain_stepcc22=1.5 eq1_bw_oncc23=-0.5',
+        **options,
+    )
+    assert original.complete and original.instrument and original.binding
+    (slot,) = original.instrument.body.slots
+    assert {r.target.parameter for r in slot.modulation.routes} == {
+        'cutoff_hz',
+        'q',
+        'frequency_hz',
+        'gain_db',
+        'bandwidth_octaves',
+    }
+    exported = exporter.write(original.instrument, midi_binding=original.binding)
+    assert exported.complete, exported.unimplemented
+    restored = _compile(exported.contents, **options)
+    assert restored.complete and restored.instrument, restored.unimplemented
+    assert restored.instrument.body.slots[0] == slot
+
+
 def test_eq_cc_requires_opt_in_and_keeps_routes_within_combined_dsp_bounds() -> None:
     text = (
         '<region> sample=audio/glass.wav amp_veltrack=0 eq1_freq=15000 eq1_gain=12 '
@@ -2580,10 +2618,12 @@ def _compile(
     eq_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
     eq_lfo_response: EqLfoResponse = 'diagnose',
     flex_envelope_response: FlexEnvelopeResponse = 'diagnose',
-    eq_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    eq_cc_response: Literal['diagnose', 'portable_ramp', 'sfizz_callback'] = 'diagnose',
     pitch_lfo_response: LfoResponse = 'diagnose',
     amplitude_lfo_response: LfoResponse = 'diagnose',
-    filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    filter_cc_response: Literal[
+        'diagnose', 'portable_ramp', 'sfizz_callback'
+    ] = 'diagnose',
     filter_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
     lfo_depth_response: LfoDepthResponse = 'diagnose',
     lfo_beat_response: LfoBeatResponse = 'diagnose',

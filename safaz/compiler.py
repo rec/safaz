@@ -235,10 +235,12 @@ def compile_instrument(
     pan_cc_response: Literal[
         'diagnose', 'portable_ramp', 'sfizz_callback'
     ] = 'diagnose',
-    filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    filter_cc_response: Literal[
+        'diagnose', 'portable_ramp', 'sfizz_callback'
+    ] = 'diagnose',
     filter_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
     direct_key_pressure_response: DirectKeyPressureResponse = 'diagnose',
-    eq_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    eq_cc_response: Literal['diagnose', 'portable_ramp', 'sfizz_callback'] = 'diagnose',
     midi_binding: SfzMidiBindingRequest | None = None,
 ) -> SfzCompileResult:
     """Build a native document from parsed text and caller-supplied asset facts."""
@@ -370,7 +372,7 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ amplitude CC response: {amplitude_cc_response}')
     if pan_cc_response not in ('diagnose', 'portable_ramp', 'sfizz_callback'):
         raise ValueError(f'Unknown SFZ pan CC response: {pan_cc_response}')
-    if filter_cc_response not in ('diagnose', 'portable_ramp'):
+    if filter_cc_response not in ('diagnose', 'portable_ramp', 'sfizz_callback'):
         raise ValueError(f'Unknown SFZ filter CC response: {filter_cc_response}')
     if filter_pressure_response not in ('diagnose', 'portable_step'):
         raise ValueError(
@@ -384,7 +386,7 @@ def compile_instrument(
         raise ValueError(
             f'Unknown SFZ direct key pressure response: {direct_key_pressure_response}'
         )
-    if eq_cc_response not in ('diagnose', 'portable_ramp'):
+    if eq_cc_response not in ('diagnose', 'portable_ramp', 'sfizz_callback'):
         raise ValueError(f'Unknown SFZ EQ CC response: {eq_cc_response}')
     paths = sample_paths(source)
     if missing := [p for p in paths if p not in assets]:
@@ -4278,9 +4280,7 @@ def _continuous_cc(
                 else target
             )
             reason = f'SFZ {target} CC requires {profile}_cc_response="portable_ramp"'
-            if (
-                spatial or target in ('amplitude', 'pitch', 'volume')
-            ) and 0 <= number <= 127:
+            if 0 <= number <= 127:
                 reason += ' or "sfizz_callback"'
         elif not midi_available and channel_pressure:
             reason = (

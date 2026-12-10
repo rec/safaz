@@ -103,10 +103,12 @@ def read(
     pan_cc_response: Literal[
         'diagnose', 'portable_ramp', 'sfizz_callback'
     ] = 'diagnose',
-    filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    filter_cc_response: Literal[
+        'diagnose', 'portable_ramp', 'sfizz_callback'
+    ] = 'diagnose',
     filter_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
     direct_key_pressure_response: DirectKeyPressureResponse = 'diagnose',
-    eq_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    eq_cc_response: Literal['diagnose', 'portable_ramp', 'sfizz_callback'] = 'diagnose',
     midi_binding: SfzMidiBindingRequest | None = None,
 ) -> SfzCompileResult:
     """Seal local assets and import with explicit stereo/48 kHz output defaults."""

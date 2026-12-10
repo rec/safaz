@@ -1201,6 +1201,113 @@ def test_direct_spatial_uses_the_callback_cc_trajectory(
         )
 
 
+@pytest.mark.parametrize('block', [256, 257])
+@pytest.mark.parametrize(
+    ('case', 'controls'),
+    [
+        pytest.param(
+            'filters',
+            'fil_type=lpf_2p cutoff=1350 resonance=3 '
+            'fil2_type=lpf_2p cutoff2=4500 resonance2=3 '
+            'cutoff_oncc21=600 cutoff_curvecc21=2 cutoff_stepcc21=150 '
+            'cutoff2_oncc22=-500 cutoff2_smoothcc22=2 '
+            'resonance_oncc22=6 resonance_smoothcc22=2 '
+            'resonance2_oncc23=6 resonance2_stepcc23=1.5',
+            id='filters',
+        ),
+        pytest.param(
+            'equalizer',
+            'eq1_freq=1500 eq1_gain=4 eq1_bw=1.25 '
+            'eq1_freq_oncc21=375 eq1_freq_curvecc21=2 eq1_freq_stepcc21=93.75 '
+            'eq1_gain_oncc22=6 eq1_gain_smoothcc22=2 eq1_bw_oncc23=-0.5',
+            id='equalizer',
+        ),
+    ],
+)
+def test_direct_spectral_ccs_use_the_callback_trajectory(
+    block: int,
+    case: str,
+    controls: str,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip(
+            'Direct filter and EQ qualification requires the pinned sfizz probe'
+        )
+    folder = reference_paths[3] / f'direct-spectral-cc-{block}-{case}'
+    folder.mkdir()
+    rate = harness.RATE
+    phase = 2 * np.pi * np.arange(rate) / rate
+    sample = (np.sin(1500 * phase) + np.sin(2250 * phase)) / 32
+    soundfile.write(folder / 'sample.wav', sample, rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
+        f'pan=-100 loop_mode=no_loop ampeg_release=0.45 {controls}\n'
+    )
+    timeline = [
+        (block, 'n', 60, 127),
+        (3 * block + 101, 'c', 21, 96),
+        (3 * block + 159, 'c', 22, 100),
+        (3 * block + 179, 'c', 21, 127),
+        (5 * block + 63, 'c', 23, 100),
+        (8 * block + 63, 'c', 21, 21),
+        (9 * block + 111, 'c', 21, 32),
+        (12 * block, 'f', 60, 0),
+        (13 * block + 97, 'c', 21, 127),
+        (13 * block + 179, 'c', 22, 50),
+        (14 * block + 89, 'c', 23, 21),
+    ]
+    events = folder / 'events.txt'
+    events.write_text(''.join(f'{t} {m} {k} {v}\n' for t, m, k, v in timeline))
+    audio = _probe_callback_pressure(
+        sfz, events, folder / 'reference.f32', probe, block, preload=True
+    )
+    frames = np.arange(2 * block, 20 * block).reshape(-1, block)
+    reference = np.sqrt(np.mean(audio[frames, 0] ** 2, axis=1))
+    assert np.ptp(reference[:10]) > 0.003
+    before_first_change = np.arange(3 * block + 32, 3 * block + 96)
+    held = [5, 9, 14, 17]
+    rendered = _render_callback_pressure(
+        sfz,
+        events,
+        timeline,
+        probe,
+        audio,
+        direct_cc_callback=True,
+        roundtrip_rtol=3 * np.finfo(np.float32).eps,
+        block=block,
+        preload=True,
+        replay_from=13 * block,
+    )
+    for actual in (audio, *rendered):
+        # Both tones repeat every 64 frames. The first CC arrives 101 frames
+        # into the block, so a change here requires callback interpolation.
+        assert (
+            np.max(
+                np.abs(
+                    actual[before_first_change, 0]
+                    - actual[before_first_change - 128, 0]
+                )
+            )
+            > 8 * harness.PCM_ERROR
+        )
+    for actual in rendered:
+        rms = np.sqrt(np.mean(actual[frames, 0] ** 2, axis=1))
+        # The reference holds coefficients for 16 frames. enge uses the same
+        # controller trajectory with per-sample coefficients.
+        np.testing.assert_allclose(rms, reference, rtol=0, atol=0.0032)
+        np.testing.assert_allclose(
+            rms[held], reference[held], rtol=0.003, atol=3 * harness.PCM_ERROR
+        )
+        np.testing.assert_allclose(
+            actual[frames], rendered[0][frames], rtol=0, atol=harness.FLOAT_ERROR
+        )
+
+
 def _render_callback_pressure(
     sfz: Path,
     events: Path,
@@ -1238,8 +1345,10 @@ def _render_callback_pressure(
         pan_lfo_response='sfizz_waveforms',
         filter_lfo_response='sfizz_waveforms',
         filter_response='sfizz_rbj',
+        filter_cc_response='sfizz_callback' if direct_cc_callback else 'diagnose',
         eq_lfo_response='sfizz_waveforms',
         eq_response='sfizz_rbj',
+        eq_cc_response='sfizz_callback' if direct_cc_callback else 'diagnose',
         pitch_cc_response=cc_response,
         volume_cc_response=cc_response,
         amplitude_cc_response=cc_response,

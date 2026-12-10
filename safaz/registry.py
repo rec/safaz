@@ -300,7 +300,9 @@ def support_table() -> str:
         'after the amplitude envelope and resonant filters. Frequency and gain '
         'can latch from velocity. With `eq_cc_response="portable_ramp"` and a MIDI '
         'binding, CCs add live frequency, gain, and width within the combined EQ '
-        'bounds. Export preserves effective curves and smoothing. Numbered LFOs '
+        'bounds. `eq_cc_response="sfizz_callback"` interpolates ordinary MIDI '
+        'controllers within each render block. Export preserves effective curves '
+        'and smoothing. Numbered LFOs '
         'can drive the same destinations with `eq_lfo_response="sfizz_waveforms"` '
         'or `"portable_seeded"`. With `flex_envelope_response="portable_linear"`, '
         'fixed envelope stages can drive EQ, both filters, pitch, volume, pan, '
@@ -461,7 +463,9 @@ def support_table() -> str:
         'same stages. Fixed linear envelopes can also drive each stage. '
         'The generators can share a waveform or envelope across destinations.',
         '`filter_cc_response="portable_ramp"` maps live CCs to cutoff and Q '
-        'on both supported filters, subject to the combined modulation bounds.',
+        'on both supported filters, subject to the combined modulation bounds. '
+        '`filter_cc_response="sfizz_callback"` preserves callback timing, steps, '
+        'and smoothing for ordinary MIDI controllers.',
         '`filter_pressure_response="portable_step"` maps the sfizz opcodes '
         '`cutoff_chanaft` and `cutoff2_chanaft` with event-timed steps '
         'and verified sfizz held values.',

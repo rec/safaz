@@ -573,8 +573,17 @@ without a terminal hold remain open.
   rounded smoother target while bounding the signal passed to the stage.
   The first 20 callbacks agree within `12 / 32768` sample units in both
   offline backends and native live, with exact snapshot replay and a
-  silent main pair for the auxiliary fixture. Other sfizz builds and
-  callback timing for direct filter and EQ controls still need qualification.
+  silent main pair for the auxiliary fixture. Direct cutoff and resonance
+  for both filters round-trip under `filter_cc_response="sfizz_callback"`.
+  EQ frequency, gain, and bandwidth round-trip under
+  `eq_cc_response="sfizz_callback"`. The 256- and 257-frame fixtures show
+  modulation before an in-block MIDI event, changes during release, and
+  exact snapshot replay on both offline backends and native live.
+  The settled windows match pinned sfizz within 0.3% relative tolerance
+  plus `6 / 32768` sample units. The first 18 compared callbacks agree
+  within 0.0032 RMS sample units, including transitions. Exact waveforms
+  through the reference player's 16-frame coefficient holds and
+  qualification on other sfizz builds remain open.
   Live CCs also modulate both cutoffs and resonances through the filter
   bounds shared with tracking, envelopes, and LFOs. The reference fixtures
   check held filter values against pinned sfizz and verify portable ramp
