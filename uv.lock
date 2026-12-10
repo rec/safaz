@@ -3,7 +3,7 @@ revision = 3
 requires-python = ">=3.13"
 
 [options]
-exclude-newer = "2026-12-03T14:22:59.423362Z"
+exclude-newer = "2026-12-03T14:44:33.220488Z"
 exclude-newer-span = "P1W"
 
 [manifest]
@@ -117,7 +117,7 @@ wheels = [
 [[package]]
 name = "enge"
 version = "0.2.0"
-source = { git = "ssh://git@github.com/rec/enge.git?rev=9b251ede4565a601bf6bb0f7dc4901dfc013ef87#9b251ede4565a601bf6bb0f7dc4901dfc013ef87" }
+source = { git = "ssh://git@github.com/rec/enge.git?rev=591288100918746bb0ef75c0138c1fad5cff3538#591288100918746bb0ef75c0138c1fad5cff3538" }
 dependencies = [
     { name = "envelfo" },
     { name = "middy" },
@@ -614,7 +614,7 @@ dev = [
     { name = "ty", specifier = ">=1.0.0" },
 ]
 reference = [
-    { name = "enge", git = "ssh://git@github.com/rec/enge.git?rev=9b251ede4565a601bf6bb0f7dc4901dfc013ef87" },
+    { name = "enge", git = "ssh://git@github.com/rec/enge.git?rev=591288100918746bb0ef75c0138c1fad5cff3538" },
     { name = "mido" },
     { name = "numpy" },
 ]
