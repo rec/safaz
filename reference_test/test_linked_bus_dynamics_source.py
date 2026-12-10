@@ -71,3 +71,58 @@ def test_linked_detector_depends_on_block_boundaries(
     )
     difference = np.mean(left[1, 128][plateau] - left[1, 256][plateau])
     assert direction * difference > 0.002
+
+
+@pytest.mark.parametrize(
+    ('processor', 'settings', 'direction'),
+    [
+        ('gate', ['gate_attack=0', 'gate_release=0'], 1),
+        ('comp', ['comp_attack=0.0001', 'comp_release=0', 'comp_ratio=12'], -1),
+    ],
+)
+def test_linked_detector_holds_the_second_right_oversample(
+    processor: str,
+    settings: list[str],
+    direction: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-effect-probe')
+    if not probe:
+        pytest.skip('Right-oversample isolation requires the pinned sfizz effect probe')
+    source, _, _, output = reference_paths
+    harness.verify_source(source)
+    folder = output / f'linked-held-oversample-{processor}'
+    folder.mkdir()
+    rate = harness.RATE
+    left = {}
+    for frame in (511, 512):
+        samples = np.zeros((rate, 2), dtype=np.float32)
+        samples[:4096, 0] = 1 / 128
+        samples[frame, 1] = 1
+        raw = folder / f'input-{frame}.f32'
+        rendered = folder / f'output-{frame}.f32'
+        samples.tofile(raw)
+        soundfile.write(raw.with_suffix('.wav'), samples, rate, subtype='FLOAT')
+        subprocess.run(
+            [
+                probe,
+                str(raw),
+                str(rendered),
+                f'type={processor}',
+                f'{processor}_stlink=1',
+                f'{processor}_threshold=-35',
+                *settings,
+            ],
+            check=True,
+            timeout=120,
+        )
+        audio = np.fromfile(rendered, dtype=np.float32).reshape(-1, 2)
+        assert len(audio) == rate
+        soundfile.write(rendered.with_suffix('.wav'), audio, rate, subtype='FLOAT')
+        left[frame] = audio[700:740, 0]
+
+    # At callback start the first and second taps of a unit right impulse
+    # from the preceding frame are about 0.00374 and 0.03026. The threshold
+    # lies between the resulting left-plus-right magnitudes.
+    assert direction * np.mean(left[511] - left[512]) > 0.002
