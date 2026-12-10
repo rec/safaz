@@ -384,12 +384,15 @@ def _effect_processor(
     values: dict[str, str], rate: float
 ) -> audio_effects.Processor | None:
     kind = values.get('type')
+    upper = cutoff_limit(rate)
+    if kind in ('filter', 'eq') and upper < 1:
+        return None
     if kind == 'filter':
         if values.keys() & {'gain', 'width', *_EQ_FIELDS}:
             return None
         response = FILTER_RESPONSES.get(values.get('filter_type', 'lpf_2p'))
-        cutoff = _bounded(values.get('filter_cutoff', '0'), 1, cutoff_limit(rate))
-        resonance = _bounded(values.get('filter_resonance', '0'), 0, 40)
+        cutoff = _bounded(values.get('filter_cutoff', '0'), 0, upper)
+        resonance = _bounded(values.get('filter_resonance', '0'), 0, 96)
         if response is None or cutoff is None or resonance is None:
             return None
         return audio_effects.Filter(
@@ -398,8 +401,8 @@ def _effect_processor(
                 ResonantFilter(
                     name='filter',
                     response=response,
-                    cutoff_hz=cutoff,
-                    q=10 ** (resonance / 20),
+                    cutoff_hz=max(1, cutoff),
+                    q=10 ** (min(60, resonance) / 20),
                 )
             ],
         )
@@ -409,17 +412,14 @@ def _effect_processor(
         if values.keys() & {'gain', 'width'}:
             return None
         eq_type = EQ_RESPONSES.get(values.get('eq_type', 'peak'))
-        frequency = _bounded(values.get('eq_freq', '0'), 1, cutoff_limit(rate))
-        width = _bounded(values.get('eq_bw', '1'), 0.01, 4)
-        gain = _bounded(values.get('eq_gain', '0'), -96, EQ_MAX_GAIN_DB)
-        if (
-            eq_type is None
-            or frequency is None
-            or width is None
-            or gain is None
-            or eq_resonance(frequency, width, rate) <= 0.001
-        ):
+        frequency = _bounded(values.get('eq_freq', '0'), 0, upper)
+        width = _bounded(values.get('eq_bw', '1'), 0.001, 4)
+        gain = _bounded(values.get('eq_gain', '0'), -96, 96)
+        if eq_type is None or frequency is None or width is None or gain is None:
             return None
+        frequency = max(1, frequency)
+        width = max(0.01, width)
+        clamped_q = eq_resonance(frequency, width, rate) == 0.001
         return audio_effects.Equalizer(
             name='eq',
             bands=[
@@ -427,8 +427,9 @@ def _effect_processor(
                     name='band',
                     response=eq_type,
                     frequency_hz=frequency,
-                    gain_db=gain,
-                    bandwidth_octaves=width,
+                    gain_db=min(EQ_MAX_GAIN_DB, gain),
+                    bandwidth_octaves=None if clamped_q else width,
+                    resonance=0.001 if clamped_q else None,
                 )
             ],
         )
@@ -581,7 +582,7 @@ def _stage_opcodes(processor: audio_effects.Processor, rate: float) -> list[str]
             (n for n, r in FILTER_RESPONSES.items() if r == section.response), None
         )
         resonance = inverse_value(
-            20 * log10(section.q), lambda n: 10 ** (n / 20), section.q, 0, 40
+            20 * log10(section.q), lambda n: 10 ** (n / 20), section.q, 0, 60
         )
         canonical = ResonantFilter(
             name=section.name,
@@ -605,13 +606,23 @@ def _stage_opcodes(processor: audio_effects.Processor, rate: float) -> list[str]
     if isinstance(processor, audio_effects.Equalizer) and len(processor.bands) == 1:
         band = processor.bands[0]
         eq_type = next(n for n, r in EQ_RESPONSES.items() if r == band.response)
+        if not 1 <= band.frequency_hz <= cutoff_limit(rate):
+            return None
         width = band.bandwidth_octaves
+        if width is None:
+            if (
+                band.resonance != 0.001
+                or eq_resonance(band.frequency_hz, 4, rate) != 0.001
+            ):
+                return None
+            width = 4.0
+        elif (
+            not 0.01 <= width <= 4
+            or eq_resonance(band.frequency_hz, width, rate) == 0.001
+        ):
+            return None
         if (
-            width is not None
-            and 0.01 <= width <= 4
-            and 1 <= band.frequency_hz <= cutoff_limit(rate)
-            and eq_resonance(band.frequency_hz, width, rate) > 0.001
-            and -96 <= band.gain_db <= EQ_MAX_GAIN_DB
+            -96 <= band.gain_db <= EQ_MAX_GAIN_DB
             and processor == audio_effects.Equalizer(name=processor.name, bands=[band])
         ):
             return [

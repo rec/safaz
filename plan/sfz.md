@@ -92,14 +92,19 @@ the default lowpass and resonance, a gain stage before the filter,
 and independent dry and return gains. The re-exports render identically
 in pinned sfizz. Both enge offline engines and native live match the
 tested impulse responses, and native live replays a snapshot during
-the filter decay. Omitted or zero cutoff, filter gain, other responses,
-and filter controller opcodes remain diagnosed.
+the filter decay. Pinned step responses qualify the 1 Hz minimum for
+omitted and zero cutoff. An impulse verifies that resonance above 60 dB
+uses the same response as a 60 dB declaration. Filter gain, other
+responses, and filter controller opcodes remain diagnosed.
 Static bus `type=eq` maps to the portable equalizer processor. The
 fixtures cover the default peaking shape and bandwidth, peaking boosts
 and cuts, a low-shelf boost and a high-shelf cut. The re-exports render
 identically in pinned sfizz. Both enge offline engines and native live
 match the tested stereo impulse responses, with exact native live
-snapshot replay during decay. EQ controller opcodes remain diagnosed.
+snapshot replay during decay. Step and impulse fixtures also qualify
+the omitted-frequency minimum, the gain and bandwidth clamps, and
+the 0.001 Q floor. Export writes canonical settings with the same
+response. EQ controller opcodes remain diagnosed.
 Main-bus stages process the dry sum per output pair before the
 `directtomain` return gain. Numbered sends and returns remain parallel.
 The pinned gain-chain fixture verifies the final Direct to Main setter

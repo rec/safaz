@@ -327,13 +327,13 @@ def test_static_width_effect_rejects_noncanonical_channel_matrix() -> None:
         '<effect> bus=fx1 type=gain gain_oncc1=6 fx1tomain=50',
         '<effect> bus=fx1 type=width width_oncc1=30 fx1tomain=50',
         '<effect> bus=fx1 type=width width=101 fx1tomain=50',
-        '<effect> bus=fx1 type=filter fx1tomain=50',
+        '<effect> bus=fx1 type=filter filter_resonance=97 fx1tomain=50',
         '<effect> bus=fx1 type=filter filter_cutoff=20001 fx1tomain=50',
         '<effect> bus=fx1 type=filter filter_cutoff=800 filter_type=lpf_1p',
         '<effect> bus=fx1 type=filter filter_cutoff=800 filter_cutoff_oncc1=90',
         '<effect> bus=fx1 type=gain filter_cutoff=800 fx1tomain=50',
-        '<effect> bus=fx1 type=eq eq_gain=6 fx1tomain=50',
-        '<effect> bus=fx1 type=eq eq_freq=800 eq_gain=80 fx1tomain=50',
+        '<effect> bus=fx1 type=eq eq_freq=-1 eq_gain=6 fx1tomain=50',
+        '<effect> bus=fx1 type=eq eq_freq=800 eq_gain=97 fx1tomain=50',
         '<effect> bus=fx1 type=eq eq_freq=800 eq_freq_oncc1=400 fx1tomain=50',
         '<effect> bus=fx1 fx1tomain=101',
         '<effect> bus=fx1 fx1tomain=50\n<effect> bus=main type=fverb',
@@ -391,6 +391,24 @@ def test_supported_effects_and_inherited_sends_resolve_across_include_boundaries
     written = exporter.write(score, output_response=PROFILE)
     assert written.complete
     assert 'fx1tomain=100\nfx1tomix=70' in written.contents
+
+
+def test_static_spectral_effects_export_effective_settings_at_pinned_clamps() -> None:
+    imported = compile_effects(
+        '<effect> bus=fx1 type=filter filter_resonance=90 fx1tomain=50\n'
+        '<effect> bus=fx1 type=eq eq_freq=0 eq_bw=0.005 eq_gain=84\n'
+        '<effect> bus=fx1 type=eq eq_freq=20000 eq_bw=3.95 eq_gain=6\n'
+        '<region> sample=source.wav effect1=50'
+    )
+    assert imported.complete and (score := imported.instrument) is not None
+    written = exporter.write(score, output_response=PROFILE)
+    assert written.complete
+    assert 'filter_cutoff=1.0\nfilter_resonance=60.0\n' in written.contents
+    assert 'eq_freq=1.0\neq_bw=0.01\neq_gain=60.0\n' in written.contents
+    assert 'eq_freq=20000.0\neq_bw=4.0\neq_gain=6.0\n' in written.contents
+    restored = compile_effects(written.contents)
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.effect_buses == score.body.effect_buses
 
 
 def test_static_buses_round_trip_with_generated_and_file_slots() -> None:

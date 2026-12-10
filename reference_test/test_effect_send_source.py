@@ -263,33 +263,65 @@ def test_static_effect_width_uses_pinned_crossmix(
 
 
 @pytest.mark.parametrize(
-    ('stage', 'bus'),
+    ('stage', 'bus', 'step_response'),
     [
-        pytest.param('type=filter filter_cutoff=1700.5', 'fx1', id='filter-defaults'),
-        pytest.param('type=filter filter_cutoff=1700.5', 'main', id='main-filter'),
+        pytest.param(
+            'type=filter filter_cutoff=1700.5', 'fx1', False, id='filter-defaults'
+        ),
+        pytest.param(
+            'type=filter filter_cutoff=1700.5', 'main', False, id='main-filter'
+        ),
+        pytest.param('type=filter', 'fx1', True, id='omitted-cutoff'),
+        pytest.param('type=filter filter_cutoff=0', 'fx1', True, id='zero-cutoff'),
+        pytest.param(
+            'type=filter filter_cutoff=1700.5 filter_resonance=90',
+            'fx1',
+            False,
+            id='resonance-clamp',
+        ),
         *[
             pytest.param(
                 'type=filter filter_cutoff=1700.5 filter_resonance=9.25 '
                 f'filter_type={k}',
                 'fx1',
+                False,
                 id=k,
             )
             for k in ('lpf_2p', 'hpf_2p', 'bpf_2p', 'brf_2p')
         ],
-        pytest.param('type=eq eq_freq=1700.5 eq_gain=9.25', 'fx1', id='eq-defaults'),
+        pytest.param(
+            'type=eq eq_freq=1700.5 eq_gain=9.25', 'fx1', False, id='eq-defaults'
+        ),
+        pytest.param(
+            'type=eq eq_type=lshelf eq_gain=12', 'fx1', True, id='omitted-eq-frequency'
+        ),
+        pytest.param(
+            'type=eq eq_freq=1700.5 eq_gain=84 eq_bw=0.005',
+            'fx1',
+            False,
+            id='eq-gain-bandwidth-clamps',
+        ),
+        pytest.param(
+            'type=eq eq_freq=20000 eq_gain=6 eq_bw=3.95',
+            'fx1',
+            False,
+            id='eq-minimum-q',
+        ),
         *[
             pytest.param(
                 f'type=eq eq_freq=1700.5 eq_gain={g} eq_bw=1.375 eq_type={k}',
                 'fx1',
+                False,
                 id=k,
             )
             for k, g in [('peak', -9.25), ('lshelf', 6.5), ('hshelf', -6.5)]
         ],
     ],
 )
-def test_static_effect_preserves_stereo_impulse_response(
+def test_static_effect_preserves_stereo_filter_response(
     stage: str,
     bus: str,
+    step_response: bool,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -298,17 +330,18 @@ def test_static_effect_preserves_stereo_impulse_response(
         pytest.skip('Effect filters require the pinned sfizz MIDI probe')
     source, _, _, output = reference_paths
     harness.verify_source(source)
-    folder = output / f'effect-impulse-{request.node.callspec.id}'
+    folder = output / f'effect-response-{request.node.callspec.id}'
     folder.mkdir()
-    impulse = np.zeros(harness.RATE)
-    impulse[0] = 0.125
-    soundfile.write(folder / 'source.wav', impulse, harness.RATE, subtype='PCM_16')
+    excitation = np.zeros(harness.RATE)
+    excitation[: harness.RATE if step_response else 1] = 0.125
+    soundfile.write(folder / 'source.wav', excitation, harness.RATE, subtype='PCM_16')
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
         '<control> set_cc7=127\n'
         '<effect> output=1 bus=fx1 type=gain gain=-6 directtomain=25 fx1tomix=65\n'
         f'<effect> output=1 bus={bus} {stage}\n'
-        '<global> sample=source.wav end=4095 loop_mode=one_shot amp_veltrack=0 '
+        f'<global> sample=source.wav end={harness.RATE - 1 if step_response else 4095} '
+        'loop_mode=one_shot amp_veltrack=0 '
         'pitch_keytrack=0 output=1 effect1=75\n'
         '<region> key=60 pan=-100\n'
         '<region> key=61 pan=100\n'
@@ -351,10 +384,19 @@ def test_static_effect_preserves_stereo_impulse_response(
         )
         audio.append(rendered)
     reference, round_trip = audio
-    assert np.max(np.abs(reference[257:320, 2])) > 1e-3
-    assert np.max(np.abs(reference[513:576, 3])) > 1e-3
+    for channel, onset in enumerate(onsets, 2):
+        assert np.max(np.abs(reference[onset + 1 : onset + 64, channel])) > (
+            25 * harness.FLOAT_ERROR
+        )
     np.testing.assert_array_equal(round_trip, reference)
-    _compare_renderers(imported, folder, onsets, reference, impulse_response=True)
+    _compare_renderers(
+        imported,
+        folder,
+        onsets,
+        reference,
+        comparison=(0, 32000 if step_response else 256),
+        replay=True,
+    )
 
 
 @pytest.mark.parametrize('mode', ['parallel', 'fx-chain', 'main-chain'])
@@ -482,7 +524,8 @@ def _compare_renderers(
     onsets: list[int],
     reference: np.ndarray,
     *,
-    impulse_response: bool = False,
+    comparison: tuple[int, int] = (64, 128),
+    replay: bool = False,
 ) -> None:
     score, binding = imported.instrument, imported.binding
     assert score is not None and binding is not None
@@ -505,7 +548,7 @@ def _compare_renderers(
     )
     live = np.empty(reference.shape, dtype=np.float64)
     boundaries = list(range(0, harness.RATE, block_size)) + [harness.RATE]
-    split = onsets[0] + 16 if impulse_response else None
+    split = onsets[0] + 16 if replay else None
     if split is not None:
         boundaries.append(split)
         boundaries.sort()
@@ -514,10 +557,10 @@ def _compare_renderers(
         snapshot = engine.snapshot() if first == split else None
         engine.advance_into({'sampler': batch}, [], first, last, live[first:last])
         if snapshot is not None:
-            replay = np.empty_like(live[first:last])
+            repeated = np.empty_like(live[first:last])
             engine.restore(snapshot)
-            engine.advance_into({'sampler': batch}, [], first, last, replay)
-            np.testing.assert_array_equal(replay, live[first:last])
+            engine.advance_into({'sampler': batch}, [], first, last, repeated)
+            np.testing.assert_array_equal(repeated, live[first:last])
     for backend, rendered in (
         (
             'numpy',
@@ -538,11 +581,7 @@ def _compare_renderers(
             folder / f'enge-{backend}.wav', audio, harness.RATE, subtype='FLOAT'
         )
         for onset in onsets:
-            frames = (
-                slice(onset, onset + 256)
-                if impulse_response
-                else slice(onset + 64, onset + 128)
-            )
+            frames = slice(onset + comparison[0], onset + comparison[1])
             np.testing.assert_allclose(
                 audio[frames],
                 reference[frames],

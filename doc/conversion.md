@@ -209,16 +209,19 @@ selects a canonical percentage when several values produce that matrix.
 The portable lookup uses the qualified binary32 fused rounding. A sfizz build
 with different rounding can select an adjacent table entry at a bin boundary.
 Static filters support `filter_type=lpf_2p` (the default), `hpf_2p`,
-`bpf_2p` and `brf_2p`. Set `filter_cutoff` explicitly from 1 Hz to the
-lesser of 20 kHz and 99.9% of Nyquist. `filter_resonance` accepts 0 to
-40 dB and defaults to 0 dB. The filter processes both channels of the
-bus before its returns. Filter modulation and other filter types retain
+`bpf_2p` and `brf_2p`. `filter_cutoff` accepts values from 0 Hz to the
+lesser of 20 kHz and 99.9% of Nyquist. An omitted cutoff or a value below
+1 Hz uses 1 Hz. `filter_resonance` accepts 0 to 96 dB, defaults to 0 dB,
+and clips at 60 dB. The filter processes both channels of the bus before
+its returns. Filter modulation and other filter types retain
 source-located diagnostics.
 Static EQ stages support `eq_type=peak` (the default), `lshelf` and
-`hshelf`. Set `eq_freq` explicitly within the filter cutoff bounds.
-`eq_bw` accepts 0.01 to 4 octaves and defaults to 1 octave. `eq_gain`
-accepts -96 to 60 dB and defaults to 0 dB. Settings that reach the
-pinned player's minimum Q and EQ controller opcodes retain diagnostics.
+`hshelf`. `eq_freq` follows the filter cutoff limits and default.
+`eq_bw` accepts 0.001 to 4 octaves, defaults to 1 octave, and has an
+effective minimum of 0.01 octaves. The processor limits Q to at least
+0.001. `eq_gain` accepts -96 to 96 dB, defaults to 0 dB, and clips at
+60 dB. Export uses the effective settings or an equivalent bandwidth
+for the minimum Q. EQ controller opcodes retain diagnostics.
 Inherited `effectN` values send a percentage of each slot's post-pan signal
 to the numbered bus. The last inherited or local value wins for each index.
 The last `fxNtomain` and `fxNtomix` values for each index independently set
