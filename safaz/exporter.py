@@ -4257,12 +4257,19 @@ def _pitch_modulation_export(
             if bend is not None:
                 values.update(bend)
                 continue
+        destination = (
+            'oscillator_detune'
+            if isinstance(slot, GeneratedSampleSlot)
+            and isinstance(slot.source, UnisonSource)
+            and route.source.startswith('oscillator_detune-cc-')
+            else 'pitch'
+        )
         if cc := _continuous_cc_export(
             slot,
             route,
             controllers,
             pending_curves,
-            'pitch',
+            destination,
             pressure_control=pressure_control,
             key_pressure_control=key_pressure_control,
             direct_key_pressure_response=direct_key_pressure_response,

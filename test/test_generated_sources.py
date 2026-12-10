@@ -318,6 +318,25 @@ def test_oscillator_multi_diagnoses_two_operator_modulation(tmp_path: Path) -> N
     assert issue.location.line == 1
 
 
+@pytest.mark.parametrize(
+    ('count', 'reason'),
+    [(1, 'portable periodic unison source'), (3, 'pitch_cc_response')],
+)
+def test_oscillator_detune_cc_requires_unison_and_pitch_profile(
+    tmp_path: Path, count: int, reason: str
+) -> None:
+    sfz = tmp_path / 'detune-cc.sfz'
+    sfz.write_text(
+        f'<region> sample=*sine key=69 oscillator_multi={count} '
+        'oscillator_detune_oncc1=240\n'
+    )
+    result = read(sfz, generated_source_response='portable_band_limited')
+    (issue,) = result.unimplemented
+    assert isinstance(issue.location, SfzLocation)
+    assert issue.location.opcode == 'oscillator_detune_oncc1'
+    assert reason in issue.reason
+
+
 @pytest.mark.parametrize('sample', ['sine', 'tri', 'square', 'saw'])
 def test_random_oscillator_phase_round_trips_as_one_seeded_draw(
     tmp_path: Path, sample: str

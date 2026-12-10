@@ -208,6 +208,8 @@ strings stages on each bus.
 portable phase, signed gain, and harmonic cutoff driven by the resolved pitch.
 Both portable profiles also support fixed-detune periodic unison from three
 through nine oscillators with pinned stereo placement and a common onset phase.
+`oscillator_detune_onccN` modulates the pitch of all stacked oscillators
+with the selected pitch CC response.
 `portable_noise` adds `*noise` and `*gnoise` with seeded per-voice playback
 and independent stereo inputs for `oscillator_multi` values from three through nine.
 `portable_sampled` maps fixed flexible-envelope curves to sampled progress

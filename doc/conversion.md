@@ -398,8 +398,14 @@ For sine, triangle, square and saw in the two portable profiles,
 `oscillator_multi` from three through nine uses the pinned stereo placement
 and `oscillator_detune` offsets. The components share the voice's fixed or
 seeded onset phase. Export accepts stacks with the corresponding SFZ layout.
-Two-operator modulation, CC-modulated detune, oscillator quality and
-generated source file bounds remain diagnosed.
+With the shared MIDI binding and either pitch CC response,
+`oscillator_detune_onccN` adds a common pitch offset in cents to all
+components. Their relative detune and stereo placement stay fixed.
+`oscillator_detune_curveccN`, `oscillator_detune_stepccN`, and
+`oscillator_detune_smoothccN` use the selected pitch CC response.
+An independent `pitch_onccN` contribution can use the same controller.
+Two-operator modulation, oscillator quality and generated source file
+bounds remain diagnosed.
 `generated_source_response="portable_noise"` also maps note-on
 `sample=*noise` to uniform noise with a peak of one and `sample=*gnoise`
 to the mean of four uniforms with a peak of `sqrt(3)/2`. Export uses these

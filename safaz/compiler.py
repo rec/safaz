@@ -448,6 +448,7 @@ def compile_instrument(
     controller_numbers.update(controller_defaults)
     live_cc_responses = {
         'pitch': pitch_cc_response,
+        'oscillator_detune': pitch_cc_response,
         'volume': volume_cc_response,
         'amplitude': amplitude_cc_response,
         'pan': pan_cc_response,
@@ -1963,6 +1964,7 @@ def _slot(
         unimplemented,
         key_pressure_response=direct_key_pressure_response,
         ordinary_attack=ordinary_attack,
+        unison=isinstance(generated, UnisonSource),
     )
     for number, suffix, control in (
         (1, 'chanaft', 'channel-pressure'),
@@ -4317,6 +4319,7 @@ def _continuous_cc(
     *,
     key_pressure_response: DirectKeyPressureResponse,
     ordinary_attack: bool,
+    unison: bool,
 ) -> list[tuple[ParsedOpcode, modulation.Route, processing.ControlBinding]]:
     groups: dict[tuple[str, int], dict[str, ParsedOpcode]] = {}
     for declaration in declarations:
@@ -4357,7 +4360,11 @@ def _continuous_cc(
         except ValueError:
             curve = smooth = -1
         reason = None
-        if key_pressure and key_pressure_response == 'diagnose':
+        if target == 'oscillator_detune' and not unison:
+            reason = (
+                'SFZ oscillator detune CC requires a portable periodic unison source'
+            )
+        elif key_pressure and key_pressure_response == 'diagnose':
             reason = (
                 'Pinned sfizz CC130 shares pressure from the first requesting voice '
                 'across the render block. Use '
@@ -4372,6 +4379,8 @@ def _continuous_cc(
                 if filter_name
                 else 'pan'
                 if spatial
+                else 'pitch'
+                if target == 'oscillator_detune'
                 else target
             )
             reason = f'SFZ {target} CC requires {profile}_cc_response="portable_ramp"'

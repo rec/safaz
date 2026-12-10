@@ -1,4 +1,5 @@
 import subprocess
+from itertools import pairwise
 from pathlib import Path
 from typing import Literal
 
@@ -6,7 +7,15 @@ import harness
 import numpy as np
 import pytest
 import soundfile
-from enge.sample_instrument import OfflineSampler, prepare, prepare_trace
+from enge.live import NativeLiveEngine
+from enge.performance import MidiConverter
+from enge.sample_instrument import (
+    OfflineSampler,
+    PersistentSampler,
+    prepare,
+    prepare_trace,
+)
+from middy.messages import ControlChange, NoteOn
 from ufor.events import Trigger
 from ufor.interface import ScoreReference
 
@@ -347,6 +356,120 @@ def test_pinned_oscillator_unison_spreads_detuned_sines_across_stereo(
             rtol=0,
             atol=0.005,
         )
+
+
+def test_unison_detune_cc_shifts_the_stack_alongside_pitch_cc(
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Generated oscillator detune requires the pinned sfizz probe')
+    source, _, _, output = reference_paths
+    harness.verify_source(source)
+    folder = output / 'generated-unison-live-detune'
+    folder.mkdir()
+    rate = harness.RATE
+    onset, change = 256, 16384
+    pinned = _render(
+        probe,
+        folder,
+        'sine',
+        69,
+        'pan=0 oscillator_multi=3 oscillator_detune=100 '
+        'oscillator_detune_oncc1=320 oscillator_detune_stepcc1=40 '
+        'oscillator_detune_curvecc1=4 oscillator_detune_smoothcc1=50 pitch_oncc1=-120',
+        midi=f'{onset} n 69 127\n{change} c 1 127\n',
+    )
+    imported = read(
+        folder / 'sine.sfz',
+        generated_source_response='portable_band_limited',
+        pitch_cc_response='sfizz_callback',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert imported.complete and imported.instrument and imported.binding, (
+        imported.unimplemented
+    )
+    exported = write(
+        imported.instrument,
+        generated_source_response='portable_band_limited',
+        midi_binding=imported.binding,
+    )
+    assert exported.complete, exported.unimplemented
+    assert 'oscillator_detune_oncc1=320\n' in exported.contents
+    assert 'pitch_oncc1=-120\n' in exported.contents
+    exported_path = folder / 'exported.sfz'
+    exported_path.write_text(exported.contents)
+    raw = folder / 'exported.f32'
+    subprocess.run(
+        [probe, str(exported_path), str(folder / 'events.txt'), str(raw)],
+        check=True,
+        timeout=120,
+    )
+    np.testing.assert_array_equal(
+        np.fromfile(raw, dtype=np.float32).reshape(-1, 2), pinned
+    )
+    prepared = prepare(imported.instrument, {})
+    converter = MidiConverter(
+        source='keys', binding=imported.binding, instrument=imported.instrument
+    )
+    events = [
+        *converter.feed(
+            NoteOn(channel=1, note=69, velocity=127), tick=onset, ordinal=0
+        ),
+        *converter.feed(
+            ControlChange(channel=1, controller=1, value=127), tick=change, ordinal=1
+        ),
+    ]
+    actions = prepare_trace(prepared, events, seed=1).actions
+    # Snapshot after the controller starts its ramp, at a callback boundary.
+    split = change + 256
+    blocks = [
+        (first, last, [a for a in actions if first <= a.tick < last])
+        for first, last in pairwise([*range(0, rate, 256), rate])
+    ]
+    engine = NativeLiveEngine({'sampler': PersistentSampler(prepared, voices=1)}, rate)
+    live = np.empty((rate, 2))
+    for first, last, batch in blocks:
+        snapshot = engine.snapshot() if first == split else None
+        engine.advance_into({'sampler': batch}, [], first, last, live[first:last])
+        if snapshot is not None:
+            engine.restore(snapshot)
+            replay = np.empty_like(live[first:last])
+            engine.advance_into({'sampler': batch}, [], first, last, replay)
+            np.testing.assert_array_equal(replay, live[first:last])
+    soundfile.write(folder / 'native-live.wav', live, rate, subtype='FLOAT')
+    for backend in ('native', 'numpy'):
+        sampler = OfflineSampler(prepared, backend)
+        audio = np.concatenate(
+            [
+                sampler.advance(batch, first, last, callback_end=last)
+                for first, last, batch in blocks
+            ]
+        )
+        np.testing.assert_allclose(audio, live, rtol=0, atol=harness.FLOAT_ERROR)
+        soundfile.write(folder / f'{backend}.wav', audio, rate, subtype='FLOAT')
+    for rendered in (pinned, live * harness.MASTER_GAIN):
+        for first, last, shift in ((4096, 14336, 0), (24576, 46080, 200)):
+            window = rendered[first:last]
+            cents = np.array([0, -100, 100]) + shift
+            frequencies = 440 * 2 ** (cents / 1200)
+            angles = 2 * np.pi * np.arange(len(window))[:, None] * frequencies / rate
+            basis = np.concatenate((np.sin(angles), np.cos(angles)), axis=1)
+            coeff, _, _, _ = np.linalg.lstsq(basis, window, rcond=None)
+            levels = np.hypot(coeff[:3], coeff[3:])
+            assert np.max(levels) > 0.02
+            np.testing.assert_allclose(window, basis @ coeff, rtol=0, atol=0.005)
+            np.testing.assert_allclose(
+                levels / np.max(levels, axis=0),
+                [[0, 1], [0.5, 0.5], [1, 0]],
+                rtol=0,
+                atol=0.005,
+            )
 
 
 def test_pinned_generated_saw_drops_its_fourth_harmonic_at_one_table_boundary(
