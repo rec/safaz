@@ -5,6 +5,8 @@ import harness
 import numpy as np
 import pytest
 import soundfile
+from enge import effects
+from ufor import audio_effects
 
 
 def test_fverb_separates_dry_input_and_wet_controls(
@@ -109,8 +111,118 @@ def test_fverb_clamps_long_predelays_to_the_same_buffer_length(
         assert len(audio) == 2 * rate
         soundfile.write(raw.with_suffix('.wav'), audio, rate, subtype='FLOAT')
         rendered[seconds] = audio
+        prepared = _prepared_plate(
+            audio_effects.PlateReverb(
+                name='room', predelay_seconds=seconds, dry_gain=0, wet_gain=0.6
+            ),
+            len(excitation),
+        )
+        portable = effects.OfflineEffects(prepared, 'native').advance(
+            {'main': excitation.astype(np.float64)}, [], 0, len(excitation)
+        )
+        soundfile.write(
+            folder / f'enge-predelay-{seconds}.wav', portable, rate, subtype='FLOAT'
+        )
+        np.testing.assert_allclose(portable, audio, rtol=0, atol=harness.FLOAT_ERROR)
     np.testing.assert_array_equal(rendered[10], rendered[2])
     first = np.flatnonzero(np.max(np.abs(rendered[1]), axis=1) > harness.FLOAT_ERROR)
     capped = np.flatnonzero(np.max(np.abs(rendered[2]), axis=1) > harness.FLOAT_ERROR)
     # Float smoothing followed by truncation leaves the one-second tap at 47,999.
     assert capped[0] - first[0] == 65536 - (rate - 1)
+
+
+@pytest.mark.parametrize(
+    ('profile', 'depth', 'frequency', 'decay', 'density', 'predelay'),
+    [
+        ('large_room', 0.0005, 0.6, 0.40625, 0.8, 0.02),
+        ('mid_room', 0.0005, 1.25, 0.3125, 0.5, 0.0075),
+        ('small_room', 0.0005, 1.5, 0.03125, 0.2, 0.1),
+        ('large_hall', 0.0015, 0.275, 0.5625, 0.8, 0),
+        ('mid_hall', 0.0015, 0.5, 0.46875, 0.5, 0.025),
+        ('small_hall', 0.0015, 0.65, 0.3125, 0.2, 0.015),
+        ('chamber', 0.0015, 0.85, 0.59375, 0.8, 0.0125),
+    ],
+)
+def test_fverb_tank_matches_pinned_render_from_identical_stereo_input(
+    profile: str,
+    depth: float,
+    frequency: float,
+    decay: float,
+    density: float,
+    predelay: float,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-effect-probe')
+    if not probe:
+        pytest.skip('Identical-input Fverb requires the pinned sfizz effect probe')
+    source, _, _, output = reference_paths
+    harness.verify_source(source)
+    folder = output / f'fverb-tank-{profile}'
+    folder.mkdir()
+    rate = harness.RATE
+    signal = np.zeros((rate, 2), dtype=np.float32)
+    clock = np.arange(240) / rate
+    signal[256:496, 0] = 0.35 * np.sin(2 * np.pi * 710 * clock)
+    signal[6179:6419, 1] = -0.3 * np.cos(2 * np.pi * 2300 * clock)
+    input_path = folder / 'source.f32'
+    signal.tofile(input_path)
+    raw = folder / 'sfizz.f32'
+    subprocess.run(
+        [
+            probe,
+            str(input_path),
+            str(raw),
+            'type=fverb',
+            f'reverb_type={profile}',
+            'reverb_size=25',
+            f'reverb_predelay={predelay}',
+            'reverb_tone=87.5',
+            'reverb_damp=25',
+            'reverb_input=92.5',
+            'reverb_dry=37.5',
+            'reverb_wet=50',
+        ],
+        check=True,
+        timeout=120,
+    )
+    expected = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+    cutoff = 440 * 2 ** ((21 + 87.5 * 1.08 - 69) / 12)
+    prepared = _prepared_plate(
+        audio_effects.PlateReverb(
+            name='room',
+            input_gain=0.925,
+            dry_gain=0.375,
+            wet_gain=0.3,
+            tone_hz=cutoff,
+            damping_hz=cutoff,
+            predelay_seconds=predelay,
+            tail_density=density,
+            decay=decay,
+            modulation_hz=frequency,
+            modulation_seconds=depth,
+        ),
+        rate,
+    )
+    soundfile.write(folder / 'source.wav', signal, rate, subtype='FLOAT')
+    soundfile.write(raw.with_suffix('.wav'), expected, rate, subtype='FLOAT')
+    for backend in ('numpy', 'native'):
+        rendered = effects.OfflineEffects(prepared, backend).advance(
+            {'main': signal.astype(np.float64)}, [], 0, rate
+        )
+        soundfile.write(folder / f'enge-{backend}.wav', rendered, rate, subtype='FLOAT')
+        np.testing.assert_allclose(rendered, expected, rtol=0, atol=harness.FLOAT_ERROR)
+
+
+def _prepared_plate(
+    processor: audio_effects.PlateReverb, frames: int
+) -> effects.PreparedEffects:
+    graph = effects.serial_graph(
+        audio_effects.AttachmentScope.master,
+        audio_effects.GraphInput(
+            name='main', channels=['left', 'right'], source=audio_effects.MainStream()
+        ),
+        [processor],
+        frames,
+    )
+    return effects.prepare(graph, harness.RATE)

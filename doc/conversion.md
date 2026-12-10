@@ -268,6 +268,13 @@ applies only to the first effect on a bus, including any routing-only
 declaration in the stage count. Later distortion stages use full processed
 output. Export writes that effective blend and diagnoses a partial portable
 blend on a later stage. Controller opcodes retain diagnostics.
+Static `type=fverb` maps the seven room, hall, and chamber presets to the
+stereo plate reverb. The SFZ defaults are the large hall preset, zero dry,
+wet, input, size, predelay and damping controls, and a tone of 100.
+The predelay accepts 0 through 10 seconds. Playback caps the integer tap
+at 65,536 frames. The other numeric controls use percentages from 0
+through 100. Export requires a portable plate with the density, modulation
+and decay range of a preset. Controller opcodes retain diagnostics.
 Static `type=strings` accepts whole `strings_number` values from 0
 through 88 and `strings_wet` percentages from 0 through 100. The
 defaults are 88 strings and zero wet return. The bank receives the

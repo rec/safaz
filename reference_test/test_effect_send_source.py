@@ -312,6 +312,21 @@ def test_static_effect_width_uses_pinned_crossmix(
         pytest.param('type=limiter', 'fx1', False, id='limiter-driven-fx'),
         pytest.param('type=limiter', 'main', False, id='limiter-driven-main'),
         pytest.param('type=gate', 'fx1', False, id='gate-defaults'),
+        pytest.param('type=fverb', 'fx1', False, id='fverb-defaults'),
+        pytest.param(
+            'type=fverb reverb_input=100 reverb_dry=37.5 reverb_wet=75 '
+            'reverb_predelay=0.1 reverb_type=mid_hall reverb_size=62.5',
+            'main',
+            False,
+            id='fverb-predelay',
+        ),
+        pytest.param(
+            'type=fverb reverb_input=85 reverb_wet=100 reverb_type=small_room '
+            'reverb_tone=92.5 reverb_damp=31.25',
+            'fx1',
+            False,
+            id='fverb-room',
+        ),
         pytest.param('type=disto', 'main', False, id='disto-first-defaults'),
         pytest.param('type=disto', 'fx1', False, id='disto-later-defaults'),
         pytest.param(
@@ -429,8 +444,16 @@ def test_static_effect_preserves_stereo_response(
     compressor = stage.startswith('type=comp')
     strings = stage.startswith('type=strings')
     distortion = stage.startswith('type=disto')
+    reverb = stage.startswith('type=fverb')
     dynamics = limiter or gate or compressor
-    clocked = lofi or dynamics or strings or distortion or stage.startswith('type=apan')
+    clocked = (
+        lofi
+        or dynamics
+        or strings
+        or distortion
+        or reverb
+        or stage.startswith('type=apan')
+    )
     if clocked:
         # An excitation confined to the onset block keeps the pinned
         # stream's held boundary frame out of the processor comparison.
@@ -530,14 +553,20 @@ def test_static_effect_preserves_stereo_response(
         comparison=(
             -256 if distortion else 0,
             12288
-            if strings
+            if strings or reverb
             else 8192
             if lofi or dynamics or distortion
             else 32000
             if step_response
             else 256,
         ),
-        replay_offset=384 if lofi or strings or distortion else 128 if dynamics else 16,
+        replay_offset=6144
+        if reverb
+        else 384
+        if lofi or strings or distortion
+        else 128
+        if dynamics
+        else 16,
         # The four-stage cascade's measured end-to-end peak is 3.94e-6.
         tolerance=5e-6 if 'disto_stages=4' in stage else harness.FLOAT_ERROR,
     )
@@ -694,7 +723,7 @@ def _compare_renderers(
     live = np.empty(reference.shape, dtype=np.float64)
     boundaries = list(range(0, harness.RATE, block_size)) + [harness.RATE]
     split = onsets[0] + replay_offset if replay_offset is not None else None
-    if split is not None:
+    if split is not None and split not in boundaries:
         boundaries.append(split)
         boundaries.sort()
     for first, last in pairwise(boundaries):

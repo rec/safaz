@@ -16,6 +16,7 @@ from ufor.audio_effects import (
     OversampledCompressor,
     OversampledGate,
     PeakFollowerLimiter,
+    PlateReverb,
     ProcessorSource,
     Rectifier,
     SympatheticStrings,
@@ -332,7 +333,7 @@ def test_static_width_effect_rejects_noncanonical_channel_matrix() -> None:
 @pytest.mark.parametrize(
     'effect',
     [
-        '<effect> bus=fx1 type=fverb fx1tomain=50',
+        '<effect> bus=fx1 type=fverb reverb_input_oncc1=2 fx1tomain=50',
         '<effect> bus=fx1 type=gain gain_oncc1=6 fx1tomain=50',
         '<effect> bus=fx1 type=width width_oncc1=30 fx1tomain=50',
         '<effect> bus=fx1 type=width width=101 fx1tomain=50',
@@ -365,8 +366,10 @@ def test_static_width_effect_rejects_noncanonical_channel_matrix() -> None:
         '<effect> bus=fx1 type=disto disto_depth_oncc1=2 fx1tomain=50',
         '<effect> bus=fx1 type=gain apan_depth=30 fx1tomain=50',
         '<effect> bus=fx1 fx1tomain=101',
-        '<effect> bus=fx1 fx1tomain=50\n<effect> bus=main type=fverb',
-        '<effect> bus=fx1 type=gain gain=6 fx1tomain=50\n<effect> bus=fx1 type=fverb',
+        '<effect> bus=fx1 fx1tomain=50\n'
+        '<effect> bus=main type=fverb reverb_type=unknown',
+        '<effect> bus=fx1 type=gain gain=6 fx1tomain=50\n'
+        '<effect> bus=fx1 type=fverb reverb_predelay=11',
         '<effect> bus=fx1 fx1tomain=50 fx1tofx2=100',
         '<effect> bus=fx257 fx257tomain=50',
     ],
@@ -659,6 +662,43 @@ def test_export_rejects_partial_distortion_blend_after_another_stage() -> None:
         d.location == InstrumentLocation(path='body.effect_buses[0]')
         for d in written.unimplemented
     )
+
+
+@pytest.mark.parametrize(
+    ('profile', 'max_decay'),
+    [
+        ('large_room', 0.65),
+        ('mid_room', 0.5),
+        ('small_room', 0.05),
+        ('large_hall', 0.9),
+        ('mid_hall', 0.75),
+        ('small_hall', 0.5),
+        ('chamber', 0.95),
+    ],
+)
+def test_fverb_profiles_round_trip_their_effective_settings(
+    profile: str, max_decay: float
+) -> None:
+    imported = compile_effects(
+        f'<effect> bus=fx1 type=fverb reverb_type={profile} reverb_input=92.5 '
+        'reverb_dry=37.5 reverb_wet=50 reverb_size=25 reverb_predelay=0.1 '
+        'reverb_tone=87.5 reverb_damp=25 fx1tomain=70\n'
+        '<region> sample=source.wav effect1=50'
+    )
+    assert imported.complete and (score := imported.instrument) is not None
+    (processor,) = score.body.effect_buses[0].graph.processors
+    assert isinstance(processor, PlateReverb)
+    assert processor.decay == max_decay * 0.625
+    assert processor.input_gain == 0.925
+    assert processor.wet_gain == 0.3
+    assert processor.damping_hz == processor.tone_hz
+    written = exporter.write(
+        score, output_response=PROFILE, effect_routing=imported.effect_routing
+    )
+    assert written.complete
+    restored = compile_effects(written.contents)
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.effect_buses == score.body.effect_buses
 
 
 def test_static_limiter_round_trips_the_peak_follower() -> None:

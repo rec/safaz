@@ -1,7 +1,7 @@
 """Convert the bounded sfizz static effect-bus routing profile."""
 
 import re
-from math import cos, isclose, log10, pi
+from math import cos, isclose, log2, log10, pi
 from struct import pack, unpack
 
 from ufor import audio_effects
@@ -390,6 +390,10 @@ def _effect_processor(
     values: dict[str, str], rate: float, *, first: bool
 ) -> audio_effects.Processor | None:
     kind = values.get('type')
+    if kind == 'fverb':
+        return _plate_reverb(values)
+    if values.keys() & _REVERB_FIELDS:
+        return None
     if kind == 'disto':
         return _hysteresis_distortion(values, first=first)
     if values.keys() & _DISTORTION_FIELDS:
@@ -514,6 +518,52 @@ def _effect_processor(
         if gain_db is not None:
             return audio_effects.Gain(name='gain', gain_db=gain_db)
     return None
+
+
+def _plate_reverb(values: dict[str, str]) -> audio_effects.PlateReverb | None:
+    if values.keys() & (_PROCESSOR_FIELDS - {'type', *_REVERB_FIELDS}):
+        return None
+    profile = _REVERB_PROFILES.get(values.get('reverb_type', 'large_hall').lower())
+    dry = _bounded(values.get('reverb_dry', '0'), 0, 100)
+    wet = _bounded(values.get('reverb_wet', '0'), 0, 100)
+    drive = _bounded(values.get('reverb_input', '0'), 0, 100)
+    size = _bounded(values.get('reverb_size', '0'), 0, 100)
+    predelay = _bounded(values.get('reverb_predelay', '0'), 0, 10)
+    tone = _bounded(values.get('reverb_tone', '100'), 0, 100)
+    damp = _bounded(values.get('reverb_damp', '0'), 0, 100)
+    if (
+        profile is None
+        or dry is None
+        or wet is None
+        or drive is None
+        or size is None
+        or predelay is None
+        or tone is None
+        or damp is None
+    ):
+        return None
+    density, maximum_decay, modulation_hz, modulation_seconds = profile
+    return audio_effects.PlateReverb(
+        name='fverb',
+        input_gain=drive / 100,
+        dry_gain=dry / 100,
+        wet_gain=0.6 * wet / 100,
+        decay=maximum_decay * (0.5 + size / 200),
+        predelay_seconds=predelay,
+        tone_hz=_plate_cutoff(tone),
+        damping_hz=_plate_cutoff(100 - damp / 2),
+        tail_density=density,
+        modulation_hz=modulation_hz,
+        modulation_seconds=modulation_seconds,
+    )
+
+
+def _plate_cutoff(control: float) -> float:
+    return 440 * 2 ** ((21 + control * 1.08 - 69) / 12)
+
+
+def _plate_frequency_control(hertz: float) -> float:
+    return (12 * log2(hertz / 440) + 48) / 1.08
 
 
 def _hysteresis_distortion(
@@ -762,9 +812,52 @@ def _effect_opcodes(
     return stages
 
 
+def _plate_opcodes(processor: audio_effects.PlateReverb) -> list[str] | None:
+    if processor.mix != 1 or processor.wet_gain > 0.6:
+        return None
+    geometry = (
+        processor.tail_density,
+        processor.modulation_hz,
+        processor.modulation_seconds,
+    )
+    profile = next(
+        (
+            (n, d)
+            for n, (g, d, f, t) in _REVERB_PROFILES.items()
+            if geometry == (g, f, t)
+        ),
+        None,
+    )
+    if profile is None:
+        return None
+    name, decay = profile
+    controls = {
+        'reverb_size': round(200 * (processor.decay / decay - 0.5), 12),
+        'reverb_tone': round(_plate_frequency_control(processor.tone_hz), 12),
+        'reverb_damp': round(
+            2 * (100 - _plate_frequency_control(processor.damping_hz)), 12
+        ),
+    }
+    if any(not 0 <= v <= 100 for v in controls.values()):
+        return None
+    controls.update(
+        reverb_predelay=processor.predelay_seconds,
+        reverb_input=processor.input_gain * 100,
+        reverb_dry=processor.dry_gain * 100,
+        reverb_wet=processor.wet_gain / 0.6 * 100,
+    )
+    return [
+        'type=fverb',
+        f'reverb_type={name}',
+        *(f'{k}={v!r}' for k, v in controls.items()),
+    ]
+
+
 def _stage_opcodes(
     processor: audio_effects.Processor, rate: float, *, first: bool
 ) -> list[str] | None:
+    if isinstance(processor, audio_effects.PlateReverb):
+        return _plate_opcodes(processor)
     if isinstance(processor, audio_effects.HysteresisDistortion):
         if not first and processor.mix != 1:
             return None
@@ -1024,6 +1117,25 @@ _COMPRESSOR_FIELDS = {
     'comp_stlink',
 }
 _STRINGS_FIELDS = {'strings_number', 'strings_wet'}
+_REVERB_FIELDS = {
+    'reverb_type',
+    'reverb_dry',
+    'reverb_wet',
+    'reverb_input',
+    'reverb_size',
+    'reverb_predelay',
+    'reverb_tone',
+    'reverb_damp',
+}
+_REVERB_PROFILES = {
+    'large_room': (0.8, 0.65, 0.6, 0.0005),
+    'mid_room': (0.5, 0.5, 1.25, 0.0005),
+    'small_room': (0.2, 0.05, 1.5, 0.0005),
+    'large_hall': (0.8, 0.9, 0.275, 0.0015),
+    'mid_hall': (0.5, 0.75, 0.5, 0.0015),
+    'small_hall': (0.2, 0.5, 0.65, 0.0015),
+    'chamber': (0.8, 0.95, 0.85, 0.0015),
+}
 _DISTORTION_FIELDS = {
     'disto_stages',
     'disto_dry',
@@ -1052,6 +1164,7 @@ _PROCESSOR_FIELDS = {
     *_COMPRESSOR_FIELDS,
     *_STRINGS_FIELDS,
     *_DISTORTION_FIELDS,
+    *_REVERB_FIELDS,
     *_AUTO_PAN_FIELDS,
 }
 _SECTION_FIELDS = {'output', 'bus', 'directtomain', *_PROCESSOR_FIELDS}

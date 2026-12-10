@@ -543,10 +543,10 @@ def support_table() -> str:
         'buses `fx1` through `fx256` per pair with ordered static `type=gain`, '
         '`type=width`, two-pole `type=filter`, peaking or shelving `type=eq`, '
         '`type=rectify`, `type=lofi`, `type=apan`, `type=limiter` and unlinked '
-        '`type=gate` and `type=comp` stages. It also supports static `type=disto` '
-        'and `type=strings` stages. Strings accept fixed `strings_number` and '
-        '`strings_wet`. Buses accept inherited `effectN` sends and independent '
-        '`directtomain`, `fxNtomain` and `fxNtomix` gains.',
+        '`type=gate` and `type=comp` stages. It also supports static `type=disto`, '
+        '`type=fverb`, and `type=strings` stages. Strings accept fixed '
+        '`strings_number` and `strings_wet`. Buses accept inherited `effectN` sends '
+        'and independent `directtomain`, `fxNtomain` and `fxNtomix` gains.',
         '',
         '`variation_response="portable_seeded"` accepts bounded random gain, '
         'pitch, offset and delay in ordinary note-on regions. It preserves '
