@@ -35,7 +35,7 @@ override-dependencies = [
 
 [tool.uv.sources]
 reccy = { git = "https://github.com/rec/reccy.git", rev = "a140875bafe35354530853ff473e2e22ac203719" }
-enge = { git = "ssh://git@github.com/rec/enge.git", rev = "d519a79c937978b0c1d73d1758b888a573826dd2" }
+enge = { git = "ssh://git@github.com/rec/enge.git", rev = "450ccc4c808bf787a1ca539ae0d6777dec45b2e7" }
 ufor = { git = "ssh://git@github.com/rec/ufor.git", rev = "c3a24c1af9b187a69d093e6f7ecc31363504b63a" }
 envelfo = { git = "ssh://git@github.com/rec/envelfo.git", rev = "1395d15a27a04d339767ed3eefd2ff3719f354a1" }
 
