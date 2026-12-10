@@ -384,6 +384,10 @@ def _effect_processor(
     values: dict[str, str], rate: float
 ) -> audio_effects.Processor | None:
     kind = values.get('type')
+    if kind == 'strings':
+        return _sympathetic_strings(values, rate)
+    if values.keys() & _STRINGS_FIELDS:
+        return None
     if kind == 'comp':
         return _oversampled_compressor(values)
     if values.keys() & _COMPRESSOR_FIELDS:
@@ -500,6 +504,25 @@ def _effect_processor(
         if gain_db is not None:
             return audio_effects.Gain(name='gain', gain_db=gain_db)
     return None
+
+
+def _sympathetic_strings(
+    values: dict[str, str], rate: float
+) -> audio_effects.SympatheticStrings | None:
+    if values.keys() & (_PROCESSOR_FIELDS - {'type', *_STRINGS_FIELDS}):
+        return None
+    count = _bounded(values.get('strings_number', '88'), 0, 88)
+    wet = _bounded(values.get('strings_wet', '0'), 0, 100)
+    if count is None or count != int(count) or wet is None:
+        return None
+    processor = audio_effects.SympatheticStrings(
+        name='strings', count=int(count), wet=_float32(wet) / 100
+    )
+    try:
+        processor.validate_rate(rate)
+    except ValueError:
+        return None
+    return processor
 
 
 def _oversampled_compressor(
@@ -701,6 +724,21 @@ def _effect_opcodes(
 
 
 def _stage_opcodes(processor: audio_effects.Processor, rate: float) -> list[str] | None:
+    if isinstance(processor, audio_effects.SympatheticStrings):
+        percent = processor.wet * 100
+        if processor.mix != 1 or _float32(_float32(percent) / 100) != _float32(
+            processor.wet
+        ):
+            return None
+        try:
+            processor.validate_rate(rate)
+        except ValueError:
+            return None
+        return [
+            'type=strings',
+            f'strings_number={processor.count}',
+            f'strings_wet={percent!r}',
+        ]
     if isinstance(processor, audio_effects.OversampledCompressor):
         if processor.mix != 1:
             return None
@@ -933,6 +971,7 @@ _COMPRESSOR_FIELDS = {
     'comp_gain',
     'comp_stlink',
 }
+_STRINGS_FIELDS = {'strings_number', 'strings_wet'}
 _AUTO_PAN_FIELDS = {
     'apan_waveform',
     'apan_freq',
@@ -952,6 +991,7 @@ _PROCESSOR_FIELDS = {
     *_LOFI_FIELDS,
     *_GATE_FIELDS,
     *_COMPRESSOR_FIELDS,
+    *_STRINGS_FIELDS,
     *_AUTO_PAN_FIELDS,
 }
 _SECTION_FIELDS = {'output', 'bus', 'directtomain', *_PROCESSOR_FIELDS}

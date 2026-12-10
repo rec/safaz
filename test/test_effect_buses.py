@@ -17,6 +17,7 @@ from ufor.audio_effects import (
     PeakFollowerLimiter,
     ProcessorSource,
     Rectifier,
+    SympatheticStrings,
 )
 from ufor.samples.instrument import GeneratedSampleSlot, SampleSlot
 from ufor.samples.metadata import AudioMetadata
@@ -356,6 +357,9 @@ def test_static_width_effect_rejects_noncanonical_channel_matrix() -> None:
         '<effect> bus=fx1 type=comp comp_stlink=1 fx1tomain=50',
         '<effect> bus=fx1 type=comp comp_gain_oncc1=2 fx1tomain=50',
         '<effect> bus=fx1 type=comp comp_ratio=0.5 fx1tomain=50',
+        '<effect> bus=fx1 type=strings strings_wet_oncc1=2 fx1tomain=50',
+        '<effect> bus=fx1 type=strings strings_number=89 fx1tomain=50',
+        '<effect> bus=fx1 type=strings strings_number=1.5 fx1tomain=50',
         '<effect> bus=fx1 type=gain apan_depth=30 fx1tomain=50',
         '<effect> bus=fx1 fx1tomain=101',
         '<effect> bus=fx1 fx1tomain=50\n<effect> bus=main type=fverb',
@@ -557,6 +561,32 @@ def test_static_compressor_preserves_input_gain_and_dynamics() -> None:
             ratio=7.25,
             input_gain_db=6.125,
         )
+    ]
+    written = exporter.write(score, output_response=PROFILE)
+    assert written.complete
+    restored = compile_effects(written.contents)
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.effect_buses == score.body.effect_buses
+
+
+@pytest.mark.parametrize(
+    ('settings', 'count', 'wet'),
+    [
+        ('', 88, 0),
+        ('strings_number=0 strings_wet=100', 0, 1),
+        ('strings_number=2 strings_wet=85.25', 2, 0.8525),
+    ],
+)
+def test_static_strings_preserve_bank_size_and_return(
+    settings: str, count: int, wet: float
+) -> None:
+    imported = compile_effects(
+        f'<effect> bus=fx1 type=strings {settings} fx1tomain=70\n'
+        '<region> sample=source.wav effect1=50'
+    )
+    assert imported.complete and (score := imported.instrument) is not None
+    assert score.body.effect_buses[0].graph.processors == [
+        SympatheticStrings(name='strings', count=count, wet=wet)
     ]
     written = exporter.write(score, output_response=PROFILE)
     assert written.complete

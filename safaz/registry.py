@@ -543,7 +543,8 @@ def support_table() -> str:
         'buses `fx1` through `fx256` per pair with ordered static `type=gain`, '
         '`type=width`, two-pole `type=filter`, peaking or shelving `type=eq`, '
         '`type=rectify`, `type=lofi`, `type=apan`, `type=limiter` and unlinked '
-        '`type=gate` and `type=comp` stages, '
+        '`type=gate` and `type=comp` stages. It also supports `type=strings` '
+        'with fixed `strings_number` and `strings_wet`, '
         'inherited `effectN` sends, and independent `directtomain`, '
         '`fxNtomain` and `fxNtomix` gains.',
         '',

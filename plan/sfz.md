@@ -42,7 +42,7 @@ additional converter or playback support.
 | Area | Ownership and acceptance boundary |
 | --- | --- |
 | Beat-synchronized controls | Pinned sfizz gives staggered notes a common host phase with positive `lfoN_beats` through a tempo change. With transport stopped, each voice advances its own `lfoN_freq` phase. Playback suspends that phase and the next stop resumes it. At a block-aligned seek, playing voices use the new host phase immediately. Stopped voices keep their fallback phase until playback resumes at the new position. `lfo_beat_response="portable_transport"` imports and exports fixed numbered pitch, volume, pan, stereo width, output position, cutoff, resonance and EQ periods on untimed deterministic waves 0 through 7. Both enge offline backends and the live sampler accept a predeclared `TempoMap`. The pitch, volume and pan fixture verifies play, stop, seeks, irregular partitions, and snapshot replay on all three. The pinned two-filter fixture matches static cutoff and resonance for held triangle and pulse. Both offline backends and native live match the moving filter equations for those waves. The held EQ fixture verifies frequency, gain and bandwidth for both waves. Moving EQ checks fixed-tempo portable playback against the equivalent pinned Hz oscillator, with pulse comparisons restricted to settled EQ windows. Native live matches the portable EQ render and replays its snapshot exactly. Unscheduled host changes, modulated periods, random and composite waves, additional destinations, and sample synchronization remain open. |
-| Buses, sends and effects | `output_response="stereo_pairs"` maps dry output numbers to configured stereo pairs and supports static pan, width and position within a pair. Pinned sfizz folds the tested pairs in a stereo client. The portable profile reports a missing pair at the authored opcode. Mono regions support live pan. Stereo regions support independent input balance, width and output position driven by CCs, numbered LFOs and fixed linear envelopes on the selected pair. Pinned fixtures verify the selected pair, and enge verifies the portable ramp and snapshot replay offline and in native live playback. Pinned identity and gain fixtures verify isolated pairs and independent direct and return gains offline and in native live playback. Two overlapping voices contribute their post-pan sends to one bus, where a dB gain stage scales the sum before both returns. `output_response="sfizz_static_buses"` imports and exports the Main chain and parallel FX1 through FX256 buses per stereo pair, with independent return gains. Each bus supports an ordered chain of static gain, width, two-pole filter, EQ, rectifier, LoFi, auto-pan, peak follower limiter, and independent gate and compressor stages, verified in pinned sfizz, both enge offline engines, and native live. enge verifies shared state and tap-delay tails through offline and native live snapshots. Other SFZ processors, routing between buses, dynamic controls, and native live post-effect taps remain open. |
+| Buses, sends and effects | `output_response="stereo_pairs"` maps dry output numbers to configured stereo pairs and supports static pan, width and position within a pair. Pinned sfizz folds the tested pairs in a stereo client. The portable profile reports a missing pair at the authored opcode. Mono regions support live pan. Stereo regions support independent input balance, width and output position driven by CCs, numbered LFOs and fixed linear envelopes on the selected pair. Pinned fixtures verify the selected pair, and enge verifies the portable ramp and snapshot replay offline and in native live playback. Pinned identity and gain fixtures verify isolated pairs and independent direct and return gains offline and in native live playback. Two overlapping voices contribute their post-pan sends to one bus, where a dB gain stage scales the sum before both returns. `output_response="sfizz_static_buses"` imports and exports the Main chain and parallel FX1 through FX256 buses per stereo pair, with independent return gains. Each bus supports an ordered chain of static gain, width, two-pole filter, EQ, rectifier, LoFi, auto-pan, peak follower limiter, independent gate and compressor, and sympathetic strings stages, verified in pinned sfizz, both enge offline engines, and native live. enge verifies shared state and tap-delay tails through offline and native live snapshots. Other SFZ processors, routing between buses, dynamic controls, and native live post-effect taps remain open. |
 | Generated sources and waveguides | `generated_source_response="sfizz_fixed_phase"` imports and exports fixed-phase sine and silence as mono slots, including mixed file and generated scores. Both enge offline backends and native live verify pitch, phase across snapshot restore, ordinary release, and a silence-triggered choke. enge also verifies generated post-pan effect sends. Pinned sfizz renders the qualified re-export identically. Other waveform families, unison and waveguides remain open. |
 | Vendor directives and opcodes | Quoted local includes resolve against the main SFZ directory. The `sfizz_inline` profile qualifies one-word definitions, directives after a space or tab following an opcode, and chained directives on one line. Definitions apply in token order through nested includes. A hash attached to an opcode value stays in the value. Include paths, sample values and compound opcode names use the shortest defined macro prefix. Additional vendor directives and opcodes still need compatibility coverage. |
 | Player-dependent sample units | The `sfizz_stream` reverse profile reflects offsets and explicit loop coordinates, ignores embedded reverse loops, and matches pinned sfizz onsets and settled values across frame-zero loops at 24 and 48 kHz source rates. The `portable_onset` sample-window profile imports and exports `offset_ccN` and `end_ccN` for directional, unlooped note-on regions. Held CC changes apply only to later starts. An empty adjusted window applies its chokes without starting a voice. Directional indefinite continuous loops retain end-only CC depths and use the authored loop through release. Both enge offline backends and native live verify the retained loop through release. Captured bounds on directional loops preserve the complete authored loop. Transient sfizz empty-voice allocation and bounds that cut into the loop remain open. |
@@ -170,8 +170,8 @@ verifies independent gain and exact native live snapshot replay through
 release. Detector controller opcodes and scalar resampler timing remain
 open.
 
-The pinned effect factory also registers `type=disto`, `type=strings`,
-and `type=fverb`. Those processors remain open.
+The pinned effect factory also registers `type=disto` and `type=fverb`.
+Those processors remain open.
 In the pinned source, linked `gate` and `comp`
 use the right channel's second oversampled value throughout each
 callback when constructing the detector signal. The stereo-link fixture
@@ -187,8 +187,14 @@ added equally to both dry channels. Opposed stereo inputs leave less than
 1% of the return measured with in-phase inputs. Increasing
 `strings_number` from one to two changes the response to a tone tuned
 to the second string. The wet tail is still measurable after frame
-14,000, over 0.19 seconds after the excitation ends. A compatible
-processor needs the narrow excitation filters and resonator states.
+14,000, over 0.19 seconds after the excitation ends. The static-bus
+profile imports and exports counts from zero through 88 and a fixed
+`strings_wet` percentage. Pinned 48 kHz renders verify omitted settings,
+an empty bank, two strings on an FX bus, and a full bank on Main. Both
+offline backends and native live match the qualified responses. enge
+verifies native live snapshot replay and carries the resonator states
+between the offline backends. Controller opcodes and qualification at
+other sample rates and on other sfizz builds remain open.
 [Pinned strings fixture](../reference_test/test_strings_effect_source.py)
 
 Pinned `type=disto` changes the wet control's effective behavior with
@@ -196,9 +202,11 @@ stage position. At 48 kHz, the first Main stage with `disto_wet=0`
 renders the dry input identically. After a unity gain stage, wet
 percentages of zero and 100 both render the processed response. The
 pinned implementation reuses its output buffer as input at later stages,
-so both sides of the blend read the processed signal. A compatible
-converter must preserve this chain-position behavior along with the
-eight-times oversampled distortion response.
+so both sides of the blend read the processed signal. The fixture also
+verifies a 37.5% first-stage blend, the default first-stage identity, a
+zero-drive startup transient on a later stage, and the difference
+between one and four internal distortion stages. Conversion and the
+eight-times oversampled response remain open.
 [Pinned distortion fixture](../reference_test/test_distortion_effect_source.py)
 
 The pinned `type=fverb` fixture at 48 kHz verifies silence with omitted

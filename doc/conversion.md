@@ -260,6 +260,12 @@ accepts -100 through 0 dB, `comp_ratio` accepts 1 through 50, and
 ratio defaults to one. The other four values default to zero. Export
 preserves these settings for the independent detector. Stereo linking
 and controller opcodes retain diagnostics.
+Static `type=strings` accepts whole `strings_number` values from 0
+through 88 and `strings_wet` percentages from 0 through 100. The
+defaults are 88 strings and zero wet return. The bank receives the
+stereo downmix and adds the same output to both dry channels. An active
+bank requires its highest excitation band below Nyquist.
+`strings_wet_onccN` retains diagnostics.
 Inherited `effectN` values send a percentage of each slot's post-pan signal
 to the numbered bus. The last inherited or local value wins for each index.
 The last `fxNtomain` and `fxNtomix` values for each index independently set

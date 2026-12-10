@@ -312,6 +312,22 @@ def test_static_effect_width_uses_pinned_crossmix(
         pytest.param('type=limiter', 'fx1', False, id='limiter-driven-fx'),
         pytest.param('type=limiter', 'main', False, id='limiter-driven-main'),
         pytest.param('type=gate', 'fx1', False, id='gate-defaults'),
+        pytest.param('type=strings', 'fx1', False, id='strings-defaults'),
+        pytest.param(
+            'type=strings strings_number=0 strings_wet=100',
+            'main',
+            False,
+            id='strings-empty-bank',
+        ),
+        pytest.param(
+            'type=strings strings_number=2 strings_wet=85.25',
+            'fx1',
+            False,
+            id='strings-two-notes',
+        ),
+        pytest.param(
+            'type=strings strings_wet=100', 'main', False, id='strings-full-bank'
+        ),
         pytest.param('type=comp', 'fx1', False, id='comp-defaults'),
         pytest.param(
             'type=comp comp_threshold=-26 comp_attack=0.00017 comp_release=0.0013 '
@@ -395,15 +411,19 @@ def test_static_effect_preserves_stereo_response(
     limiter = stage == 'type=limiter'
     gate = stage.startswith('type=gate')
     compressor = stage.startswith('type=comp')
+    strings = stage.startswith('type=strings')
     dynamics = limiter or gate or compressor
-    clocked = lofi or dynamics or stage.startswith('type=apan')
+    clocked = lofi or dynamics or strings or stage.startswith('type=apan')
     if clocked:
         # An excitation confined to the onset block keeps the pinned
         # stream's held boundary frame out of the processor comparison.
         time = np.arange(240) / harness.RATE
-        excitation[: len(time)] = 0.22 * np.cos(2 * pi * 749 * time) + 0.16 * np.sin(
-            2 * pi * 3200 * time
-        )
+        if strings:
+            excitation[: len(time)] = 0.31 * np.cos(2 * pi * 34.6478 * time)
+        else:
+            excitation[: len(time)] = 0.22 * np.cos(
+                2 * pi * 749 * time
+            ) + 0.16 * np.sin(2 * pi * 3200 * time)
     soundfile.write(folder / 'source.wav', excitation, harness.RATE, subtype='PCM_16')
     sfz = folder / 'instrument.sfz'
     end = harness.RATE - 1 if step_response else 4095
@@ -484,9 +504,15 @@ def test_static_effect_preserves_stereo_response(
         reference,
         comparison=(
             0,
-            8192 if lofi or dynamics else 32000 if step_response else 256,
+            12288
+            if strings
+            else 8192
+            if lofi or dynamics
+            else 32000
+            if step_response
+            else 256,
         ),
-        replay_offset=384 if lofi else 128 if dynamics else 16,
+        replay_offset=384 if lofi or strings else 128 if dynamics else 16,
     )
 
 
