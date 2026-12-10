@@ -1063,6 +1063,17 @@ before conversion to gain, for positive depths. Negative depths keep the
 unstepped curve. Export preserves the effective curve and smoothing with the
 MIDI binding.
 
+Select `amplitude_cc_response="sfizz_callback"` to apply callback timing to
+ordinary MIDI controllers 0 through 127 on direct amplitude. Each part uses
+the carried MIDI value, the authored curve, and the callback's controller
+events to build the gain trajectory. Positive depths support callback step
+interpolation, and negative depths stay continuous. Smoothing runs on the
+controller trajectory before the signed gain is applied. Export with the
+MIDI binding preserves the effective curve, step, and smoothing.
+Pinned sfizz can retarget a smoothed lane when a binary32 ramp leaves an
+endpoint residual at a callback boundary. The bipolar amplitude fixture
+bounds the resulting difference to one 2 ms smoothing interval.
+
 `pitch_stepccN` and `volume_stepccN` truncate the 128 held MIDI levels toward
 zero to a multiple of the step in cents or dB. As in pinned sfizz, the step
 applies only when the modulation depth is positive. The portable ramp

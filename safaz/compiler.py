@@ -224,7 +224,9 @@ def compile_instrument(
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     volume_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
-    amplitude_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    amplitude_cc_response: Literal[
+        'diagnose', 'portable_ramp', 'sfizz_callback'
+    ] = 'diagnose',
     pan_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     filter_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     filter_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
@@ -357,7 +359,7 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ pitch CC response: {pitch_cc_response}')
     if volume_cc_response not in ('diagnose', 'portable_ramp'):
         raise ValueError(f'Unknown SFZ volume CC response: {volume_cc_response}')
-    if amplitude_cc_response not in ('diagnose', 'portable_ramp'):
+    if amplitude_cc_response not in ('diagnose', 'portable_ramp', 'sfizz_callback'):
         raise ValueError(f'Unknown SFZ amplitude CC response: {amplitude_cc_response}')
     if pan_cc_response not in ('diagnose', 'portable_ramp'):
         raise ValueError(f'Unknown SFZ pan CC response: {pan_cc_response}')
@@ -449,7 +451,7 @@ def compile_instrument(
         if (m := CONTINUOUS_CC.fullmatch(d.opcode))
         and (m[2] in ('cc', 'oncc') or m[1] == 'amplitude')
         and int(m[3]) <= 127
-        and live_cc_responses[CONTINUOUS_CC_ALIASES.get(m[1], m[1])] == 'portable_ramp'
+        and live_cc_responses[CONTINUOUS_CC_ALIASES.get(m[1], m[1])] != 'diagnose'
     }
     sfizz_cc_numbers.update(
         m[3]
@@ -526,7 +528,7 @@ def compile_instrument(
     } | {n: v / 127 for n, v in controller_defaults.items()}
     custom_curves: dict[int, list[float] | None] = {}
     curve_indices: dict[int, ParsedOpcode] = {}
-    if 'portable_ramp' in live_cc_responses.values() or (
+    if any(r != 'diagnose' for r in live_cc_responses.values()) or (
         flex_envelope_response != 'diagnose'
         and any(
             (envelope := FLEX_ENVELOPE.fullmatch(d.opcode))
@@ -1444,7 +1446,9 @@ def _slot(
     sample_window_response: SampleWindowResponse,
     loop_point_response: LoopPointResponse,
     cc_crossfade_response: CcCrossfadeResponse,
-    live_cc_responses: dict[str, Literal['diagnose', 'portable_ramp']],
+    live_cc_responses: dict[
+        str, Literal['diagnose', 'portable_ramp', 'sfizz_callback']
+    ],
     filter_pressure_response: Literal['diagnose', 'portable_step'],
     direct_key_pressure_response: DirectKeyPressureResponse,
     custom_curves: dict[int, list[float] | None],
@@ -4201,7 +4205,7 @@ def _pitch_bend(
 def _continuous_cc(
     declarations: list[ParsedOpcode],
     midi_available: bool,
-    responses: dict[str, Literal['diagnose', 'portable_ramp']],
+    responses: dict[str, Literal['diagnose', 'portable_ramp', 'sfizz_callback']],
     custom_curves: dict[int, list[float] | None],
     filters: set[str],
     spatial_targets: dict[str, str],
@@ -4224,6 +4228,7 @@ def _continuous_cc(
         channel_pressure = direct_pressure and number == CHANNEL_PRESSURE_CC
         key_pressure = direct_pressure and number == POLYPHONIC_PRESSURE_CC
         callback_pressure = key_pressure and key_pressure_response == 'sfizz_callback'
+        callback_cc = 0 <= number <= 127 and responses[target] == 'sfizz_callback'
         ratio = CONTROLLER_RATIOS.get(target)
         amplitude = target == 'amplitude'
         spatial = target in STEREO_TARGETS
@@ -4310,18 +4315,22 @@ def _continuous_cc(
         curve_index = curve if curve <= 6 else 0
         levels = custom_curves.get(curve)
         callback = None
-        if callback_pressure:
+        if callback_pressure or callback_cc:
             try:
-                normalized = callback_pressure_step(depth, step)
+                normalized = callback_pressure_step(
+                    depth, step, percent=callback_cc and amplitude
+                )
             except OverflowError:
                 _add_unimplemented(
-                    unimplemented, declaration, 'Callback CC130 step exceeds binary32'
+                    unimplemented,
+                    declaration,
+                    f'Callback CC{number} step exceeds binary32',
                 )
                 continue
             callback = processing.CallbackControlResponse(
                 points=[p.amount for p in controller_points(1, curve_index, levels)],
                 step=normalized,
-                key_pressure_group=f'sfz-curve-{curve}',
+                key_pressure_group=f'sfz-curve-{curve}' if callback_pressure else None,
             )
             points = callback_pressure_points(
                 callback, depth, ratio, amplitude or spatial

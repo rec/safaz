@@ -4399,7 +4399,7 @@ def _continuous_cc_export(
             and direct_key_pressure_response
             != ('sfizz_callback' if callback is not None else 'portable_step')
         )
-        or (callback is not None and not key_pressure)
+        or (callback is not None and not (key_pressure or (amplitude and not pressure)))
         or (
             key_pressure
             and (slot.trigger != enums.TriggerKind.start or slot.control_trigger)
@@ -4444,6 +4444,7 @@ def _continuous_cc_export(
             percent,
             (low, high),
             milliseconds.numerator,
+            cc=number,
         )
     candidates = range(4) if len(route.points) == 2 else range(4, 7)
     if channel_pressure:
@@ -4551,7 +4552,12 @@ def _callback_cc_export(
     )
     if (
         depth is None
-        or (step := callback_pressure_authored_step(depth, response.step)) is None
+        or (
+            step := callback_pressure_authored_step(
+                depth, response.step, percent=cc < 128 and target == 'amplitude'
+            )
+        )
+        is None
     ):
         return None
     if cc == 129:

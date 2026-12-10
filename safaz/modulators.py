@@ -1503,36 +1503,45 @@ def controller_points(
     ]
 
 
-def callback_pressure_step(depth: float, step: float) -> float:
+def callback_pressure_step(
+    depth: float, step: float, *, percent: bool = False
+) -> float:
     if depth <= 0 or step == 0:
         return 0.0
-    depth = unpack('!f', pack('!f', depth))[0]
+    depth = _callback_step_input(depth, percent)
     if depth == 0:
         return 0.0
-    step = unpack('!f', pack('!f', step))[0]
+    step = _callback_step_input(step, percent)
     return float(unpack('!f', pack('!f', step / depth))[0])
 
 
-def callback_pressure_authored_step(depth: float, normalized: float) -> float | None:
+def callback_pressure_authored_step(
+    depth: float, normalized: float, *, percent: bool = False
+) -> float | None:
     if normalized == 0:
         return 0.0
     if depth <= 0:
         return None
-    depth = unpack('!f', pack('!f', depth))[0]
-    estimate = normalized * depth
+    scale = 100 if percent else 1
+    estimate = normalized * _callback_step_input(depth, percent) * scale
     if not 0 < estimate <= 3.4028234663852886e38:
         return None
     word = unpack('!I', pack('!f', estimate))[0]
-    for candidate in (word, word - 1, word + 1):
+    for candidate in (word, word - 1, word + 1, word - 2, word + 2):
         if 0 < candidate < 0x7F800000:
             step = float(unpack('!f', pack('!I', candidate))[0])
             try:
-                restored = callback_pressure_step(depth, step)
+                restored = callback_pressure_step(depth, step, percent=percent)
             except OverflowError:
                 continue
             if restored == normalized:
                 return step
     return None
+
+
+def _callback_step_input(value: float, percent: bool) -> float:
+    value = unpack('!f', pack('!f', value))[0]
+    return unpack('!f', pack('!f', value / 100))[0] if percent else value
 
 
 def callback_pressure_points(

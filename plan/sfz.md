@@ -542,8 +542,16 @@ without a terminal hold remain open.
   verifies polarity for plain, reversed and bipolar amplitude CCs, and
   leaves steps inactive at negative depth. Both offline backends and
   native live verify the signed waveform through a bipolar ramp, release
-  and snapshot replay. Additional destinations and sfizz's within-block
-  CC timing remain open.
+  and snapshot replay. Direct signed amplitude also round-trips ordinary
+  MIDI controls under `amplitude_cc_response="sfizz_callback"`. Pinned
+  256- and 257-frame renders cover negative depth, a stepped reverse curve,
+  and a smoothed bipolar curve, with control changes during release and
+  snapshot replay in all three enge renderers. The first 8,192 frames of
+  the re-export match pinned sfizz exactly. The enge comparison's maximum
+  error is `6 / 32768` sample units for the first 20 callbacks, except
+  for a 96-frame smoother retarget with error up to 0.0035 sample units.
+  Exact retargeting at a binary32 ramp endpoint and callback timing for
+  other direct CC destinations remain open.
   Live CCs also modulate both cutoffs and resonances through the filter
   bounds shared with tracking, envelopes, and LFOs. The reference fixtures
   check held filter values against pinned sfizz and verify portable ramp

@@ -35,7 +35,7 @@ Pitch bend requires an explicit MIDI binding and `pitch_bend_response="sfizz_sym
 Export with the MIDI binding preserves the verified bend curve.
 `pitch_cc_response="portable_ramp"` accepts `pitch_onccN` with the shared MIDI binding, predefined curves 0–6, and integer smoothing times in milliseconds. It also resolves sparse `<curve>` tables for pitch CCs. Positive depths support CC steps through a held-value lookup table.
 `volume_cc_response="portable_ramp"` maps `volume_onccN` to dB gain with the same curves and portable controller ramp.
-`amplitude_cc_response="portable_ramp"` maps sfizz linear amplitude CCs with nonnegative gains, including explicit zero depth.
+`amplitude_cc_response="portable_ramp"` maps sfizz linear amplitude CCs with signed gains, including explicit zero depth. `amplitude_cc_response="sfizz_callback"` uses block interpolation for ordinary MIDI CCs and preserves controller steps and smoothing.
 `pan_cc_response="portable_ramp"` maps pan CCs to mono pan or stereo input balance. Stereo width and output position CCs use independent stages. Each stage saturates its summed value at the endpoints.
 `pan_lfo_response="sfizz_waveforms"` maps numbered LFOs to those same stages. Fixed linear envelopes can also drive each stage. The generators can share a waveform or envelope across destinations.
 `filter_cc_response="portable_ramp"` maps live CCs to cutoff and Q on both supported filters, subject to the combined modulation bounds.

@@ -27,7 +27,7 @@ def compile_modulation(
     document: bool = False,
     pitch_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     volume_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
-    amplitude_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    amplitude_cc: Literal['diagnose', 'portable_ramp', 'sfizz_callback'] = 'diagnose',
     pan_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
     direct_key_pressure: DirectKeyPressureResponse = 'diagnose',
     pan_lfo: Literal['diagnose', 'sfizz_waveforms', 'portable_seeded'] = 'diagnose',
@@ -537,6 +537,38 @@ def test_amplitude_cc_multiplies_volume_gain_and_round_trips(
     )
     assert restored.complete and restored.instrument is not None
     assert restored.instrument.body.slots[0].modulation == slot.modulation
+
+
+def test_amplitude_callback_round_trips_a_custom_curve_and_step() -> None:
+    imported = compile_modulation(
+        '<curve> curve_index=17 v000=-0.75 v064=0.25 v127=0.9\n'
+        '<region> sample=a.wav loop_mode=one_shot amp_veltrack=0 '
+        'amplitude_oncc21=63 amplitude_curvecc21=17 '
+        'amplitude_stepcc21=8 amplitude_smoothcc21=2',
+        document=True,
+        midi=True,
+        amplitude_cc='sfizz_callback',
+    )
+    assert imported.complete and imported.instrument, imported.unimplemented
+    (slot,) = imported.instrument.body.slots
+    (binding,) = slot.bindings
+    assert isinstance(binding, processing.ControlBinding)
+    assert binding.callback is not None
+    assert binding.callback.points[64] == 0.25
+    assert binding.callback.step > 0
+
+    exported = exporter.write(imported.instrument, midi_binding=imported.binding)
+    assert exported.complete, exported.unimplemented
+    restored = compile_modulation(
+        exported.contents,
+        document=True,
+        midi=True,
+        amplitude_cc='sfizz_callback',
+    )
+    assert restored.complete and restored.instrument, restored.unimplemented
+    (restored_slot,) = restored.instrument.body.slots
+    assert restored_slot.modulation == slot.modulation
+    assert restored_slot.bindings == slot.bindings
 
 
 def test_pan_cc_retains_the_range_before_saturation() -> None:

@@ -446,7 +446,9 @@ def support_table() -> str:
         '`volume_cc_response="portable_ramp"` maps `volume_onccN` to dB gain '
         'with the same curves and portable controller ramp.',
         '`amplitude_cc_response="portable_ramp"` maps sfizz linear amplitude '
-        'CCs with nonnegative gains, including explicit zero depth.',
+        'CCs with signed gains, including explicit zero depth. '
+        '`amplitude_cc_response="sfizz_callback"` uses block interpolation '
+        'for ordinary MIDI CCs and preserves controller steps and smoothing.',
         '`pan_cc_response="portable_ramp"` maps pan CCs to mono pan or stereo '
         'input balance. Stereo width and output position CCs use independent '
         'stages. Each stage saturates its summed value at the endpoints.',

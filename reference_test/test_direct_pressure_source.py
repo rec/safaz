@@ -1,5 +1,6 @@
 import subprocess
 from pathlib import Path
+from typing import Literal
 
 import harness
 import numpy as np
@@ -928,6 +929,89 @@ def test_numbered_signed_amplitude_depth_uses_the_callback_cc_trajectory(
         )
 
 
+@pytest.mark.parametrize('block', [256, 257])
+@pytest.mark.parametrize(
+    ('case', 'controls'),
+    [
+        pytest.param(
+            'negative-depth',
+            'amplitude_oncc21=-50 amplitude_stepcc21=25',
+            id='negative-depth',
+        ),
+        pytest.param(
+            'smoothed-bipolar',
+            'amplitude_oncc21=50 amplitude_curvecc21=1 amplitude_smoothcc21=2',
+            id='smoothed-bipolar',
+        ),
+        pytest.param(
+            'stepped-reversed',
+            'amplitude_oncc21=63 amplitude_curvecc21=2 amplitude_stepcc21=8',
+            id='stepped-reversed',
+        ),
+    ],
+)
+def test_direct_amplitude_uses_the_callback_cc_trajectory(
+    block: int,
+    case: str,
+    controls: str,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Amplitude CC qualification requires the pinned sfizz probe')
+    folder = reference_paths[3] / f'direct-amplitude-callback-{block}-{case}'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
+        'pan=-100 loop_mode=loop_continuous loop_start=16 loop_end=4095 '
+        f'end=4095 ampeg_release=0.45 {controls}\n'
+    )
+    timeline = [
+        (0, 'c', 21, 0),
+        (block, 'n', 60, 127),
+        (2 * block + 101, 'c', 21, 96),
+        (2 * block + 179, 'c', 21, 127),
+        (8 * block + 63, 'c', 21, 21),
+        (9 * block + 111, 'c', 21, 32),
+        (12 * block, 'f', 60, 0),
+        (13 * block + 97, 'c', 21, 127),
+        (14 * block + 41, 'c', 21, 96),
+    ]
+    events = folder / 'events.txt'
+    events.write_text(''.join(f'{t} {m} {k} {v}\n' for t, m, k, v in timeline))
+    audio = _probe_callback_pressure(
+        sfz, events, folder / 'reference.f32', probe, block, preload=True
+    )
+    assert np.ptp(audio[2 * block : 12 * block, 0]) > 0.02
+    for actual in _render_callback_pressure(
+        sfz,
+        events,
+        timeline,
+        probe,
+        audio,
+        amplitude_cc_response='sfizz_callback',
+        block=block,
+        preload=True,
+        replay_from=13 * block,
+    ):
+        error = np.abs(actual[: 20 * block] - audio[: 20 * block])
+        if case == 'smoothed-bipolar':
+            # A binary32 endpoint residual retargets sfizz's 2 ms smoother at
+            # the next callback. Bound the difference over those 96 samples.
+            start = 3 * block
+            end = start + 96
+            assert np.max(error[start:end]) <= 0.0035
+            assert np.max(error[:start]) <= 3 * harness.PCM_ERROR
+            assert np.max(error[end:]) <= 3 * harness.PCM_ERROR
+        else:
+            assert np.max(error) <= 3 * harness.PCM_ERROR
+
+
 def _render_callback_pressure(
     sfz: Path,
     events: Path,
@@ -938,6 +1022,7 @@ def _render_callback_pressure(
     flex_envelope_response: FlexEnvelopeResponse = 'diagnose',
     lfo_rate_response: LfoRateResponse = 'diagnose',
     lfo_depth_response: LfoDepthResponse = 'diagnose',
+    amplitude_cc_response: Literal['portable_ramp', 'sfizz_callback'] = 'portable_ramp',
     replay_from: int | None = None,
     block: int = 256,
     preload: bool = False,
@@ -958,7 +1043,7 @@ def _render_callback_pressure(
         eq_response='sfizz_rbj',
         pitch_cc_response='portable_ramp',
         volume_cc_response='portable_ramp',
-        amplitude_cc_response='portable_ramp',
+        amplitude_cc_response=amplitude_cc_response,
         pan_cc_response='portable_ramp',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
