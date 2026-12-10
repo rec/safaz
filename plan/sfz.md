@@ -657,8 +657,18 @@ without a terminal hold remain open.
   pedal delays with distinct keys.
   Repeated notes and release tails need deterministic ordering with pedal
   changes, choke and voice-limit events.
-  Richer controller-trigger combinations still need a portable contract
-  with overlapping notes and identical-velocity triggers.
+  `controller_trigger_response="sfizz_changes"` imports and exports several
+  7-bit trigger ranges on one note-independent one-shot. Either controller
+  can start the region. Omitted endpoints use the MIDI minimum or maximum,
+  and `start_loccN`/`start_hiccN` are equivalent to the `on_` spellings.
+  The pinned fixtures use 128- and 256-frame callbacks and verify overlap
+  with a held note, unchanged CC suppression, and gating against the updated
+  values. Canonical re-exports render identically in pinned sfizz. Both enge
+  offline backends and native live start voices on the same frames, and
+  native live replays the overlapping tails from its snapshot. uFor retains the
+  previous value per part and control across selection checkpoint restore.
+  Mixed note-and-controller regions, extended CCs, and sequence counters
+  shared between controller and note starts remain open.
   Timed chokes use the existing exponential release when the choke and
   note-release times match. The explicit portable fade covers other
   positive durations with a linear gain ramp. uFor now defines a retirement

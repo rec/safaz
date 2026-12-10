@@ -1,0 +1,160 @@
+import subprocess
+from pathlib import Path
+
+import harness
+import numpy as np
+import pytest
+import soundfile
+from enge.live import NativeLiveEngine
+from enge.performance import MidiConverter
+from enge.sample_instrument import (
+    OfflineSampler,
+    PersistentSampler,
+    prepare,
+    prepare_trace,
+)
+from middy.messages import ControlChange, NoteOff, NoteOn
+from ufor.interface import ScoreReference
+
+from safaz.exporter import write
+from safaz.model import SfzMidiBindingRequest
+from safaz.reader import read
+
+
+@pytest.mark.parametrize('prefix', ['on', 'start'])
+@pytest.mark.parametrize('block', [128, 256])
+def test_controller_ranges_use_changed_values_and_shared_conditions(
+    prefix: str,
+    block: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Controller trigger qualification requires the pinned sfizz probe')
+    folder = reference_paths[3] / f'controller-trigger-{prefix}-{block}'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    contents = (
+        '<control> set_cc7=127 set_cc20=80 set_cc21=32 set_cc22=127\n'
+        '<global> sample=sample.wav end=383 loop_mode=one_shot '
+        'pitch_keytrack=0 amp_veltrack=0\n'
+        '<region> key=-1 pan=-100 locc20=64 locc22=64 '
+        f'{prefix}_locc20=64 {prefix}_hicc21=32\n'
+        '<region> key=60 pan=100\n'
+    )
+    timeline = [
+        (256, 'c', 20, 80),
+        (384, 'c', 21, 32),
+        (512, 'n', 60, 127),
+        (640, 'c', 20, 64),
+        (768, 'c', 21, 31),
+        (896, 'c', 20, 64),
+        (928, 'c', 20, 65),
+        (960, 'c', 21, 40),
+        (1024, 'c', 22, 0),
+        (1152, 'c', 21, 32),
+        (1280, 'c', 22, 127),
+        (1408, 'c', 21, 32),
+        (1536, 'c', 20, 63),
+        (1664, 'c', 21, 0),
+        (1792, 'c', 20, 127),
+        (1920, 'c', 21, 0),
+        (2048, 'c', 21, 1),
+        (2180, 'f', 60, 0),
+    ]
+    events = folder / 'events.txt'
+    events.write_text(''.join(f'{t} {m} {cc} {v}\n' for t, m, cc, v in timeline))
+    sfz.write_text(contents)
+    audio = _probe(sfz, events, probe, block)
+    _assert_starts(audio)
+
+    options = dict(
+        controller_trigger_response='sfizz_changes',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    imported = read(sfz, **options)
+    assert imported.complete and imported.instrument and imported.binding, (
+        imported.unimplemented
+    )
+    exported = write(
+        imported.instrument,
+        midi_binding=imported.binding,
+        controller_trigger_response='sfizz_changes',
+    )
+    assert exported.complete, exported.unimplemented
+    roundtrip = folder / 'roundtrip.sfz'
+    roundtrip.write_text(exported.contents)
+    np.testing.assert_array_equal(_probe(roundtrip, events, probe, block), audio)
+    restored = read(roundtrip, **options)
+    assert restored.complete and restored.instrument and restored.binding, (
+        restored.unimplemented
+    )
+    assert restored.instrument.body == imported.instrument.body
+    score = restored.instrument
+    sample = soundfile.read(folder / 'sample.wav', always_2d=True)[0]
+    prepared = prepare(score, {score.assets[0].name: sample})
+    midi = MidiConverter(
+        source='controller', binding=restored.binding, instrument=score
+    )
+    performance = []
+    for ordinal, (tick, kind, key, value) in enumerate(timeline):
+        message = (
+            ControlChange(channel=1, controller=key, value=value)
+            if kind == 'c'
+            else NoteOn(channel=1, note=key, velocity=value)
+            if kind == 'n'
+            else NoteOff(channel=1, note=key, velocity=value)
+        )
+        performance.extend(midi.feed(message, tick=tick, ordinal=ordinal))
+    actions = prepare_trace(prepared, performance, seed=0).actions
+    for backend in ('numpy', 'native'):
+        rendered = OfflineSampler(prepared, backend).advance(actions, 0, rate)
+        _assert_starts(rendered)
+        soundfile.write(folder / f'{backend}.wav', rendered, rate, subtype='FLOAT')
+    engine = NativeLiveEngine({'sampler': PersistentSampler(prepared)}, rate)
+    live = np.empty((rate, 2))
+    split = 896
+    head = [a for a in actions if a.tick < split]
+    tail = [a for a in actions if a.tick >= split]
+    engine.advance_into({'sampler': head}, [], 0, split, live[:split])
+    snapshot = engine.snapshot()
+    engine.advance_into({'sampler': tail}, [], split, rate, live[split:])
+    _assert_starts(live)
+    np.testing.assert_allclose(live, rendered, atol=harness.FLOAT_ERROR, rtol=0)
+    engine.restore(snapshot)
+    replay = np.empty_like(live[split:])
+    engine.advance_into({'sampler': tail}, [], split, rate, replay)
+    np.testing.assert_array_equal(replay, live[split:])
+    soundfile.write(folder / 'live.wav', live, rate, subtype='FLOAT')
+
+
+def _probe(sfz: Path, events: Path, probe: str, block: int) -> np.ndarray:
+    preloaded = sfz.with_stem(f'{sfz.stem}-preloaded')
+    preloaded.write_text(
+        sfz.read_text().replace('<control>', '<control> hint_ram_based=1', 1)
+    )
+    raw = sfz.with_suffix('.f32')
+    subprocess.run(
+        [probe, str(preloaded), str(events), str(raw), '2', str(block)],
+        check=True,
+        timeout=120,
+    )
+    audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
+    soundfile.write(raw.with_suffix('.wav'), audio, harness.RATE, subtype='FLOAT')
+    return audio
+
+
+def _assert_starts(audio: np.ndarray) -> None:
+    def audible_starts(channel: int) -> list[int]:
+        increases = np.diff(audio[:, channel], prepend=0)
+        return np.flatnonzero(increases > 8 * harness.PCM_ERROR).tolist()
+
+    assert audible_starts(0) == [640, 768, 928, 1792, 2048]
+    assert audible_starts(1) == [512]

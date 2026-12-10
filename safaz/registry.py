@@ -478,9 +478,11 @@ def support_table() -> str:
         'the latest onset velocity for each released key. Export preserves '
         'the shared switch range, sticky default, held conditions and previous '
         'note for representable regions. `on_loccN`/`on_hiccN` import '
-        'only the explicit one-shot, note-independent subset with a MIDI '
-        'binding; uncertain combinations remain diagnosed. Export with a MIDI '
-        'binding preserves this subset and exact 7-bit CC conditions.',
+        'note-independent one-shots with a MIDI binding. The same applies to '
+        '`start_loccN`/`start_hiccN`. The `sfizz_changes` controller trigger '
+        'profile accepts several triggering CCs, omitted endpoints, and '
+        'changed values only. Export preserves exact 7-bit ranges under the '
+        'matching profile.',
         '',
         'Live CC crossfades require a shared MIDI binding, explicit 7-bit '
         'endpoints, `xf_cccurve=gain`, and '
@@ -830,7 +832,7 @@ CONDITIONAL_BINDING_OPCODES = {
 }
 AMP_VELOCITY_CURVE = re.compile(r'amp_velcurve_(\d+)')
 CONTROLLER_CONDITION = re.compile(r'(lo|hi)cc(\d+)')
-CONTROLLER_TRIGGER = re.compile(r'(on_lo|on_hi)cc(\d+)')
+CONTROLLER_TRIGGER = re.compile(r'(?:on|start)_(lo|hi)cc(\d+)')
 CONTROLLER_CROSSFADE = re.compile(r'(xf(?:in|out)_(?:lo|hi))cc(\d+)')
 CONTINUOUS_CC = re.compile(
     r'(pitch|tune|pan|width|position|volume|gain|amplitude|cutoff[12]?|resonance[12]?|eq[123]_(?:freq|gain|bw))_'

@@ -183,6 +183,9 @@ def compile_instrument(
     release_velocity_response: Literal[
         'paired_onset', 'sfizz_latest_key'
     ] = 'paired_onset',
+    controller_trigger_response: Literal[
+        'portable_message', 'sfizz_changes'
+    ] = 'portable_message',
     filter_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
     eq_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
     eq_lfo_response: EqLfoResponse = 'diagnose',
@@ -242,6 +245,10 @@ def compile_instrument(
         )
     if release_velocity_response not in ('paired_onset', 'sfizz_latest_key'):
         raise ValueError(f'Unknown SFZ release velocity: {release_velocity_response}')
+    if controller_trigger_response not in ('portable_message', 'sfizz_changes'):
+        raise ValueError(
+            f'Unknown SFZ controller trigger response: {controller_trigger_response}'
+        )
     if filter_response not in ('diagnose', 'sfizz_rbj'):
         raise ValueError(f'Unknown SFZ filter response: {filter_response}')
     if eq_response not in ('diagnose', 'sfizz_rbj'):
@@ -564,6 +571,7 @@ def compile_instrument(
                 filter_pressure_response,
                 direct_key_pressure_response,
                 custom_curves,
+                controller_trigger_response=controller_trigger_response,
             )
         ) is not None:
             slot, sample_slice, victim = result
@@ -1266,10 +1274,16 @@ def _slot(
     filter_pressure_response: Literal['diagnose', 'portable_step'],
     direct_key_pressure_response: DirectKeyPressureResponse,
     custom_curves: dict[int, list[float] | None],
+    *,
+    controller_trigger_response: Literal['portable_message', 'sfizz_changes'],
 ) -> tuple[Slot, playback.Slice | None, tuple[str, selection.Choke] | None] | None:
     control_trigger = None
     if any(CONTROLLER_TRIGGER.fullmatch(o.opcode) for o in region.opcodes):
-        control_trigger = _control_trigger(region, unimplemented)
+        control_trigger = _control_trigger(
+            region,
+            unimplemented,
+            sfizz_changes=controller_trigger_response == 'sfizz_changes',
+        )
         if control_trigger is None:
             return None
     values: dict[str, str] = {}
@@ -3806,25 +3820,27 @@ def _filter_lfo_modulation(
 
 
 def _control_trigger(
-    region: ParsedRegion, unimplemented: list[UnimplementedFeature]
+    region: ParsedRegion,
+    unimplemented: list[UnimplementedFeature],
+    *,
+    sfizz_changes: bool,
 ) -> selection.ControlTrigger | None:
     values = {OPCODE_ALIASES.get(o.opcode, o.opcode): o.value for o in region.opcodes}
-    declarations = {
-        o.opcode: o for o in region.opcodes if CONTROLLER_TRIGGER.fullmatch(o.opcode)
-    }
-    numbers = {
-        int(m.group(2)) for n in declarations if (m := CONTROLLER_TRIGGER.fullmatch(n))
-    }
-    for number in numbers:
-        _integer(str(number), 'SFZ controller number', minimum=0, maximum=127)
-        for name in (f'on_locc{number}', f'on_hicc{number}'):
-            if name in values:
-                _integer(values[name], name, minimum=-1, maximum=127)
+    declarations: list[ParsedOpcode] = []
+    ranges: dict[int, dict[str, int]] = {}
+    for opcode in region.opcodes:
+        if match := CONTROLLER_TRIGGER.fullmatch(opcode.opcode):
+            edge, controller = match.groups()
+            number = _integer(
+                controller, 'SFZ controller number', minimum=0, maximum=127
+            )
+            ranges.setdefault(number, {})[edge] = _integer(
+                opcode.value, opcode.opcode, minimum=-1, maximum=127
+            )
+            declarations.append(opcode)
     reason = None
-    if len(numbers) != 1:
-        reason = (
-            'Multiple SFZ triggering controllers require verified combination rules'
-        )
+    if len(ranges) != 1 and not sfizz_changes:
+        reason = 'Multiple SFZ triggering controllers require the sfizz_changes profile'
     elif 'trigger' in values:
         reason = 'SFZ controller trigger combined with explicit trigger is not defined'
     elif values.get('key') != '-1':
@@ -3866,25 +3882,37 @@ def _control_trigger(
         reason = (
             'SFZ controller trigger has note-dependent or unverified selection behavior'
         )
-    number = next(iter(numbers))
-    low_name, high_name = f'on_locc{number}', f'on_hicc{number}'
-    if reason is None and (low_name not in values or high_name not in values):
+    if (
+        reason is None
+        and not sfizz_changes
+        and any(len(r) != 2 for r in ranges.values())
+    ):
         reason = 'SFZ controller trigger requires both explicit range endpoints'
-    if reason is None and (values[low_name] == '-1' or values[high_name] == '-1'):
+    if reason is None and any(-1 in r.values() for r in ranges.values()):
         reason = (
             'Unassigned SFZ controller trigger endpoints have no native trigger mapping'
         )
     if reason is not None:
-        for opcode in declarations.values():
+        for opcode in declarations:
             _add_unimplemented(unimplemented, opcode, reason)
         return None
+    primary, *additional = (
+        selection.ControlCondition(
+            control='sustain' if n == 64 else f'cc-{n}',
+            minimum_value=r.get('lo', 0) / 127,
+            maximum_value=r.get('hi', 127) / 127,
+        )
+        for n, r in ranges.items()
+    )
     key = _key(values.get('pitch_keycenter', '60'), 'pitch_keycenter')
     return selection.ControlTrigger(
-        control='sustain' if number == 64 else f'cc-{number}',
-        minimum_value=int(values[low_name]) / 127,
-        maximum_value=int(values[high_name]) / 127,
+        control=primary.control,
+        minimum_value=primary.minimum_value,
+        maximum_value=primary.maximum_value,
         pitch_hz=440.0 * 2 ** ((key - 69) / 12),
         velocity=1,
+        additional_ranges=additional,
+        value_change_only=sfizz_changes,
     )
 
 

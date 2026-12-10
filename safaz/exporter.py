@@ -142,6 +142,9 @@ def write(
     release_velocity_response: Literal[
         'paired_onset', 'sfizz_latest_key'
     ] = 'paired_onset',
+    controller_trigger_response: Literal[
+        'portable_message', 'sfizz_changes'
+    ] = 'portable_message',
     sequence_counter: Literal['reject', 'all_note_ons'] = 'reject',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
     direct_key_pressure_response: DirectKeyPressureResponse = 'diagnose',
@@ -176,6 +179,10 @@ def write(
         )
     if release_velocity_response not in ('paired_onset', 'sfizz_latest_key'):
         raise ValueError(f'Unknown SFZ release velocity: {release_velocity_response}')
+    if controller_trigger_response not in ('portable_message', 'sfizz_changes'):
+        raise ValueError(
+            f'Unknown SFZ controller trigger response: {controller_trigger_response}'
+        )
     if sequence_counter not in ('reject', 'all_note_ons'):
         raise ValueError(f'Unknown SFZ sequence counter rule: {sequence_counter}')
     if cc_crossfade_response not in ('diagnose', 'portable_ramp', 'sfizz_endpoints'):
@@ -333,6 +340,7 @@ def write(
             output_response != 'diagnose',
             issues,
             direct_key_pressure_response=direct_key_pressure_response,
+            controller_trigger_response=controller_trigger_response,
         )
         written = {o.name for o in opcodes or []}
         for field, opcode in (
@@ -641,9 +649,17 @@ def _region(
     issues: list[UnimplementedFeature],
     *,
     direct_key_pressure_response: DirectKeyPressureResponse,
+    controller_trigger_response: Literal['portable_message', 'sfizz_changes'],
 ) -> list[Opcode] | None:
     path = f'body.slots[{index}]'
-    control = _control_trigger_export(document, slot, controllers, path, issues)
+    control = _control_trigger_export(
+        document,
+        slot,
+        controllers,
+        path,
+        issues,
+        sfizz_changes=controller_trigger_response == 'sfizz_changes',
+    )
     if slot.control_trigger is not None and not control:
         _filter_opcodes(document, slot, path, issues, controllers, {})
         _slot_issues(slot, path, issues)
@@ -1448,15 +1464,24 @@ def _control_trigger_export(
     controllers: dict[str, int],
     path: str,
     issues: list[UnimplementedFeature],
+    *,
+    sfizz_changes: bool,
 ) -> list[Opcode]:
     trigger = slot.control_trigger
     if trigger is None:
         return []
-    bounds = _controller_range(trigger, controllers)
+    bounds = [
+        b
+        for r in trigger.ranges
+        if (b := _controller_range(r, controllers)) is not None
+    ]
     key = _pitch_key(trigger.pitch_hz)
     playback_settings = document.body.settings.playback
     if (
-        bounds is None
+        len(bounds) != len(trigger.ranges)
+        or trigger.value_change_only != sfizz_changes
+        or bool(trigger.additional_ranges)
+        and not sfizz_changes
         or key is None
         or trigger.velocity != 1
         or trigger.pitch_hz != 440.0 * 2 ** ((key - 69) / 12)
@@ -1481,17 +1506,23 @@ def _control_trigger_export(
             issues,
             f'{path}.control_trigger',
             trigger,
-            'SFZ control triggers need a 7-bit CC and independent one-shot playback',
+            'SFZ control triggers need 7-bit CC ranges and independent '
+            'one-shot playback with the matching controller_trigger_response',
         )
         return []
-    number, low, high = bounds
-    return [
+    opcodes = [
         Opcode(name='key', value='-1'),
         Opcode(name='pitch_keytrack', value='0'),
         Opcode(name='pitch_keycenter', value=str(key)),
-        Opcode(name=f'on_locc{number}', value=str(low)),
-        Opcode(name=f'on_hicc{number}', value=str(high)),
     ]
+    for number, low, high in bounds:
+        opcodes.extend(
+            [
+                Opcode(name=f'on_locc{number}', value=str(low)),
+                Opcode(name=f'on_hicc{number}', value=str(high)),
+            ]
+        )
+    return opcodes
 
 
 def _keyswitch_map(

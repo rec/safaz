@@ -1061,6 +1061,53 @@ def test_uncertain_cc_regions_are_diagnosed_without_becoming_note_regions(
     assert any(i.location.opcode == 'on_locc74' for i in result.unimplemented)
 
 
+def test_sfizz_controller_trigger_profile_round_trips_alternate_ranges() -> None:
+    binding = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+    text = (
+        '<global> start_locc21=60 '
+        '<region> sample=sample.wav key=-1 loop_mode=one_shot '
+        'pitch_keytrack=0 amp_veltrack=0 on_locc21=64 start_hicc22=32'
+    )
+    compiled = _compile(
+        text, midi_binding=binding, controller_trigger_response='sfizz_changes'
+    )
+    assert compiled.complete and compiled.instrument and compiled.binding, (
+        compiled.unimplemented
+    )
+    trigger = compiled.instrument.body.slots[0].control_trigger
+    assert trigger is not None and trigger.value_change_only
+    assert (trigger.control, trigger.minimum_value, trigger.maximum_value) == (
+        'cc-21',
+        64 / 127,
+        1,
+    )
+    (alternate,) = trigger.additional_ranges
+    assert (alternate.control, alternate.minimum_value, alternate.maximum_value) == (
+        'cc-22',
+        0,
+        32 / 127,
+    )
+    rejected = exporter.write(compiled.instrument, midi_binding=compiled.binding)
+    assert not rejected.complete and '<region>' not in rejected.contents
+    written = exporter.write(
+        compiled.instrument,
+        midi_binding=compiled.binding,
+        controller_trigger_response='sfizz_changes',
+    )
+    assert written.complete
+    restored = _compile(
+        written.contents,
+        midi_binding=binding,
+        controller_trigger_response='sfizz_changes',
+    )
+    assert restored.complete and restored.instrument
+    assert restored.instrument.body == compiled.instrument.body
+
+
 @pytest.mark.parametrize('mixed', [False, True])
 def test_cc_triggers_keep_binding_requirements_explicit(mixed: bool) -> None:
     result = _compile(
@@ -1448,6 +1495,9 @@ def _compile(
     midi_binding: SfzMidiBindingRequest | None = None,
     variation_response: Literal['diagnose', 'portable_seeded'] = 'diagnose',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
+    controller_trigger_response: Literal[
+        'portable_message', 'sfizz_changes'
+    ] = 'portable_message',
 ) -> SfzCompileResult:
     return compiler.compile_instrument(
         parser.parse(text),
@@ -1472,4 +1522,5 @@ def _compile(
         midi_binding=midi_binding,
         variation_response=variation_response,
         cc_crossfade_response=cc_crossfade_response,
+        controller_trigger_response=controller_trigger_response,
     )

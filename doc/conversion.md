@@ -1246,17 +1246,24 @@ overlapping presses with separate velocity layers.
 
 ## Controller-triggered regions
 
-`on_loccN`/`on_hiccN` imports one triggering CC per region with both inclusive
-endpoints explicitly assigned. Values and controller numbers must be 0 through
-127. The first supported subset requires `key=-1`, `loop_mode=one_shot`,
+`on_loccN`/`on_hiccN` and their `start_loccN`/`start_hiccN` aliases use
+inclusive ranges on 7-bit CCs. The default `portable_message` profile
+imports one triggering CC per region with both endpoints explicitly assigned.
+The `sfizz_changes` profile accepts several triggering CCs per region and
+defaults an omitted lower or upper endpoint to 0 or 127. Either range can
+start the region when its CC value changes. Both profiles require
+`key=-1`, `loop_mode=one_shot`,
 `pitch_keytrack=0`, and `amp_veltrack=0`, with no other note-dependent processing,
 selection, or explicit `trigger` declaration. Ordinary `loccN`/`hiccN` conditions
 use the updated part-control values. Uncertain combinations are located
 diagnostics, and their regions are omitted rather than becoming note regions.
 The registry keeps controller triggers classified as `controller_binding`.
 
-Every matching part-scoped control message starts a voice, including repeated
-identical values. Initial defaults do not trigger voices. The native trigger
+Under `portable_message`, every matching part-scoped control message starts a
+voice, including repeated identical values. Under `sfizz_changes`, repeats
+compare with the last value for that CC in the part, including a message
+blocked by an ordinary condition. Before the first message, comparison uses
+the initial default. Initial defaults do not trigger voices. The native trigger
 rule records the region's pitch-center frequency and unit velocity, which do
 not influence note-independent processing. It creates no note key or note
 identity, and does not update physical presses, previous-note history, or
@@ -1264,8 +1271,8 @@ note-on sequence counters. Voices finish naturally; existing chokes and voice
 limits can retire them. Note release, sustain, and leaving the controller range
 do not release them. The binding request and shared channel-range requirements
 match other imported controller conditions. With that binding, export
-round-trips the note-independent one-shot profile. Unrepresentable triggers
-remain diagnosed and their regions are omitted.
+round-trips the note-independent one-shot using the same profile.
+Unrepresentable triggers remain diagnosed and their regions are omitted.
 
 ## Sequence counters
 

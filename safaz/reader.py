@@ -58,6 +58,9 @@ def read(
     release_velocity_response: Literal[
         'paired_onset', 'sfizz_latest_key'
     ] = 'paired_onset',
+    controller_trigger_response: Literal[
+        'portable_message', 'sfizz_changes'
+    ] = 'portable_message',
     filter_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
     eq_response: Literal['diagnose', 'sfizz_rbj'] = 'diagnose',
     eq_lfo_response: EqLfoResponse = 'diagnose',
@@ -137,6 +140,7 @@ def read(
         release_key_response=release_key_response,
         logical_release_response=logical_release_response,
         release_velocity_response=release_velocity_response,
+        controller_trigger_response=controller_trigger_response,
         filter_response=filter_response,
         eq_response=eq_response,
         eq_lfo_response=eq_lfo_response,
