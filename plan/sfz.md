@@ -168,6 +168,15 @@ the linked compressor attenuates it. The unlinked left responses agree
 across both schedules. Exact linked playback needs an explicit callback
 schedule. [Pinned linked dynamics fixture](../reference_test/test_linked_bus_dynamics_source.py)
 
+The pinned `type=strings` fixture at 48 kHz verifies the mono return
+added equally to both dry channels. Opposed stereo inputs leave less than
+1% of the return measured with in-phase inputs. Increasing
+`strings_number` from one to two changes the response to a tone tuned
+to the second string. The wet tail is still measurable after frame
+14,000, over 0.19 seconds after the excitation ends. A compatible
+processor needs the narrow excitation filters and resonator states.
+[Pinned strings fixture](../reference_test/test_strings_effect_source.py)
+
 The [SFZ v1 description](https://sfzformat.com/legacy/) assigns `sync_beats`
 and `sync_offset` to sample onset against the host song position. The pinned
 sfizz source has no handler for either opcode. The `portable_grid` profile
