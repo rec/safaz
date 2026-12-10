@@ -669,9 +669,15 @@ without a terminal hold remain open.
   release starts at pedal-up and also sounds at the later physical
   note-off. The callback profile round-trips these cases and reproduces
   them in both offline backends and native live, including checkpoint replay
-  at pedal-up. Chained-choke order, chokes of attacks already in release,
-  sostenuto interactions, and release-layer voice pools still need
-  qualification.
+  at pedal-up. Sostenuto capture gives the same split between immediate
+  `release_key` and delayed `release`. Releasing sostenuto while sustain
+  is down transfers the captured release to sustain. A second fixture
+  chains two groups through logical release layers. Both layers start on
+  the choking frame, and the cycle ends after one retirement per attack.
+  Pinned sfizz and all three enge paths
+  match the audible tail, including checkpoint replay at the choke.
+  Ordering of multiple competing chokes, chokes of attacks already in
+  release, and release-layer voice pools still need qualification.
   The pinned `rt_dead` fixture uses a release-only region and a matching
   note with no attack sample. Explicit `off` stays silent. Explicit `on`
   plays at note-off, or at pedal-up if sustain holds the release. The

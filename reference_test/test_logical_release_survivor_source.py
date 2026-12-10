@@ -532,13 +532,19 @@ def test_logical_release_dispatches_chokes_at_physical_note_off(
 
 
 @pytest.mark.parametrize(
-    ('choke_message', 'sustain'),
-    [('n', False), ('c', False), ('n', True)],
-    ids=['note', 'controller', 'sustained-note'],
+    ('choke_message', 'pedal'),
+    [
+        ('n', 'none'),
+        ('c', 'none'),
+        ('n', 'sustain'),
+        ('n', 'sostenuto'),
+        ('n', 'transfer'),
+    ],
+    ids=['note', 'controller', 'sustained-note', 'sostenuto-note', 'pedal-transfer'],
 )
 def test_choke_dispatches_release_without_releasing_the_key(
     choke_message: str,
-    sustain: bool,
+    pedal: Literal['none', 'sustain', 'sostenuto', 'transfer'],
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -548,11 +554,12 @@ def test_choke_dispatches_release_without_releasing_the_key(
     source, _, _, output = reference_paths
     harness.verify_source(source)
     rate = harness.RATE
-    folder = output / f'attack-choke-release-{choke_message}-{sustain}'
+    folder = output / f'attack-choke-release-{choke_message}-{pedal}'
     folder.mkdir()
     sfz = folder / 'instrument.sfz'
     trigger = 'key=67' if choke_message == 'n' else 'key=-1 on_locc20=64 on_hicc20=127'
-    release_mode = 'rt_dead=on' if sustain else ''
+    pedal_held = pedal != 'none'
+    release_mode = 'rt_dead=on' if pedal_held else ''
     sfz.write_text(
         '<control> set_cc7=127\n'
         '<global> amp_veltrack=0 pitch_keytrack=0\n'
@@ -578,12 +585,17 @@ def test_choke_dispatches_release_without_releasing_the_key(
     pedal_up = 8192
     note_off = 12288
     choke_number = 67 if choke_message == 'n' else 20
-    timeline = [(0, 'c', 64, 127)] if sustain else []
-    timeline.extend(
-        [(512, 'n', 60, 93), (choke_tick, choke_message, choke_number, 100)]
-    )
-    if sustain:
-        timeline.append((pedal_up, 'c', 64, 0))
+    timeline = [(512, 'n', 60, 93)]
+    control = 64 if pedal == 'sustain' else 66
+    if pedal_held:
+        timeline.append((1024, 'c', control, 127))
+    timeline.append((choke_tick, choke_message, choke_number, 100))
+    if pedal == 'transfer':
+        timeline.extend(
+            [(5120, 'c', 64, 127), (6144, 'c', 66, 0), (pedal_up, 'c', 64, 0)]
+        )
+    elif pedal_held:
+        timeline.append((pedal_up, 'c', control, 0))
     timeline.append((note_off, 'f', 60, 5))
     events = folder / 'events.txt'
     events.write_text(
@@ -595,7 +607,7 @@ def test_choke_dispatches_release_without_releasing_the_key(
     assert np.min(reference[1024:choke_tick, 1]) > audible
     assert np.max(np.abs(reference[:choke_tick, 0])) <= harness.PCM_ERROR
     tails = reference[choke_tick + 128 : choke_tick + 384]
-    if choke_message == 'n' and not sustain:
+    if choke_message == 'n' and not pedal_held:
         assert np.min(tails[:, 0]) > audible
     else:
         assert np.max(np.abs(tails[:, 0])) <= harness.PCM_ERROR
@@ -605,7 +617,7 @@ def test_choke_dispatches_release_without_releasing_the_key(
         assert np.min(tails[:, 1]) >= -harness.PCM_ERROR
     delayed = reference[pedal_up + 128 : pedal_up + 384]
     later = reference[note_off + 128 : note_off + 384]
-    if sustain:
+    if pedal_held:
         assert np.min(delayed[:, 0]) > audible
         assert np.min(later[:, 0]) > audible
     else:
@@ -619,12 +631,16 @@ def test_choke_dispatches_release_without_releasing_the_key(
         part='main',
         repeated_key_release='oldest',
     )
+    sostenuto_response: Literal['diagnose', 'sfizz_default'] = (
+        'sfizz_default' if control == 66 and pedal_held else 'diagnose'
+    )
     compiled = read(
         sfz,
         logical_release_response='sfizz_callback',
         release_key_response='sfizz_live',
         controller_trigger_response='sfizz_changes',
         timed_choke_response='portable_captured',
+        sostenuto_response=sostenuto_response,
         midi_binding=binding,
     )
     assert compiled.complete and compiled.instrument and compiled.binding, (
@@ -636,6 +652,7 @@ def test_choke_dispatches_release_without_releasing_the_key(
         release_key_response='sfizz_live',
         controller_trigger_response='sfizz_changes',
         timed_choke_response='portable_captured',
+        sostenuto_response=sostenuto_response,
         midi_binding=compiled.binding,
     )
     assert exported.complete, exported.unimplemented
@@ -659,11 +676,11 @@ def test_choke_dispatches_release_without_releasing_the_key(
         },
     )
     expected = [choke_tick] if choke_message == 'n' else []
-    if sustain:
+    if pedal_held:
         expected = [pedal_up, note_off]
     for backend in ('numpy', 'native', 'live'):
         rendered, releases = _render_release_callbacks(
-            prepared, performance, backend, 256, pedal_up if sustain else note_off
+            prepared, performance, backend, 256, pedal_up if pedal_held else note_off
         )
         soundfile.write(folder / f'{backend}.wav', rendered, rate, subtype='FLOAT')
         assert releases == expected
@@ -679,6 +696,75 @@ def test_choke_dispatches_release_without_releasing_the_key(
                 atol=2 * harness.PCM_ERROR,
                 rtol=0,
             )
+
+
+def test_note_choke_dispatches_chained_release_layers(
+    reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Exact event timing requires the pinned sfizz MIDI probe')
+    source, _, _, output = reference_paths
+    harness.verify_source(source)
+    rate = harness.RATE
+    folder = output / 'chained-note-chokes'
+    folder.mkdir()
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<global> amp_veltrack=0 pitch_keytrack=0\n'
+        '<region> sample=left.wav key=60 off_by=1 off_mode=fast '
+        'loop_mode=loop_continuous loop_start=0 loop_end=3999\n'
+        '<region> sample=right.wav key=61 off_by=2 off_mode=fast '
+        'loop_mode=loop_continuous loop_start=0 loop_end=3999\n'
+        '<region> sample=silent.wav key=67 group=1 loop_mode=one_shot\n'
+        '<region> sample=silent.wav key=60 group=2 trigger=release '
+        'end=511 loop_mode=one_shot\n'
+        '<region> sample=tail.wav key=61 group=1 trigger=release '
+        'end=511 loop_mode=one_shot\n'
+    )
+    silent = np.zeros(rate)
+    signal = np.full(rate, 0.125)
+    for name, audio in (
+        ('left.wav', np.column_stack((signal, silent))),
+        ('right.wav', np.column_stack((silent, signal))),
+        ('silent.wav', np.column_stack((silent, silent))),
+        ('tail.wav', np.column_stack((-signal, -signal))),
+    ):
+        soundfile.write(folder / name, audio, rate, subtype='PCM_16')
+    tick = 4096
+    timeline = [(512, 'n', 60, 100), (768, 'n', 61, 110), (tick, 'n', 67, 120)]
+    events = folder / 'events.txt'
+    events.write_text(
+        ''.join(f'{t} {m} {number} {value}\n' for t, m, number, value in timeline)
+    )
+    reference = _release_probe(probe, sfz, events, 256)
+    soundfile.write(folder / 'reference.wav', reference, rate, subtype='FLOAT')
+    audible = 100 * harness.PCM_ERROR
+    window = slice(tick + 384, tick + 480)
+    assert np.min(reference[1024:tick]) > audible
+    assert np.max(reference[window]) < -audible
+    assert np.max(np.abs(reference[tick + 1024 :])) <= harness.PCM_ERROR
+
+    prepared, performance, reexport = _prepare_callback_sampler(
+        sfz, timeline, timed_choke_response='portable_captured'
+    )
+    np.testing.assert_array_equal(
+        _release_probe(probe, reexport, events, 256), reference
+    )
+    for backend in ('numpy', 'native', 'live'):
+        rendered, releases = _render_release_callbacks(
+            prepared, performance, backend, 256, tick
+        )
+        soundfile.write(folder / f'{backend}.wav', rendered, rate, subtype='FLOAT')
+        assert releases == [tick, tick]
+        np.testing.assert_allclose(
+            rendered[window] * harness.MASTER_GAIN,
+            reference[window],
+            atol=2 * harness.PCM_ERROR,
+            rtol=0,
+        )
+        assert np.max(np.abs(rendered[tick + 1024 :])) <= harness.PCM_ERROR
 
 
 @pytest.mark.parametrize('pedal', ['none', 'sustain'])
@@ -1079,6 +1165,7 @@ def _prepare_callback_sampler(
     *,
     release_pairing: Literal['oldest', 'newest'] = 'oldest',
     sostenuto_response: Literal['diagnose', 'sfizz_default'] = 'sfizz_default',
+    timed_choke_response: Literal['diagnose', 'portable_captured'] = 'diagnose',
 ) -> tuple[sample_instrument.PreparedSampler, list[PerformanceEvent], Path]:
     binding = SfzMidiBindingRequest(
         instrument=ScoreReference(path='instrument.toml'),
@@ -1089,6 +1176,7 @@ def _prepare_callback_sampler(
         sfz,
         logical_release_response='sfizz_callback',
         sostenuto_response=sostenuto_response,
+        timed_choke_response=timed_choke_response,
         midi_binding=binding,
     )
     assert compiled.complete and compiled.instrument and compiled.binding, (
@@ -1099,6 +1187,7 @@ def _prepare_callback_sampler(
         midi_binding=compiled.binding,
         logical_release_response='sfizz_callback',
         sostenuto_response=sostenuto_response,
+        timed_choke_response=timed_choke_response,
     )
     assert exported.complete, exported.unimplemented
     reexport = sfz.with_name('roundtrip.sfz')
@@ -1107,6 +1196,7 @@ def _prepare_callback_sampler(
         reexport,
         logical_release_response='sfizz_callback',
         sostenuto_response=sostenuto_response,
+        timed_choke_response=timed_choke_response,
         midi_binding=binding,
     )
     assert restored.complete and restored.instrument and restored.binding
