@@ -10,6 +10,7 @@ from ufor.audio_effects import (
     Gain,
     InputSource,
     ProcessorSource,
+    Rectifier,
 )
 from ufor.samples.instrument import GeneratedSampleSlot, SampleSlot
 from ufor.samples.metadata import AudioMetadata
@@ -335,6 +336,8 @@ def test_static_width_effect_rejects_noncanonical_channel_matrix() -> None:
         '<effect> bus=fx1 type=eq eq_freq=-1 eq_gain=6 fx1tomain=50',
         '<effect> bus=fx1 type=eq eq_freq=800 eq_gain=97 fx1tomain=50',
         '<effect> bus=fx1 type=eq eq_freq=800 eq_freq_oncc1=400 fx1tomain=50',
+        '<effect> bus=fx1 type=rectify rectify_oncc1=50 fx1tomain=50',
+        '<effect> bus=fx1 type=rectify rectify_mode=unknown fx1tomain=50',
         '<effect> bus=fx1 fx1tomain=101',
         '<effect> bus=fx1 fx1tomain=50\n<effect> bus=main type=fverb',
         '<effect> bus=fx1 type=gain gain=6 fx1tomain=50\n<effect> bus=fx1 type=fverb',
@@ -406,6 +409,29 @@ def test_static_spectral_effects_export_effective_settings_at_pinned_clamps() ->
     assert 'filter_cutoff=1.0\nfilter_resonance=60.0\n' in written.contents
     assert 'eq_freq=1.0\neq_bw=0.01\neq_gain=60.0\n' in written.contents
     assert 'eq_freq=20000.0\neq_bw=4.0\neq_gain=6.0\n' in written.contents
+    restored = compile_effects(written.contents)
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.effect_buses == score.body.effect_buses
+
+
+@pytest.mark.parametrize(
+    ('settings', 'amount'),
+    [('', 0.0), ('rectify=100', 0.5), ('rectify_mode=full rectify=37.5', 0.375)],
+)
+def test_rectifier_exports_the_equivalent_full_wave_blend(
+    settings: str, amount: float
+) -> None:
+    imported = compile_effects(
+        f'<effect> bus=fx1 type=rectify fx1tomain=90 {settings}\n'
+        '<region> sample=source.wav effect1=50'
+    )
+    assert imported.complete and (score := imported.instrument) is not None
+    assert score.body.effect_buses[0].graph.processors == [
+        Rectifier(name='rectify', amount=amount)
+    ]
+    written = exporter.write(score, output_response=PROFILE)
+    assert written.complete
+    assert f'rectify_mode=full\nrectify={100 * amount!r}\n' in written.contents
     restored = compile_effects(written.contents)
     assert restored.complete and restored.instrument is not None
     assert restored.instrument.body.effect_buses == score.body.effect_buses

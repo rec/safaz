@@ -388,7 +388,7 @@ def _effect_processor(
     if kind in ('filter', 'eq') and upper < 1:
         return None
     if kind == 'filter':
-        if values.keys() & {'gain', 'width', *_EQ_FIELDS}:
+        if values.keys() & {'gain', 'width', *_EQ_FIELDS, *_RECTIFIER_FIELDS}:
             return None
         response = FILTER_RESPONSES.get(values.get('filter_type', 'lpf_2p'))
         cutoff = _bounded(values.get('filter_cutoff', '0'), 0, upper)
@@ -409,7 +409,7 @@ def _effect_processor(
     if values.keys() & _FILTER_FIELDS:
         return None
     if kind == 'eq':
-        if values.keys() & {'gain', 'width'}:
+        if values.keys() & {'gain', 'width', *_RECTIFIER_FIELDS}:
             return None
         eq_type = EQ_RESPONSES.get(values.get('eq_type', 'peak'))
         frequency = _bounded(values.get('eq_freq', '0'), 0, upper)
@@ -434,6 +434,20 @@ def _effect_processor(
             ],
         )
     if values.keys() & _EQ_FIELDS:
+        return None
+    if kind == 'rectify':
+        mode = values.get('rectify_mode', 'half')
+        amount = _bounded(values.get('rectify', '0'), 0, 100)
+        if (
+            mode not in ('half', 'full')
+            or amount is None
+            or values.keys() & {'gain', 'width'}
+        ):
+            return None
+        return audio_effects.Rectifier(
+            name='rectify', amount=amount / (100 if mode == 'full' else 200)
+        )
+    if values.keys() & _RECTIFIER_FIELDS:
         return None
     if kind == 'width' and 'gain' not in values:
         width = _bounded(values['width'], -100, 100) if 'width' in values else None
@@ -557,6 +571,14 @@ def _effect_opcodes(
 
 
 def _stage_opcodes(processor: audio_effects.Processor, rate: float) -> list[str] | None:
+    if isinstance(processor, audio_effects.Rectifier):
+        if processor.mix != 1:
+            return None
+        percent = inverse_value(
+            100 * processor.amount, lambda n: n / 100, processor.amount, 0, 100
+        )
+        if percent is not None:
+            return ['type=rectify', 'rectify_mode=full', f'rectify={percent!r}']
     if (
         isinstance(processor, audio_effects.Gain)
         and processor.mix == 1
@@ -703,7 +725,15 @@ def _issue(issues: list[UnimplementedFeature], path: str, reason: str) -> None:
 
 _FILTER_FIELDS = {'filter_type', 'filter_cutoff', 'filter_resonance'}
 _EQ_FIELDS = {'eq_type', 'eq_freq', 'eq_bw', 'eq_gain'}
-_PROCESSOR_FIELDS = {'type', 'gain', 'width', *_FILTER_FIELDS, *_EQ_FIELDS}
+_RECTIFIER_FIELDS = {'rectify_mode', 'rectify'}
+_PROCESSOR_FIELDS = {
+    'type',
+    'gain',
+    'width',
+    *_FILTER_FIELDS,
+    *_EQ_FIELDS,
+    *_RECTIFIER_FIELDS,
+}
 _SECTION_FIELDS = {'output', 'bus', 'directtomain', *_PROCESSOR_FIELDS}
 _RETURN = re.compile(r'fx([0-9]+)to(main|mix)')
 _MAX_EFFECT_BUS = 256

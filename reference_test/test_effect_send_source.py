@@ -307,6 +307,20 @@ def test_static_effect_width_uses_pinned_crossmix(
             False,
             id='eq-minimum-q',
         ),
+        pytest.param('type=rectify', 'fx1', False, id='rectify-defaults'),
+        pytest.param('type=rectify rectify=100', 'fx1', False, id='rectify-half'),
+        pytest.param(
+            'type=rectify rectify_mode=full rectify=100',
+            'fx1',
+            False,
+            id='rectify-full',
+        ),
+        pytest.param(
+            'type=rectify rectify_mode=full rectify=37.5',
+            'main',
+            False,
+            id='main-rectify-partial',
+        ),
         *[
             pytest.param(
                 f'type=eq eq_freq=1700.5 eq_gain={g} eq_bw=1.375 eq_type={k}',
@@ -318,7 +332,7 @@ def test_static_effect_width_uses_pinned_crossmix(
         ],
     ],
 )
-def test_static_effect_preserves_stereo_filter_response(
+def test_static_effect_preserves_stereo_response(
     stage: str,
     bus: str,
     step_response: bool,
@@ -334,6 +348,8 @@ def test_static_effect_preserves_stereo_filter_response(
     folder.mkdir()
     excitation = np.zeros(harness.RATE)
     excitation[: harness.RATE if step_response else 1] = 0.125
+    if stage.startswith('type=rectify'):
+        excitation[32] = -0.125
     soundfile.write(folder / 'source.wav', excitation, harness.RATE, subtype='PCM_16')
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
