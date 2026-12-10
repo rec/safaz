@@ -994,8 +994,85 @@ def test_direct_gain_uses_the_callback_cc_trajectory(
         timeline,
         probe,
         audio,
-        direct_gain_callback=True,
+        direct_cc_callback=True,
         roundtrip_rtol=3 * np.finfo(np.float32).eps if case.endswith('volume') else 0,
+        block=block,
+        preload=True,
+        replay_from=13 * block,
+    ):
+        np.testing.assert_allclose(
+            actual[: 20 * block],
+            audio[: 20 * block],
+            rtol=0,
+            atol=3 * harness.PCM_ERROR,
+        )
+
+
+@pytest.mark.parametrize('block', [256, 257])
+@pytest.mark.parametrize(
+    ('case', 'controls'),
+    [
+        pytest.param(
+            'negative-linear',
+            'pitch_oncc21=-1200 pitch_stepcc21=300 pitch_oncc22=300',
+            id='negative-linear',
+        ),
+        pytest.param(
+            'smoothed-stepped',
+            'pitch_oncc21=1200 pitch_curvecc21=2 pitch_stepcc21=300 '
+            'pitch_smoothcc21=2 pitch_oncc22=-300',
+            id='smoothed-stepped',
+        ),
+    ],
+)
+def test_direct_pitch_uses_the_callback_cc_trajectory(
+    block: int,
+    case: str,
+    controls: str,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Direct pitch CC qualification requires the pinned sfizz probe')
+    folder = reference_paths[3] / f'direct-pitch-callback-{block}-{case}'
+    folder.mkdir()
+    rate = harness.RATE
+    sample = (2048 + np.minimum(np.arange(rate), 24_000)) / 32768
+    soundfile.write(folder / 'sample.wav', sample, rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<region> sample=sample.wav key=60 pitch_keytrack=0 amp_veltrack=0 '
+        f'pan=-100 loop_mode=no_loop ampeg_release=0.45 {controls}\n'
+    )
+    timeline = [
+        (block, 'n', 60, 127),
+        (2 * block + 101, 'c', 21, 96),
+        (2 * block + 159, 'c', 22, 100),
+        (2 * block + 179, 'c', 21, 127),
+        (8 * block + 63, 'c', 21, 21),
+        (9 * block + 111, 'c', 21, 32),
+        (12 * block, 'f', 60, 0),
+        (13 * block + 97, 'c', 21, 127),
+        (13 * block + 179, 'c', 22, 50),
+    ]
+    events = folder / 'events.txt'
+    events.write_text(''.join(f'{t} {m} {k} {v}\n' for t, m, k, v in timeline))
+    audio = _probe_callback_pressure(
+        sfz, events, folder / 'reference.f32', probe, block, preload=True
+    )
+    slopes = np.diff(audio[2 * block : 12 * block, 0])
+    assert np.min(slopes) > 0
+    assert np.max(slopes) > 1.5 * np.min(slopes)
+    for actual in _render_callback_pressure(
+        sfz,
+        events,
+        timeline,
+        probe,
+        audio,
+        direct_cc_callback=True,
+        roundtrip_rtol=3 * np.finfo(np.float32).eps,
         block=block,
         preload=True,
         replay_from=13 * block,
@@ -1018,7 +1095,7 @@ def _render_callback_pressure(
     flex_envelope_response: FlexEnvelopeResponse = 'diagnose',
     lfo_rate_response: LfoRateResponse = 'diagnose',
     lfo_depth_response: LfoDepthResponse = 'diagnose',
-    direct_gain_callback: bool = False,
+    direct_cc_callback: bool = False,
     roundtrip_rtol: float = 0.0,
     replay_from: int | None = None,
     block: int = 256,
@@ -1026,6 +1103,7 @@ def _render_callback_pressure(
 ) -> list[np.ndarray]:
     folder = sfz.parent
     rate = harness.RATE
+    cc_response = 'sfizz_callback' if direct_cc_callback else 'portable_ramp'
     options = dict(
         direct_key_pressure_response='sfizz_callback',
         flex_envelope_response=flex_envelope_response,
@@ -1038,13 +1116,9 @@ def _render_callback_pressure(
         filter_response='sfizz_rbj',
         eq_lfo_response='sfizz_waveforms',
         eq_response='sfizz_rbj',
-        pitch_cc_response='portable_ramp',
-        volume_cc_response='sfizz_callback'
-        if direct_gain_callback
-        else 'portable_ramp',
-        amplitude_cc_response='sfizz_callback'
-        if direct_gain_callback
-        else 'portable_ramp',
+        pitch_cc_response=cc_response,
+        volume_cc_response=cc_response,
+        amplitude_cc_response=cc_response,
         pan_cc_response='portable_ramp',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),

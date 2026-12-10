@@ -442,7 +442,8 @@ def support_table() -> str:
         'the shared MIDI binding, predefined curves 0–6, and integer smoothing '
         'times in milliseconds. It also resolves sparse `<curve>` tables '
         'for pitch CCs. Positive depths support CC steps through a held-value '
-        'lookup table.',
+        'lookup table. `pitch_cc_response="sfizz_callback"` interpolates ordinary '
+        'controllers within each render block and preserves steps and smoothing.',
         '`volume_cc_response="portable_ramp"` maps `volume_onccN` to dB gain '
         'with the same curves and portable controller ramp. '
         '`volume_cc_response="sfizz_callback"` interpolates ordinary MIDI '

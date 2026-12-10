@@ -1046,6 +1046,12 @@ uninitialized pitch CC starts at zero except for CC 7, 10, and 11, which use
 duration, and MIDI controller. It writes custom tables with explicit indices
 and shares identical tables across regions.
 
+Select `pitch_cc_response="sfizz_callback"` for direct pitch controlled by
+ordinary MIDI CCs 0 through 127. Each callback resolves the individual CC
+curves, steps, and smoothing before adding the resulting pitch changes in
+cents. The trajectory continues through note release. Export with the MIDI
+binding preserves the effective timing settings and controller curve.
+
 `volume_cc_response="portable_ramp"` maps `volume_onccN` and its legacy
 `gain_ccN` spelling to depths from −144 to +48 dB. The same MIDI defaults,
 custom tables, predefined curves, and per-part smoothing apply. Contributions

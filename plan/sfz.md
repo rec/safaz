@@ -557,9 +557,16 @@ without a terminal hold remain open.
   enge renderers. The first 8,192 re-exported frames agree within three
   binary32 relative epsilon units. The first 20 enge callbacks match
   pinned sfizz within `6 / 32768` sample units. Callback retargeting is
-  qualified against the pinned arm64 build. Other sfizz builds and
-  callback timing for direct pitch, spatial, filter, and EQ controls
-  still need qualification.
+  qualified against the pinned arm64 build. With
+  `pitch_cc_response="sfizz_callback"`, the 256- and 257-frame fixtures
+  verify the combined cents contributions of two controllers, including
+  negative depth, a smoothed stepped reverse curve, and changes during
+  release. The first 8,192 re-exported frames agree within three binary32
+  relative epsilon units. The first 20 enge callbacks match the pinned
+  rising sample ramp within `6 / 32768` sample units. Both offline
+  backends and native live replay the release snapshot exactly.
+  Other sfizz builds and callback timing for direct spatial, filter,
+  and EQ controls still need qualification.
   Live CCs also modulate both cutoffs and resonances through the filter
   bounds shared with tracking, envelopes, and LFOs. The reference fixtures
   check held filter values against pinned sfizz and verify portable ramp

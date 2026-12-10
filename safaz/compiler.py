@@ -223,7 +223,9 @@ def compile_instrument(
     sample_window_response: SampleWindowResponse = 'diagnose',
     loop_point_response: LoopPointResponse = 'diagnose',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
-    pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    pitch_cc_response: Literal[
+        'diagnose', 'portable_ramp', 'sfizz_callback'
+    ] = 'diagnose',
     volume_cc_response: Literal[
         'diagnose', 'portable_ramp', 'sfizz_callback'
     ] = 'diagnose',
@@ -358,7 +360,7 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ loop point response: {loop_point_response}')
     if cc_crossfade_response not in ('diagnose', 'portable_ramp', 'sfizz_endpoints'):
         raise ValueError(f'Unknown SFZ CC crossfade response: {cc_crossfade_response}')
-    if pitch_cc_response not in ('diagnose', 'portable_ramp'):
+    if pitch_cc_response not in ('diagnose', 'portable_ramp', 'sfizz_callback'):
         raise ValueError(f'Unknown SFZ pitch CC response: {pitch_cc_response}')
     if volume_cc_response not in ('diagnose', 'portable_ramp', 'sfizz_callback'):
         raise ValueError(f'Unknown SFZ volume CC response: {volume_cc_response}')
@@ -4274,6 +4276,8 @@ def _continuous_cc(
                 else target
             )
             reason = f'SFZ {target} CC requires {profile}_cc_response="portable_ramp"'
+            if target in ('amplitude', 'pitch', 'volume') and 0 <= number <= 127:
+                reason += ' or "sfizz_callback"'
         elif not midi_available and channel_pressure:
             reason = (
                 'SFZ channel pressure CC129 requires a shared MIDI channel binding '

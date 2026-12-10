@@ -25,7 +25,7 @@ def compile_modulation(
     midi: bool = False,
     bend: Literal['diagnose', 'sfizz_symmetric', 'portable_ramp'] = 'sfizz_symmetric',
     document: bool = False,
-    pitch_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    pitch_cc: Literal['diagnose', 'portable_ramp', 'sfizz_callback'] = 'diagnose',
     volume_cc: Literal['diagnose', 'portable_ramp', 'sfizz_callback'] = 'diagnose',
     amplitude_cc: Literal['diagnose', 'portable_ramp', 'sfizz_callback'] = 'diagnose',
     pan_cc: Literal['diagnose', 'portable_ramp'] = 'diagnose',
@@ -540,9 +540,10 @@ def test_amplitude_cc_multiplies_volume_gain_and_round_trips(
 
 
 @pytest.mark.parametrize(
-    ('target', 'depth', 'step'), [('amplitude', 63, 8), ('volume', 11.25, 2.5)]
+    ('target', 'depth', 'step'),
+    [('amplitude', 63, 8), ('volume', 11.25, 2.5), ('pitch', 740.5, 25)],
 )
-def test_direct_gain_callback_round_trips_a_custom_curve_and_step(
+def test_direct_cc_callback_round_trips_a_custom_curve_and_step(
     target: str, depth: float, step: float
 ) -> None:
     imported = compile_modulation(
@@ -552,6 +553,7 @@ def test_direct_gain_callback_round_trips_a_custom_curve_and_step(
         f'{target}_stepcc21={step} {target}_smoothcc21=2',
         document=True,
         midi=True,
+        pitch_cc='sfizz_callback',
         amplitude_cc='sfizz_callback',
         volume_cc='sfizz_callback',
     )
@@ -569,6 +571,7 @@ def test_direct_gain_callback_round_trips_a_custom_curve_and_step(
         exported.contents,
         document=True,
         midi=True,
+        pitch_cc='sfizz_callback',
         amplitude_cc='sfizz_callback',
         volume_cc='sfizz_callback',
     )

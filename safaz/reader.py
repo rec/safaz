@@ -91,7 +91,9 @@ def read(
     sample_window_response: SampleWindowResponse = 'diagnose',
     loop_point_response: LoopPointResponse = 'diagnose',
     cc_crossfade_response: CcCrossfadeResponse = 'diagnose',
-    pitch_cc_response: Literal['diagnose', 'portable_ramp'] = 'diagnose',
+    pitch_cc_response: Literal[
+        'diagnose', 'portable_ramp', 'sfizz_callback'
+    ] = 'diagnose',
     volume_cc_response: Literal[
         'diagnose', 'portable_ramp', 'sfizz_callback'
     ] = 'diagnose',

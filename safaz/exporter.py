@@ -4402,7 +4402,7 @@ def _continuous_cc_export(
         or (
             callback is not None
             and not key_pressure
-            and (pressure or target not in ('amplitude', 'volume'))
+            and (pressure or target not in ('amplitude', 'pitch', 'volume'))
         )
         or (
             key_pressure
