@@ -384,6 +384,23 @@ def _effect_processor(
     values: dict[str, str], rate: float
 ) -> audio_effects.Processor | None:
     kind = values.get('type')
+    if kind == 'lofi':
+        if values.keys() & (_PROCESSOR_FIELDS - {'type', *_LOFI_FIELDS}):
+            return None
+        bit_reduction = _bounded(values.get('bitred', '0'), 0, 100)
+        decimation = _bounded(values.get('decim', '0'), 0, 100)
+        if bit_reduction is None or decimation is None:
+            return None
+        processor = audio_effects.Lofi(
+            name='lofi', bit_reduction=bit_reduction, decimation=decimation
+        )
+        try:
+            processor.phase_increment(rate)
+        except ValueError:
+            return None
+        return processor
+    if values.keys() & _LOFI_FIELDS:
+        return None
     upper = cutoff_limit(rate)
     if kind in ('filter', 'eq') and upper < 1:
         return None
@@ -571,6 +588,18 @@ def _effect_opcodes(
 
 
 def _stage_opcodes(processor: audio_effects.Processor, rate: float) -> list[str] | None:
+    if isinstance(processor, audio_effects.Lofi):
+        if processor.mix != 1:
+            return None
+        try:
+            processor.phase_increment(rate)
+        except ValueError:
+            return None
+        return [
+            'type=lofi',
+            f'bitred={processor.bit_reduction!r}',
+            f'decim={processor.decimation!r}',
+        ]
     if isinstance(processor, audio_effects.Rectifier):
         if processor.mix != 1:
             return None
@@ -726,6 +755,7 @@ def _issue(issues: list[UnimplementedFeature], path: str, reason: str) -> None:
 _FILTER_FIELDS = {'filter_type', 'filter_cutoff', 'filter_resonance'}
 _EQ_FIELDS = {'eq_type', 'eq_freq', 'eq_bw', 'eq_gain'}
 _RECTIFIER_FIELDS = {'rectify_mode', 'rectify'}
+_LOFI_FIELDS = {'bitred', 'decim'}
 _PROCESSOR_FIELDS = {
     'type',
     'gain',
@@ -733,6 +763,7 @@ _PROCESSOR_FIELDS = {
     *_FILTER_FIELDS,
     *_EQ_FIELDS,
     *_RECTIFIER_FIELDS,
+    *_LOFI_FIELDS,
 }
 _SECTION_FIELDS = {'output', 'bus', 'directtomain', *_PROCESSOR_FIELDS}
 _RETURN = re.compile(r'fx([0-9]+)to(main|mix)')

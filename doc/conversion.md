@@ -197,8 +197,8 @@ The last `directtomain` scales its return after processing. Numbered
 effect sends still take their input directly from each slot after pan.
 With no Main stages, `directtomain` scales the ordinary dry signal.
 Each bus supports identity or an ordered chain of explicit `type=gain`,
-`type=width`, `type=filter`, `type=eq` and `type=rectify` stages. Put each
-stage in its own `<effect>` section with the same output and bus. Export
+`type=width`, `type=filter`, `type=eq`, `type=rectify` and `type=lofi` stages.
+Put each stage in its own `<effect>` section with the same output and bus. Export
 writes one section per stage of a linear stereo graph and folds omitted-type identity
 sections into the bus's routing.
 Explicit effect `width` values from -100 to 100 follow the pinned
@@ -227,6 +227,11 @@ Static `type=rectify` accepts `rectify=0` through `100` with
 Both modes pass through the two-times all-pass resampler even at zero
 amount. Export writes the equivalent full-wave percentage.
 `rectify_onccN` remains diagnosed.
+Static `type=lofi` accepts `bitred` and `decim` from 0 to 100. Each
+defaults to zero, which bypasses that stage. Each active stage uses
+the all-pass downsampler. Decimation keeps its clock and held value
+through silent buffers and snapshots. Depths with no representable
+decimation clock and LoFi controller or modulation opcodes retain diagnostics.
 Inherited `effectN` values send a percentage of each slot's post-pan signal
 to the numbered bus. The last inherited or local value wins for each index.
 The last `fxNtomain` and `fxNtomix` values for each index independently set

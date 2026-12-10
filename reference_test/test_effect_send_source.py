@@ -308,6 +308,12 @@ def test_static_effect_width_uses_pinned_crossmix(
             id='eq-minimum-q',
         ),
         pytest.param('type=rectify', 'fx1', False, id='rectify-defaults'),
+        pytest.param('type=lofi', 'fx1', False, id='lofi-bypass'),
+        pytest.param('type=lofi bitred=83.5', 'fx1', False, id='lofi-bitred'),
+        pytest.param('type=lofi decim=61.25', 'main', False, id='lofi-decim'),
+        pytest.param(
+            'type=lofi bitred=71.5 decim=100', 'fx1', False, id='lofi-combined'
+        ),
         pytest.param('type=rectify rectify=100', 'fx1', False, id='rectify-half'),
         pytest.param(
             'type=rectify rectify_mode=full rectify=100',
@@ -350,21 +356,30 @@ def test_static_effect_preserves_stereo_response(
     excitation[: harness.RATE if step_response else 1] = 0.125
     if stage.startswith('type=rectify'):
         excitation[32] = -0.125
+    lofi = stage.startswith('type=lofi')
+    if lofi:
+        # An excitation confined to the onset block keeps the pinned
+        # stream's held boundary frame out of the processor comparison.
+        time = np.arange(240) / harness.RATE
+        excitation[: len(time)] = 0.22 * np.cos(2 * pi * 749 * time) + 0.16 * np.sin(
+            2 * pi * 3200 * time
+        )
     soundfile.write(folder / 'source.wav', excitation, harness.RATE, subtype='PCM_16')
     sfz = folder / 'instrument.sfz'
+    end = harness.RATE - 1 if step_response else 4095
     sfz.write_text(
         '<control> set_cc7=127\n'
         '<effect> output=1 bus=fx1 type=gain gain=-6 directtomain=25 fx1tomix=65\n'
         f'<effect> output=1 bus={bus} {stage}\n'
-        f'<global> sample=source.wav end={harness.RATE - 1 if step_response else 4095} '
+        f'<global> sample=source.wav end={end} '
         'loop_mode=one_shot amp_veltrack=0 '
         'pitch_keytrack=0 output=1 effect1=75\n'
         '<region> key=60 pan=-100\n'
         '<region> key=61 pan=100\n'
     )
-    onsets = [256, 512]
+    onsets = [256, 30720 if lofi else 512]
     events = folder / 'events.txt'
-    events.write_text('256 n 60 127\n512 n 61 127\n')
+    events.write_text(''.join(f'{t} n {key} 127\n' for key, t in enumerate(onsets, 60)))
     imported = reader.read(
         sfz,
         output_channels=['left', 'right', 'aux-left', 'aux-right'],
@@ -410,8 +425,8 @@ def test_static_effect_preserves_stereo_response(
         folder,
         onsets,
         reference,
-        comparison=(0, 32000 if step_response else 256),
-        replay=True,
+        comparison=(0, 8192 if lofi else 32000 if step_response else 256),
+        replay_offset=384 if lofi else 16,
     )
 
 
@@ -541,7 +556,7 @@ def _compare_renderers(
     reference: np.ndarray,
     *,
     comparison: tuple[int, int] = (64, 128),
-    replay: bool = False,
+    replay_offset: int | None = None,
 ) -> None:
     score, binding = imported.instrument, imported.binding
     assert score is not None and binding is not None
@@ -564,7 +579,7 @@ def _compare_renderers(
     )
     live = np.empty(reference.shape, dtype=np.float64)
     boundaries = list(range(0, harness.RATE, block_size)) + [harness.RATE]
-    split = onsets[0] + 16 if replay else None
+    split = onsets[0] + replay_offset if replay_offset is not None else None
     if split is not None:
         boundaries.append(split)
         boundaries.sort()

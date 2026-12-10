@@ -9,6 +9,7 @@ from ufor.audio_effects import (
     Filter,
     Gain,
     InputSource,
+    Lofi,
     ProcessorSource,
     Rectifier,
 )
@@ -338,6 +339,8 @@ def test_static_width_effect_rejects_noncanonical_channel_matrix() -> None:
         '<effect> bus=fx1 type=eq eq_freq=800 eq_freq_oncc1=400 fx1tomain=50',
         '<effect> bus=fx1 type=rectify rectify_oncc1=50 fx1tomain=50',
         '<effect> bus=fx1 type=rectify rectify_mode=unknown fx1tomain=50',
+        '<effect> bus=fx1 type=lofi bitred_oncc1=50 fx1tomain=50',
+        '<effect> bus=fx1 type=lofi decim=0.000001 fx1tomain=50',
         '<effect> bus=fx1 fx1tomain=101',
         '<effect> bus=fx1 fx1tomain=50\n<effect> bus=main type=fverb',
         '<effect> bus=fx1 type=gain gain=6 fx1tomain=50\n<effect> bus=fx1 type=fverb',
@@ -432,6 +435,22 @@ def test_rectifier_exports_the_equivalent_full_wave_blend(
     written = exporter.write(score, output_response=PROFILE)
     assert written.complete
     assert f'rectify_mode=full\nrectify={100 * amount!r}\n' in written.contents
+    restored = compile_effects(written.contents)
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.body.effect_buses == score.body.effect_buses
+
+
+def test_lofi_round_trips_independent_reduction_and_decimation() -> None:
+    imported = compile_effects(
+        '<effect> bus=fx1 type=lofi bitred=22.5 decim=64.125 fx1tomain=80\n'
+        '<region> sample=source.wav effect1=50'
+    )
+    assert imported.complete and (score := imported.instrument) is not None
+    assert score.body.effect_buses[0].graph.processors == [
+        Lofi(name='lofi', bit_reduction=22.5, decimation=64.125)
+    ]
+    written = exporter.write(score, output_response=PROFILE)
+    assert written.complete
     restored = compile_effects(written.contents)
     assert restored.complete and restored.instrument is not None
     assert restored.instrument.body.effect_buses == score.body.effect_buses
