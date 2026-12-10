@@ -646,10 +646,18 @@ without a terminal hold remain open.
   prepared trace keeps the original attack entry after the sampler exhausts
   its audio. uFor can resume Rust sample selection from a snapshot. Matching
   the release rule also needs resumable lifecycle state and the renderer's
-  actual active attacks at the release frame. Pitch modulation and transport
-  can move the start or end of an attack, so source metadata alone cannot
-  supply that state. Eligibility has to be resolved before chokes and voice
-  limits take effect.
+  attack allocations at the host callback boundary. In the pinned probe, a
+  64-frame schedule finishes the attack's terminal fade before the release
+  dispatch. A 2,048-frame schedule admits the same release because the
+  callback receives the event before it renders and retires the attack.
+  Both schedules are already silent on the attack channel at the release
+  frame. The result holds for immediate note-off and sustain pedal-up.
+  Callback state must include attacks admitted by preceding events in the
+  callback. The matching rule uses the voice's stored note key and velocity,
+  even during retirement. A renderer must retain those facts until the
+  attack slot is freed. Pitch modulation and transport can move that
+  boundary. Resolve release eligibility before applying its chokes and
+  voice limits.
   The pinned `rt_dead` fixture uses a release-only region and a matching
   note with no attack sample. Explicit `off` stays silent. Explicit `on`
   plays at note-off, or at pedal-up if sustain holds the release. The

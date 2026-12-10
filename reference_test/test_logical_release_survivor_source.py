@@ -1,3 +1,4 @@
+import subprocess
 from pathlib import Path
 from shutil import copyfile
 
@@ -15,6 +16,62 @@ from ufor.samples import trace
 from safaz.exporter import write
 from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
+
+
+@pytest.mark.parametrize('pedal', ['none', 'sustain'])
+@pytest.mark.parametrize(('block', 'sounds'), [(64, False), (2048, True)])
+def test_logical_release_checks_attack_retirement_at_callback_boundary(
+    block: int,
+    sounds: bool,
+    pedal: str,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Exact event timing requires the pinned sfizz MIDI probe')
+    source, _, _, output = reference_paths
+    harness.verify_source(source)
+    rate = harness.RATE
+    folder = output / f'release-attack-retirement-{block}-{pedal}'
+    folder.mkdir()
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127 hint_ram_based=1\n'
+        '<global> amp_veltrack=0 pitch_keytrack=0\n'
+        '<region> sample=attack.wav key=60 end=621 loop_mode=one_shot\n'
+        '<region> sample=release.wav key=60 end=1999 '
+        'trigger=release loop_mode=one_shot rt_dead=off\n'
+    )
+    for name, channel in [('attack', 0), ('release', 1)]:
+        audio = np.zeros((rate, 2))
+        audio[:, channel] = 0.125
+        soundfile.write(folder / f'{name}.wav', audio, rate, subtype='PCM_16')
+    # The attack's terminal fade includes sfizz's 50 ms fade below -80 dB.
+    # The short callbacks finish it before the event. The long callback
+    # spans both the end of that fade and the release event.
+    onset, tick = 4096, 7680
+    events = folder / 'events.txt'
+    events.write_text(
+        f'0 c 64 127\n{onset} n 60 100\n{onset + 256} f 60 0\n{tick} c 64 0\n'
+        if pedal == 'sustain'
+        else f'{onset} n 60 100\n{tick} f 60 0\n'
+    )
+    path = folder / 'reference.f32'
+    subprocess.run(
+        [probe, str(sfz), str(events), str(path), '2', str(block)],
+        check=True,
+        timeout=120,
+    )
+    reference = np.fromfile(path, dtype=np.float32).reshape(-1, 2)
+    soundfile.write(folder / 'reference.wav', reference, rate, subtype='FLOAT')
+    assert np.min(reference[onset + 32 : onset + 256, 0]) > 100 * harness.PCM_ERROR
+    assert np.max(np.abs(reference[tick:, 0])) <= harness.PCM_ERROR
+    assert np.max(np.abs(reference[:tick, 1])) <= harness.PCM_ERROR
+    if sounds:
+        assert np.min(reference[tick : tick + 256, 1]) > 100 * harness.PCM_ERROR
+    else:
+        assert np.max(np.abs(reference[tick:, 1])) <= harness.PCM_ERROR
 
 
 @pytest.mark.parametrize('pedal', ['none', 'sustain'])
