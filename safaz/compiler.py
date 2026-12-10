@@ -717,14 +717,8 @@ def compile_instrument(
                     pan_law=processing.PanLaw.sfizz,
                     logical_release_at_note_off='release' in release_history_triggers,
                     logical_release_checks_callback_attacks=logical_release_response
-                    == 'sfizz_callback'
-                    and (
-                        sostenuto
-                        or any(
-                            s.trigger == enums.TriggerKind.logical_release
-                            for s in slots
-                        )
-                    ),
+                    == 'sfizz_callback',
+                    release_attacks_by_key=logical_release_response == 'sfizz_callback',
                     suppress_delayed_release_chokes=logical_release_response
                     == 'sfizz_callback'
                     and any(

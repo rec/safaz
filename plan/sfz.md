@@ -701,11 +701,12 @@ without a terminal hold remain open.
   velocity at physical note-off. Both offline backends and native live
   reproduce those releases. In the repeated-key attack fixture, a single
   note-off releases the newer, uncaptured attack. The older attack on the
-  same key stays latched until sostenuto-up. The pinned player applies
+  same key stays latched until sostenuto-up. The callback profile applies
   note-off to all attack voices on the key and checks each voice's pedal
-  latch. uFor currently addresses attacks by the MIDI binding's paired
-  trigger, so this attack dispatch and its interaction with voice pools
-  remain open.
+  latch. Both offline backends and native live reproduce the repeated
+  attacks with neither pedal, sustain, and sostenuto, under both MIDI
+  trigger-pairing policies. The interactions with voice pools still need
+  qualification.
   The logical release profile stores selection per trigger at physical
   note-off. Shared uFor tests cover
   overlapping same-key release history, and the pinned reference covers

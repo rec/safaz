@@ -1248,6 +1248,10 @@ pass the sampler's `callback_voices()` at its start. Save the trace
 checkpoint alongside the renderer snapshot. Match the reference callback
 schedule when comparing release timing. Attack lifetime also depends on the
 selected sample-end profile and the renderer's release envelope.
+The callback profile applies note-off to all attack voices on the released
+key in its part. One-shots continue playing, and an attack held by sustain
+or captured by sostenuto waits for its own pedal conditions to clear. The
+MIDI binding still pairs notes by trigger for release-layer selection.
 An eligible immediate release dispatches its group chokes at note-off.
 When sustain delays the release, the voice starts at pedal-up without
 dispatching its group chokes. The callback profile preserves this rule

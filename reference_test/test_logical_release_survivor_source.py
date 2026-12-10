@@ -164,7 +164,7 @@ def test_sostenuto_captures_release_keys_at_pedal_down(
         tuple(np.flatnonzero(c > 100 * harness.PCM_ERROR).tolist() for c in changes.T)
         == starts
     )
-    prepared, performance, reexport = _prepare_sostenuto_sampler(sfz, timeline)
+    prepared, performance, reexport = _prepare_callback_sampler(sfz, timeline)
     np.testing.assert_array_equal(
         _release_probe(probe, reexport, events, 256), reference
     )
@@ -248,7 +248,7 @@ def test_sostenuto_holds_only_a_captured_attack(
         )
         assert any(i.location.opcode == 'sustain_sw' for i in disabled.unimplemented)
         return
-    prepared, performance, reexport = _prepare_sostenuto_sampler(sfz, timeline)
+    prepared, performance, reexport = _prepare_callback_sampler(sfz, timeline)
     np.testing.assert_array_equal(
         _release_probe(probe, reexport, events, 256), reference
     )
@@ -317,7 +317,7 @@ def test_sostenuto_retains_the_velocity_captured_before_a_same_key_retrigger(
     assert levels[1] > 2 * levels[0]
     np.testing.assert_allclose(levels[2:], levels[:2], atol=harness.PCM_ERROR, rtol=0)
 
-    prepared, performance, reexport = _prepare_sostenuto_sampler(sfz, timeline)
+    prepared, performance, reexport = _prepare_callback_sampler(sfz, timeline)
     np.testing.assert_array_equal(
         _release_probe(probe, reexport, events, 256), reference
     )
@@ -336,8 +336,18 @@ def test_sostenuto_retains_the_velocity_captured_before_a_same_key_retrigger(
             )
 
 
+@pytest.mark.parametrize('pairing', ['oldest', 'newest'])
+@pytest.mark.parametrize(
+    ('pedal_cc', 'held'),
+    [(None, (False, False)), (64, (True, True)), (66, (True, False))],
+    ids=['unheld', 'sustain', 'sostenuto'],
+)
 def test_sostenuto_latch_is_per_attack_for_retriggered_keys(
-    reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
+    pairing: Literal['oldest', 'newest'],
+    pedal_cc: int | None,
+    held: tuple[bool, bool],
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
@@ -345,7 +355,7 @@ def test_sostenuto_latch_is_per_attack_for_retriggered_keys(
     source, _, _, output = reference_paths
     harness.verify_source(source)
     rate = harness.RATE
-    folder = output / 'sostenuto-retriggered-attacks'
+    folder = output / f'pedal-retriggered-attacks-{pedal_cc}-{pairing}'
     folder.mkdir()
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
@@ -360,20 +370,47 @@ def test_sostenuto_latch_is_per_attack_for_retriggered_keys(
         audio[:, channel] = 0.125
         soundfile.write(folder / name, audio, rate, subtype='PCM_16')
     events = folder / 'events.txt'
+    timeline = [
+        (512, 'n', 60, 32),
+        (1536, 'n', 60, 96),
+        (4096, 'f', 60, 0),
+        (12288, 'f', 60, 0),
+    ]
+    if pedal_cc is not None:
+        timeline.extend([(1024, 'c', pedal_cc, 127), (8192, 'c', pedal_cc, 0)])
+        timeline.sort()
     events.write_text(
-        '512 n 60 32\n'
-        '1024 c 66 127\n'
-        '1536 n 60 96\n'
-        '4096 f 60 0\n'
-        '8192 c 66 0\n'
-        '12288 f 60 0\n'
+        ''.join(f'{t} {m} {number} {value}\n' for t, m, number, value in timeline)
     )
     reference = _release_probe(probe, sfz, events, 256)
     soundfile.write(folder / 'reference.wav', reference, rate, subtype='FLOAT')
     assert np.min(reference[2048:4096]) > 100 * harness.PCM_ERROR
-    assert np.min(reference[7168:8192, 0]) > 100 * harness.PCM_ERROR
-    assert np.max(np.abs(reference[7168:8192, 1])) <= harness.PCM_ERROR
+    available = np.max(np.abs(reference[7168:8192]), axis=0)
+    np.testing.assert_array_equal(available > harness.PCM_ERROR, held)
     assert np.max(np.abs(reference[11264:12288])) <= harness.PCM_ERROR
+
+    prepared, performance, reexport = _prepare_callback_sampler(
+        sfz,
+        timeline,
+        release_pairing=pairing,
+        sostenuto_response='sfizz_default' if pedal_cc == 66 else 'diagnose',
+    )
+    np.testing.assert_array_equal(
+        _release_probe(probe, reexport, events, 256), reference
+    )
+    window = slice(7168, 8192)
+    for backend in ('numpy', 'native', 'live'):
+        rendered, _ = _render_release_callbacks(
+            prepared, performance, backend, 256, timeline[-1][0]
+        )
+        soundfile.write(folder / f'{backend}.wav', rendered, rate, subtype='FLOAT')
+        np.testing.assert_allclose(
+            rendered[window] * harness.MASTER_GAIN,
+            reference[window],
+            atol=2 * harness.PCM_ERROR,
+            rtol=0,
+        )
+        assert np.max(np.abs(rendered[11264:12288])) <= harness.PCM_ERROR
 
 
 @pytest.mark.parametrize(
@@ -886,18 +923,22 @@ def test_logical_release_checks_another_surviving_attack(
         )
 
 
-def _prepare_sostenuto_sampler(
-    sfz: Path, timeline: list[tuple[int, str, int, int]]
+def _prepare_callback_sampler(
+    sfz: Path,
+    timeline: list[tuple[int, str, int, int]],
+    *,
+    release_pairing: Literal['oldest', 'newest'] = 'oldest',
+    sostenuto_response: Literal['diagnose', 'sfizz_default'] = 'sfizz_default',
 ) -> tuple[sample_instrument.PreparedSampler, list[PerformanceEvent], Path]:
     binding = SfzMidiBindingRequest(
         instrument=ScoreReference(path='instrument.toml'),
         part='main',
-        repeated_key_release='oldest',
+        repeated_key_release=release_pairing,
     )
     compiled = read(
         sfz,
         logical_release_response='sfizz_callback',
-        sostenuto_response='sfizz_default',
+        sostenuto_response=sostenuto_response,
         midi_binding=binding,
     )
     assert compiled.complete and compiled.instrument and compiled.binding, (
@@ -907,7 +948,7 @@ def _prepare_sostenuto_sampler(
         compiled.instrument,
         midi_binding=compiled.binding,
         logical_release_response='sfizz_callback',
-        sostenuto_response='sfizz_default',
+        sostenuto_response=sostenuto_response,
     )
     assert exported.complete, exported.unimplemented
     reexport = sfz.with_name('roundtrip.sfz')
@@ -915,7 +956,7 @@ def _prepare_sostenuto_sampler(
     restored = read(
         reexport,
         logical_release_response='sfizz_callback',
-        sostenuto_response='sfizz_default',
+        sostenuto_response=sostenuto_response,
         midi_binding=binding,
     )
     assert restored.complete and restored.instrument and restored.binding

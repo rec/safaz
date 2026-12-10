@@ -276,6 +276,15 @@ def write(
             instrument.body.logical_release_checks_callback_attacks,
             'Logical-release export requires a profile matching the attack check',
         )
+    if callback_release != instrument.body.release_attacks_by_key and any(
+        s.trigger == enums.TriggerKind.start for s in instrument.body.slots
+    ):
+        _issue(
+            issues,
+            'body.release_attacks_by_key',
+            instrument.body.release_attacks_by_key,
+            'SFZ export requires a profile matching key-based attack release',
+        )
     if callback_release != instrument.body.suppress_delayed_release_chokes and any(
         s.trigger == enums.TriggerKind.logical_release and s.chokes
         for s in instrument.body.slots
