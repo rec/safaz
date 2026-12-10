@@ -21,7 +21,12 @@ from ufor.samples.instrument import (
     effective_settings,
 )
 from ufor.samples.onset import OnsetGrid
-from ufor.samples.source import BandLimitedSource, NoiseSource, SineSource
+from ufor.samples.source import (
+    BandLimitedSource,
+    NoiseSource,
+    SineSource,
+    generated_input_channels,
+)
 from ufor.samples.window import SourceWindowControls
 from ufor.streams import AudioType
 
@@ -755,6 +760,7 @@ def _region(
     sample_slice = None
     pitched_source = False
     oscillator_phase: float | None = None
+    stereo_noise = False
     if isinstance(slot, GeneratedSampleSlot):
         if slot.random_phase and generated_source_response not in (
             'portable_band_limited',
@@ -820,7 +826,13 @@ def _region(
             oscillator_phase = slot.source.phase_cycles
         elif isinstance(slot.source, NoiseSource):
             noise_sample = next(
-                (n for n, s in NOISE_SOURCES.items() if s == slot.source), None
+                (
+                    n
+                    for n, s in NOISE_SOURCES.items()
+                    if (s.distribution, s.peak)
+                    == (slot.source.distribution, slot.source.peak)
+                ),
+                None,
             )
             if noise_sample is None:
                 _issue(
@@ -831,11 +843,12 @@ def _region(
                 )
                 return None
             sample = noise_sample
+            stereo_noise = slot.source.stereo
         else:
             sample = '*silence'
         if slot.random_phase:
             oscillator_phase = -1.0
-        source_channels = 1
+        source_channels = len(generated_input_channels(slot.source))
     else:
         sample_slice = next(s for s in document.body.slices if s.name == slot.slice)
         asset = next(a for a in document.assets if a.name == sample_slice.asset)
@@ -944,6 +957,8 @@ def _region(
         opcodes.append(
             Opcode(name='oscillator_phase', value=_number_text(oscillator_phase))
         )
+    if stereo_noise:
+        opcodes.append(Opcode(name='oscillator_multi', value='3'))
     if pair:
         opcodes.append(Opcode(name='output', value=str(pair)))
     if spatial is not None:

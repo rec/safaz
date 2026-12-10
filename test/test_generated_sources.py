@@ -269,14 +269,17 @@ def test_band_limited_source_diagnoses_unsupported_controls_at_their_location(
     ('sample', 'distribution', 'peak'),
     [('noise', 'uniform', 1.0), ('gnoise', 'sum_of_four_uniforms', 0.8660254037844386)],
 )
+@pytest.mark.parametrize('oscillators', [None, 2, 3, 9])
 def test_noise_generators_round_trip_without_file_assets(
     tmp_path: Path,
     sample: str,
     distribution: Literal['uniform', 'sum_of_four_uniforms'],
     peak: float,
+    oscillators: int | None,
 ) -> None:
     sfz = tmp_path / 'noise.sfz'
-    sfz.write_text(f'<region> sample=*{sample} key=69 pitch_keytrack=0\n')
+    multi = f' oscillator_multi={oscillators}' if oscillators is not None else ''
+    sfz.write_text(f'<region> sample=*{sample} key=69 pitch_keytrack=0{multi}\n')
     disabled = read(sfz, generated_source_response='portable_band_limited')
     (issue,) = disabled.unimplemented
     assert isinstance(issue.location, SfzLocation) and issue.location.opcode == 'sample'
@@ -287,14 +290,31 @@ def test_noise_generators_round_trip_without_file_assets(
     assert not document.assets and not document.body.slices
     (slot,) = document.body.slots
     assert isinstance(slot, GeneratedSampleSlot)
-    assert slot.source == NoiseSource(distribution=distribution, peak=peak)
+    stereo = oscillators is not None and oscillators >= 3
+    assert slot.source == NoiseSource(
+        distribution=distribution, peak=peak, stereo=stereo
+    )
+    assert list(dict.fromkeys(r.input for r in slot.channels)) == (
+        ['left', 'right'] if stereo else ['mono']
+    )
     assert slot.mapping.reference_pitch_hz is None
     exported = write(document, generated_source_response='portable_noise')
     assert exported.complete and f'sample=*{sample}\n' in exported.contents
+    assert ('oscillator_multi=3\n' in exported.contents) == stereo
     sfz.write_text(exported.contents)
     restored = read(sfz, generated_source_response='portable_noise')
     assert restored.complete and restored.instrument is not None, restored.unimplemented
     assert restored.instrument.body.slots == [slot]
+
+
+def test_oscillator_multi_diagnoses_unison_on_periodic_sources(tmp_path: Path) -> None:
+    sfz = tmp_path / 'unison.sfz'
+    sfz.write_text('<region> sample=*sine key=69 oscillator_multi=3\n')
+    result = read(sfz, generated_source_response='portable_noise')
+    (issue,) = result.unimplemented
+    assert isinstance(issue.location, SfzLocation)
+    assert issue.location.opcode == 'oscillator_multi'
+    assert issue.location.line == 1
 
 
 @pytest.mark.parametrize('sample', ['sine', 'tri', 'square', 'saw'])

@@ -44,6 +44,7 @@ from ufor.samples.source import (
     GeneratedSource,
     SilenceSource,
     SineSource,
+    generated_input_channels,
 )
 from ufor.samples.variation import Variation
 from ufor.samples.window import SourceWindowControls
@@ -1541,12 +1542,14 @@ def _slot(
         if source is None:
             return None
         generated, random_phase = source
-    elif 'oscillator_phase' in declarations:
-        _add_unimplemented(
-            unimplemented,
-            declarations['oscillator_phase'],
-            'SFZ file oscillator phase requires a wavetable source profile',
-        )
+    else:
+        for name in ('oscillator_phase', 'oscillator_multi'):
+            if (opcode := declarations.get(name)) is not None:
+                _add_unimplemented(
+                    unimplemented,
+                    opcode,
+                    f'SFZ file {name} requires a wavetable source profile',
+                )
     if 'end' in values and _integer(values['end'], 'end', minimum=-1) <= (
         0 if sfizz_reverse_coordinates and values.get('direction') == 'reverse' else -1
     ):
@@ -1581,6 +1584,8 @@ def _slot(
     ) / sample.replace('\\', '/')
     metadata = asset_metadata[str(sample_path)] if generated is None else None
     source_channels = metadata.channels if metadata is not None else 1
+    if generated is not None:
+        source_channels = len(generated_input_channels(generated))
     baked_pair: list[str] | None = None
     output = declarations.get('output')
     if route_stereo_pairs:
@@ -2893,6 +2898,14 @@ def _generated_source(
             'Generated SFZ sources require a note-on region',
         )
         return None
+    if (multi := declarations.get('oscillator_multi')) is not None:
+        if noise is None:
+            _add_unimplemented(
+                issues, multi, 'Oscillator unison requires a stereo oscillator source'
+            )
+        else:
+            count = _integer(multi.value, 'oscillator_multi', minimum=1, maximum=9)
+            noise = noise.model_copy(update={'stereo': count >= 3})
     phase_cycles = 0.0
     random_phase = False
     if (phase := declarations.get('oscillator_phase')) is not None:

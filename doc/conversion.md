@@ -398,9 +398,12 @@ Unison, oscillator quality and generated source file bounds remain diagnosed.
 `generated_source_response="portable_noise"` also maps note-on
 `sample=*noise` to uniform noise with a peak of one and `sample=*gnoise`
 to the mean of four uniforms with a peak of `sqrt(3)/2`. Export uses these
-spellings for the corresponding exact portable levels. The portable voice
-draws from its own seeded sequence and uses elapsed voice frames as the sample
-index. Pinned sfizz provides the distribution and level reference. Its shared
+spellings for the corresponding exact portable levels. `oscillator_multi`
+values of one and two use a mono input. Values three through nine use
+independent left and right inputs. Export uses `oscillator_multi=3` for stereo
+noise. Left and right use alternating draws from the portable voice stream.
+Each portable voice uses its own seeded sequence, indexed by elapsed voice
+frames. Pinned sfizz provides the distribution and level reference. Its shared
 random stream produces a different sample sequence.
 [Pinned generated-waveform reference](../reference_test/test_generated_waveforms_source.py)
 

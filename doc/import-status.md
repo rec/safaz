@@ -206,7 +206,8 @@ strings stages on each bus.
 `sfizz_fixed_phase` maps built-in sine and silence to generated sampler slots.
 `portable_band_limited` adds triangle, square, and saw with an explicit
 portable phase, signed gain, and harmonic cutoff driven by the resolved pitch.
-`portable_noise` adds `*noise` and `*gnoise` with seeded per-voice playback.
+`portable_noise` adds `*noise` and `*gnoise` with seeded per-voice playback
+and independent stereo inputs for `oscillator_multi` values from three through nine.
 `portable_sampled` maps fixed flexible-envelope curves to sampled progress
 tables. `portable_stage_entry` captures CC-modulated stage duration and
 level at the exact segment boundary. `portable_dynamic` also refreshes

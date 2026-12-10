@@ -6,6 +6,13 @@ import harness
 import numpy as np
 import pytest
 import soundfile
+from enge.sample_instrument import OfflineSampler, prepare, prepare_trace
+from ufor.events import Trigger
+from ufor.interface import ScoreReference
+
+from safaz.exporter import write
+from safaz.model import SfzMidiBindingRequest
+from safaz.reader import read
 
 
 @pytest.mark.parametrize('shape', ['triangle', 'square', 'saw'])
@@ -177,8 +184,10 @@ def test_pinned_generated_noise_has_its_authored_distribution(
 
 
 @pytest.mark.parametrize('name', ['noise', 'gnoise'])
+@pytest.mark.parametrize('pan', [0, 25])
 def test_pinned_noise_uses_independent_stereo_draws_at_three_oscillators(
     name: str,
+    pan: int,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -189,20 +198,70 @@ def test_pinned_noise_uses_independent_stereo_draws_at_three_oscillators(
     harness.verify_source(source)
     deviations = []
     for count in (2, 3):
-        folder = output / f'generated-{name}-channels-{count}'
+        folder = output / f'generated-{name}-channels-{count}-pan-{pan}'
         folder.mkdir()
-        audio = _render(probe, folder, name, 69, f'pan=0 oscillator_multi={count}')
+        placement = pan if count == 3 else 0
+        audio = _render(
+            probe, folder, name, 69, f'pan={placement} oscillator_multi={count}'
+        )
         samples = audio[4096 : harness.RATE]
         left, right = samples.T
         levels = np.std(samples.astype(np.float64), axis=0)
         assert min(levels) > 0.02
-        assert levels[0] == pytest.approx(levels[1], rel=0.035)
+        if placement == 0:
+            assert levels[0] == pytest.approx(levels[1], rel=0.035)
         deviations.append(levels.mean())
         if count == 2:
             np.testing.assert_allclose(left, right, rtol=0, atol=harness.FLOAT_ERROR)
         else:
             assert abs(np.corrcoef(left, right)[0, 1]) < 0.025
-    assert deviations[1] == pytest.approx(deviations[0], rel=0.035)
+            imported = read(
+                folder / f'{name}.sfz',
+                generated_source_response='portable_noise',
+                midi_binding=SfzMidiBindingRequest(
+                    instrument=ScoreReference(path='instrument.toml'),
+                    part='main',
+                    repeated_key_release='oldest',
+                ),
+            )
+            assert imported.complete and imported.instrument is not None, (
+                imported.unimplemented
+            )
+            exported = write(
+                imported.instrument,
+                generated_source_response='portable_noise',
+                midi_binding=imported.binding,
+            )
+            assert exported.complete and 'oscillator_multi=3\n' in exported.contents
+            prepared = prepare(imported.instrument, {})
+            actions = prepare_trace(
+                prepared,
+                [
+                    Trigger(
+                        tick=256,
+                        ordinal=0,
+                        part='main',
+                        trigger_id='note',
+                        key=69,
+                        pitch_hz=440,
+                    )
+                ],
+                seed=1,
+            ).actions
+            portable = (
+                OfflineSampler(prepared, 'native').advance(actions, 0, harness.RATE)
+                * harness.MASTER_GAIN
+            )
+            soundfile.write(
+                folder / 'portable.wav', portable, harness.RATE, subtype='FLOAT'
+            )
+            samples = portable[4096:]
+            assert abs(np.corrcoef(samples.T)[0, 1]) < 0.025
+            np.testing.assert_allclose(
+                np.std(samples, axis=0), levels, rtol=0.035, atol=0
+            )
+    if pan == 0:
+        assert deviations[1] == pytest.approx(deviations[0], rel=0.035)
 
 
 def test_pinned_three_oscillator_unison_spreads_detuned_sines_across_stereo(

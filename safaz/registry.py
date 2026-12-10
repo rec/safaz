@@ -274,7 +274,8 @@ def support_table() -> str:
         'Export spells the triangle `*triangle`. '
         'Negative phase selects one seeded phase per periodic voice. '
         '`generated_source_response="portable_noise"` adds `*noise` and '
-        '`*gnoise` with seeded per-voice streams. '
+        '`*gnoise` with seeded per-voice streams. `oscillator_multi` from 3 '
+        'through 9 selects independent stereo streams for these generators. '
         'Generated slots participate in note release and chokes without a '
         'file asset. Other waveforms and file traversal '
         'remain diagnosed.',
@@ -727,6 +728,7 @@ PARSABLE_OPCODES = {
     'off_time',
     'offset',
     'offset_random',
+    'oscillator_multi',
     'oscillator_phase',
     'output',
     'pan',
@@ -809,6 +811,7 @@ AMBIGUOUS_OPCODES = {
     'note_polyphony',
     'note_selfmask',
     'off_time',
+    'oscillator_multi',
     'oscillator_phase',
     'amp_random',
     'delay_random',

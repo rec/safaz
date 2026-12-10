@@ -93,7 +93,9 @@ unison and waveguides remain open.
 Pinned three-oscillator sine unison at `oscillator_detune=100` uses a
 center-frequency component on the right, a component 100 cents below center
 at half gain in both channels, and a component 100 cents above center on the
-left. Portable unison source declarations and playback remain open.
+left. uFor represents that layout as a periodic oscillator stack with
+explicit detune and per-channel gains. safaz conversion and enge playback
+remain open.
 
 At 48 kHz, the pinned mono `*noise` fixture verifies uniform noise with a
 standard deviation of `1/sqrt(3)` relative to the sine's peak. `*gnoise`
@@ -106,12 +108,15 @@ mono sources. uFor prepares a noise-v1 key for each voice. Both enge offline
 backends and native live reproduce the two seeded distributions on overlapping
 voices with different keys. Irregular callback partitions preserve the voice
 sample clock, and native live snapshot replay is exact. Shared sfizz random
-stream parity and portable stereo generated noise remain open. Pinned
+stream parity remains open. Pinned
 `oscillator_multi=2` sends the same noise waveform to both centered outputs.
 With `oscillator_multi=3`, the two outputs have independent draws at the
-same RMS level as the centered mono case. uFor defines stereo noise with
-ordered left and right inputs and alternating draw indices for each frame.
-safaz conversion and enge playback for that stereo layout remain open.
+same RMS level as the centered mono case. `portable_noise` imports counts
+three through nine as stereo and exports count three. uFor and enge use
+alternating draw indices for the ordered left and right inputs. Both enge
+offline backends and native live reproduce the samples through overlap,
+release and snapshot replay. The 48 kHz reference fixtures match channel
+RMS for both distributions with centered and panned stereo placement.
 [Generated waveform reference](../reference_test/test_generated_waveforms_source.py)
 
 Static FX1 `type=width` maps to a stereo channel matrix. The pinned
