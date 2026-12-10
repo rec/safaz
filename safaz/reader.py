@@ -54,7 +54,9 @@ def read(
     note_polyphony_response: Literal['diagnose', 'portable_release'] = 'diagnose',
     timed_choke_response: TimedChokeResponse = 'diagnose',
     release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
-    logical_release_response: Literal['diagnose', 'sfizz_note_off'] = 'diagnose',
+    logical_release_response: Literal[
+        'diagnose', 'sfizz_note_off', 'sfizz_callback'
+    ] = 'diagnose',
     release_velocity_response: Literal[
         'paired_onset', 'sfizz_latest_key'
     ] = 'paired_onset',

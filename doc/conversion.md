@@ -1238,7 +1238,16 @@ fixtures cover matching attack voices and distinct played keys. With this
 profile, `rt_dead=on` allows a release region to sound when its note never
 started an attack. It still uses the authored release conditions and waits
 for pedal-up when sustain holds the note. Export preserves `rt_dead=on`.
-Explicit `rt_dead=off` needs the live attack eligibility check and is diagnosed.
+
+`logical_release_response="sfizz_callback"` also imports and exports the
+callback attack check for `rt_dead=off` and omitted `rt_dead`. A release
+needs an allocated note-on voice in its part whose key and velocity match
+the release region. `rt_dead=on` bypasses that check. For offline or live
+playback, prepare each host callback with enge's `prepare_trace_window` and
+pass the sampler's `callback_voices()` at its start. Save the trace
+checkpoint alongside the renderer snapshot. Match the reference callback
+schedule when comparing release timing. Attack lifetime also depends on the
+selected sample-end profile and the renderer's release envelope.
 
 `release_velocity_response="sfizz_latest_key"` uses the latest note-on
 velocity for the released key in its part. Physical note-off captures the

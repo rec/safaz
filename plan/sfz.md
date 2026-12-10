@@ -641,23 +641,21 @@ without a terminal hold remain open.
   notes within one part.
   At pedal-up after the released note's attack naturally ends, pinned sfizz
   emits the tail only if a surviving attack matches the release region's
-  key and velocity ranges. Both offline enge backends currently emit the
-  tail even when the surviving attack falls outside either range. uFor's
-  prepared trace keeps the original attack entry after the sampler exhausts
-  its audio. uFor can resume Rust sample selection from a snapshot. Matching
-  the release rule also needs resumable lifecycle state and the renderer's
-  attack allocations at the host callback boundary. In the pinned probe, a
+  key and velocity ranges. safaz's `sfizz_callback` profile imports and
+  exports that requirement for omitted `rt_dead` and `rt_dead=off`.
+  Both enge offline backends and native live reproduce the result with
+  compatible attacks and attacks outside either range. In the pinned probe, a
   64-frame schedule finishes the attack's terminal fade before the release
   dispatch. A 2,048-frame schedule admits the same release because the
   callback receives the event before it renders and retires the attack.
   Both schedules are already silent on the attack channel at the release
   frame. The result holds for immediate note-off and sustain pedal-up.
-  Callback state must include attacks admitted by preceding events in the
-  callback. The matching rule uses the voice's stored note key and velocity,
-  even during retirement. A renderer must retain those facts until the
-  attack slot is freed. Pitch modulation and transport can move that
-  boundary. Resolve release eligibility before applying its chokes and
-  voice limits.
+  The enge paths reproduce the dispatch and replay it from a saved callback
+  boundary. uFor checks existing allocations and note-ons admitted earlier
+  in the callback, including attacks in retirement, before applying chokes
+  and voice limits. Further parity work includes callback retirement with
+  modulated source traversal and interactions between delayed releases,
+  chokes, and voice pools.
   The pinned `rt_dead` fixture uses a release-only region and a matching
   note with no attack sample. Explicit `off` stays silent. Explicit `on`
   plays at note-off, or at pedal-up if sustain holds the release. The
@@ -665,8 +663,8 @@ without a terminal hold remain open.
   imports and exports `rt_dead=on` with `sfizz_note_off`. uFor captures
   these release candidates even when the note starts no attack. Both enge
   offline backends and native live reproduce the release, and native live
-  replays it from a snapshot. Supporting `off` requires the renderer's live
-  attack check described above.
+  replays it from a snapshot. The callback profile also accepts
+  `rt_dead=on` to bypass its attack check on individual release regions.
   [Surviving attack reference](../reference_test/test_logical_release_survivor_source.py)
   The logical release profile stores selection per trigger at physical
   note-off. Shared uFor tests cover

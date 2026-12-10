@@ -179,7 +179,9 @@ def compile_instrument(
     note_polyphony_response: Literal['diagnose', 'portable_release'] = 'diagnose',
     timed_choke_response: TimedChokeResponse = 'diagnose',
     release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
-    logical_release_response: Literal['diagnose', 'sfizz_note_off'] = 'diagnose',
+    logical_release_response: Literal[
+        'diagnose', 'sfizz_note_off', 'sfizz_callback'
+    ] = 'diagnose',
     release_velocity_response: Literal[
         'paired_onset', 'sfizz_latest_key'
     ] = 'paired_onset',
@@ -239,7 +241,7 @@ def compile_instrument(
         raise ValueError(f'Unknown SFZ timed choke response: {timed_choke_response}')
     if release_key_response not in ('diagnose', 'sfizz_live'):
         raise ValueError(f'Unknown SFZ release-key response: {release_key_response}')
-    if logical_release_response not in ('diagnose', 'sfizz_note_off'):
+    if logical_release_response not in ('diagnose', 'sfizz_note_off', 'sfizz_callback'):
         raise ValueError(
             f'Unknown SFZ logical-release response: {logical_release_response}'
         )
@@ -479,7 +481,7 @@ def compile_instrument(
     release_history_triggers: set[str] = set()
     if release_key_response == 'sfizz_live':
         release_history_triggers.add('release_key')
-    if logical_release_response == 'sfizz_note_off':
+    if logical_release_response != 'diagnose':
         release_history_triggers.add('release')
     if release_history_triggers:
         sfizz_cc_numbers.update(
@@ -542,6 +544,7 @@ def compile_instrument(
                 sequence_counter,
                 timed_choke_response,
                 release_history_triggers,
+                logical_release_response == 'sfizz_callback',
                 articulations,
                 output_timebase.rate.numerator / output_timebase.rate.denominator,
                 filter_response,
@@ -695,8 +698,12 @@ def compile_instrument(
                 ],
                 body=SampleInstrument(
                     pan_law=processing.PanLaw.sfizz,
-                    logical_release_at_note_off=logical_release_response
-                    == 'sfizz_note_off',
+                    logical_release_at_note_off='release' in release_history_triggers,
+                    logical_release_checks_callback_attacks=logical_release_response
+                    == 'sfizz_callback'
+                    and any(
+                        s.trigger == enums.TriggerKind.logical_release for s in slots
+                    ),
                     physical_release_without_attack='release_key'
                     in release_history_triggers,
                     release_velocity_from_latest_key=release_velocity_response
@@ -1245,6 +1252,7 @@ def _slot(
     sequence_counter: Literal['reject', 'all_note_ons'],
     timed_choke_response: TimedChokeResponse,
     release_history_triggers: set[str],
+    callback_release: bool,
     articulations: selection.Articulations | None,
     output_rate: float,
     filter_response: Literal['diagnose', 'sfizz_rbj'],
@@ -1434,17 +1442,18 @@ def _slot(
             _add_unimplemented(
                 unimplemented,
                 release_dead,
-                'SFZ rt_dead requires trigger=release and '
-                'logical_release_response="sfizz_note_off"',
+                'SFZ rt_dead requires trigger=release and a logical release profile',
             )
         elif release_dead.value == 'on':
             kwargs['logical_release_without_attack'] = True
         elif release_dead.value == 'off':
-            _add_unimplemented(
-                unimplemented,
-                release_dead,
-                'SFZ rt_dead=off requires live attack eligibility',
-            )
+            if not callback_release:
+                _add_unimplemented(
+                    unimplemented,
+                    release_dead,
+                    'SFZ rt_dead=off requires '
+                    'logical_release_response="sfizz_callback"',
+                )
         else:
             _add_unimplemented(
                 unimplemented, release_dead, 'SFZ rt_dead expects on or off'

@@ -1,6 +1,8 @@
 import subprocess
+from itertools import pairwise
 from pathlib import Path
 from shutil import copyfile
+from typing import Literal
 
 import harness
 import mido
@@ -10,8 +12,11 @@ import soundfile
 from enge import midi, sample_instrument
 from enge.live import NativeLiveEngine
 from enge.performance import MidiConverter
+from middy.messages import ControlChange, NoteOff, NoteOn
+from ufor.events import PerformanceEvent
 from ufor.interface import ScoreReference
 from ufor.samples import trace
+from ufor.samples.enums import TriggerKind
 
 from safaz.exporter import write
 from safaz.model import SfzMidiBindingRequest
@@ -37,7 +42,7 @@ def test_logical_release_checks_attack_retirement_at_callback_boundary(
     folder.mkdir()
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
-        '<control> set_cc7=127 hint_ram_based=1\n'
+        '<control> set_cc7=127\n'
         '<global> amp_veltrack=0 pitch_keytrack=0\n'
         '<region> sample=attack.wav key=60 end=621 loop_mode=one_shot\n'
         '<region> sample=release.wav key=60 end=1999 '
@@ -52,18 +57,20 @@ def test_logical_release_checks_attack_retirement_at_callback_boundary(
     # spans both the end of that fade and the release event.
     onset, tick = 4096, 7680
     events = folder / 'events.txt'
-    events.write_text(
-        f'0 c 64 127\n{onset} n 60 100\n{onset + 256} f 60 0\n{tick} c 64 0\n'
+    timeline = (
+        [
+            (0, 'c', 64, 127),
+            (onset, 'n', 60, 100),
+            (onset + 256, 'f', 60, 0),
+            (tick, 'c', 64, 0),
+        ]
         if pedal == 'sustain'
-        else f'{onset} n 60 100\n{tick} f 60 0\n'
+        else [(onset, 'n', 60, 100), (tick, 'f', 60, 0)]
     )
-    path = folder / 'reference.f32'
-    subprocess.run(
-        [probe, str(sfz), str(events), str(path), '2', str(block)],
-        check=True,
-        timeout=120,
+    events.write_text(
+        ''.join(f'{t} {m} {number} {value}\n' for t, m, number, value in timeline)
     )
-    reference = np.fromfile(path, dtype=np.float32).reshape(-1, 2)
+    reference = _release_probe(probe, sfz, events, block)
     soundfile.write(folder / 'reference.wav', reference, rate, subtype='FLOAT')
     assert np.min(reference[onset + 32 : onset + 256, 0]) > 100 * harness.PCM_ERROR
     assert np.max(np.abs(reference[tick:, 0])) <= harness.PCM_ERROR
@@ -72,6 +79,77 @@ def test_logical_release_checks_attack_retirement_at_callback_boundary(
         assert np.min(reference[tick : tick + 256, 1]) > 100 * harness.PCM_ERROR
     else:
         assert np.max(np.abs(reference[tick:, 1])) <= harness.PCM_ERROR
+
+    binding = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+    compiled = read(
+        sfz,
+        logical_release_response='sfizz_callback',
+        sample_end_response='portable_hold',
+        midi_binding=binding,
+    )
+    assert compiled.complete and compiled.instrument and compiled.binding, (
+        compiled.unimplemented
+    )
+    exported = write(
+        compiled.instrument,
+        midi_binding=compiled.binding,
+        logical_release_response='sfizz_callback',
+        sample_end_response='portable_hold',
+    )
+    assert exported.complete, exported.unimplemented
+    reexport = folder / 'roundtrip.sfz'
+    reexport.write_text(exported.contents)
+    restored = read(
+        reexport,
+        logical_release_response='sfizz_callback',
+        sample_end_response='portable_hold',
+        midi_binding=binding,
+    )
+    assert restored.complete and restored.instrument and restored.binding
+    assert restored.instrument.body == compiled.instrument.body
+    np.testing.assert_array_equal(
+        _release_probe(probe, reexport, events, block), reference
+    )
+    converter = MidiConverter(
+        source='reference-test',
+        binding=restored.binding,
+        instrument=restored.instrument,
+    )
+    performance: list[PerformanceEvent] = []
+    for frame, kind, number, value in timeline:
+        message = (
+            ControlChange(channel=1, controller=number, value=value)
+            if kind == 'c'
+            else NoteOn(channel=1, note=number, velocity=value)
+            if kind == 'n'
+            else NoteOff(channel=1, note=number, velocity=value)
+        )
+        performance.extend(converter.feed(message, tick=frame, ordinal=0))
+    prepared = sample_instrument.prepare(
+        restored.instrument,
+        {
+            a.name: soundfile.read(folder / Path(a.location.path).name, always_2d=True)[
+                0
+            ]
+            for a in restored.instrument.assets
+        },
+    )
+    for backend in ('numpy', 'native', 'live'):
+        rendered, releases = _render_release_callbacks(
+            prepared, performance, backend, block, tick
+        )
+        assert releases == ([tick] if sounds else [])
+        soundfile.write(folder / f'{backend}.wav', rendered, rate, subtype='FLOAT')
+        np.testing.assert_allclose(
+            rendered[tick : tick + 256, 1] * harness.MASTER_GAIN,
+            reference[tick : tick + 256, 1],
+            atol=2 * harness.PCM_ERROR,
+            rtol=0,
+        )
 
 
 @pytest.mark.parametrize('pedal', ['none', 'sustain'])
@@ -272,7 +350,7 @@ def test_logical_release_checks_another_surviving_attack(
 
     compiled = read(
         sfz,
-        logical_release_response='sfizz_note_off',
+        logical_release_response='sfizz_callback',
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -286,33 +364,98 @@ def test_logical_release_checks_another_surviving_attack(
         source='reference-test', binding=compiled.binding, instrument=document
     )
     events = midi.read_midi(path, converters=[converter]).parts['main']
-    actions = trace.prepare(document.body, events, seed=0).actions
-    assert sample_instrument.prepare_trace(document.body, events, seed=0).actions == (
-        actions
-    )
-    observed_actions = [a for a in actions if a.tick < rate]
-    starts = [
-        a.tick
-        for a in observed_actions
-        if isinstance(a, trace.VoiceStart) and a.template == 'region-3'
-    ]
-    # The portable trace retains the exhausted paired attack, so it schedules
-    # the tail regardless of the other voice's key and velocity.
-    assert starts == [pedal_up]
+    with pytest.raises(ValueError, match='requires renderer callback voice state'):
+        sample_instrument.prepare_trace(document.body, events, seed=0)
     prepared = sample_instrument.prepare(
         document, {a.name: samples[Path(a.location.path).name] for a in document.assets}
     )
-    for backend in ('numpy', 'native'):
-        audio = sample_instrument.OfflineSampler(prepared, backend).advance(
-            observed_actions, 0, rate
+    for backend in ('numpy', 'native', 'live'):
+        audio, releases = _render_release_callbacks(
+            prepared, events, backend, 256, pedal_up
         )
+        assert releases == ([pedal_up] if compatible else [])
         soundfile.write(folder / f'{backend}.wav', audio, rate, subtype='FLOAT')
         assert np.max(np.abs(audio[exhausted, 0])) <= harness.PCM_ERROR
-        assert np.min(audio[release, 0]) > 100 * harness.PCM_ERROR
-        if compatible:
-            np.testing.assert_allclose(
-                audio[release] * harness.MASTER_GAIN,
-                reference[release],
-                rtol=0,
-                atol=2 * harness.PCM_ERROR,
-            )
+        np.testing.assert_allclose(
+            audio[release] * harness.MASTER_GAIN,
+            reference[release],
+            rtol=0,
+            atol=2 * harness.PCM_ERROR,
+        )
+
+
+def _release_probe(probe: str, sfz: Path, events: Path, block: int) -> np.ndarray:
+    preloaded = sfz.with_stem(f'{sfz.stem}-preloaded')
+    preloaded.write_text(
+        sfz.read_text().replace('<control>', '<control> hint_ram_based=1', 1)
+    )
+    path = sfz.with_suffix('.f32')
+    subprocess.run(
+        [probe, str(preloaded), str(events), str(path), '2', str(block)],
+        check=True,
+        timeout=120,
+    )
+    return np.fromfile(path, dtype=np.float32).reshape(-1, 2)
+
+
+def _render_release_callbacks(
+    prepared: sample_instrument.PreparedSampler,
+    events: list[PerformanceEvent],
+    backend: Literal['numpy', 'native', 'live'],
+    block: int,
+    release: int,
+) -> tuple[np.ndarray, list[int]]:
+    rate = harness.RATE
+    engine = None
+    if backend == 'live':
+        source = sample_instrument.PersistentSampler(prepared)
+        engine = NativeLiveEngine({'sampler': source}, rate)
+    else:
+        source = sample_instrument.OfflineSampler(prepared, backend)
+    output = np.empty((rate, 2))
+    checkpoint = None
+    releases = []
+    release_slots = {
+        s.name
+        for s in prepared.document.body.slots
+        if s.trigger == TriggerKind.logical_release
+    }
+    boundaries = [*range(0, release + block, block), rate]
+    for start, end in pairwise(boundaries):
+        window = [e for e in events if start <= e.tick < end]
+        prior = checkpoint
+        actions, checkpoint = sample_instrument.prepare_trace_window(
+            prepared,
+            window,
+            0,
+            start,
+            end,
+            checkpoint=prior,
+            callback_voices=source.callback_voices(),
+        )
+        releases.extend(
+            a.tick
+            for a in actions
+            if isinstance(a, trace.VoiceStart) and a.template in release_slots
+        )
+        if engine is None:
+            output[start:end] = source.advance([*actions], start, end)
+        else:
+            snapshot = engine.snapshot() if start <= release < end else None
+            engine.advance_into({'sampler': actions}, [], start, end, output[start:end])
+            if snapshot is not None:
+                engine.restore(snapshot)
+                replay, saved = sample_instrument.prepare_trace_window(
+                    prepared,
+                    window,
+                    0,
+                    start,
+                    end,
+                    checkpoint=prior,
+                    callback_voices=source.callback_voices(),
+                )
+                assert replay == actions and saved == checkpoint
+                audio = np.empty_like(output[start:end])
+                engine.advance_into({'sampler': replay}, [], start, end, audio)
+                np.testing.assert_array_equal(audio, output[start:end])
+    return output, releases

@@ -138,7 +138,9 @@ def write(
     note_polyphony_response: Literal['diagnose', 'portable_release'] = 'diagnose',
     timed_choke_response: TimedChokeResponse = 'diagnose',
     release_key_response: Literal['diagnose', 'sfizz_live'] = 'diagnose',
-    logical_release_response: Literal['diagnose', 'sfizz_note_off'] = 'diagnose',
+    logical_release_response: Literal[
+        'diagnose', 'sfizz_note_off', 'sfizz_callback'
+    ] = 'diagnose',
     release_velocity_response: Literal[
         'paired_onset', 'sfizz_latest_key'
     ] = 'paired_onset',
@@ -173,7 +175,7 @@ def write(
         raise ValueError(f'Unknown SFZ timed choke response: {timed_choke_response}')
     if release_key_response not in ('diagnose', 'sfizz_live'):
         raise ValueError(f'Unknown SFZ release-key response: {release_key_response}')
-    if logical_release_response not in ('diagnose', 'sfizz_note_off'):
+    if logical_release_response not in ('diagnose', 'sfizz_note_off', 'sfizz_callback'):
         raise ValueError(
             f'Unknown SFZ logical-release response: {logical_release_response}'
         )
@@ -236,7 +238,7 @@ def write(
         output_response == 'sfizz_static_buses',
         issues,
     )
-    note_off_selection = logical_release_response == 'sfizz_note_off'
+    note_off_selection = logical_release_response != 'diagnose'
     if note_off_selection != instrument.body.logical_release_at_note_off and any(
         s.trigger == enums.TriggerKind.logical_release for s in instrument.body.slots
     ):
@@ -253,7 +255,21 @@ def write(
             issues,
             'body.logical_release_at_note_off',
             False,
-            'SFZ rt_dead export requires logical_release_response="sfizz_note_off"',
+            'SFZ rt_dead export requires a logical release profile',
+        )
+    callback_release = logical_release_response == 'sfizz_callback'
+    if (
+        callback_release != instrument.body.logical_release_checks_callback_attacks
+        and any(
+            s.trigger == enums.TriggerKind.logical_release
+            for s in instrument.body.slots
+        )
+    ):
+        _issue(
+            issues,
+            'body.logical_release_checks_callback_attacks',
+            instrument.body.logical_release_checks_callback_attacks,
+            'Logical-release export requires a profile matching the attack check',
         )
     release_without_attack = release_key_response == 'sfizz_live'
     if (

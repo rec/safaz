@@ -475,6 +475,8 @@ def support_table() -> str:
         '`logical_release_response="sfizz_note_off"` captures the '
         'same conditions at physical note-off for pedal-delayed logical '
         'releases. `rt_dead=on` allows a logical release without an attack. '
+        '`logical_release_response="sfizz_callback"` checks allocated attacks '
+        'against the release region for omitted `rt_dead` and `rt_dead=off`. '
         '`release_velocity_response="sfizz_latest_key"` captures '
         'the latest onset velocity for each released key. Export preserves '
         'the shared switch range, sticky default, held conditions and previous '

@@ -108,6 +108,8 @@ before updating and retained through releases and silence.
 `logical_release_response="sfizz_note_off"` captures logical release
 selection at physical note-off and plays the selected release regions at
 pedal-up when sustain is held.
+`logical_release_response="sfizz_callback"` additionally checks allocated
+attacks before starting a release. It supports both `rt_dead` settings.
 `release_velocity_response="sfizz_latest_key"` captures the latest
 note-on velocity for the released key as part of that note-off.
 Export preserves the shared consumed
