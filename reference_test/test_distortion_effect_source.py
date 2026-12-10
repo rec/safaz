@@ -26,12 +26,18 @@ def test_distortion_mix_depends_on_position_in_pinned_chain(
     samples[:2048] = 0.25 * np.sin(2 * np.pi * 937 * time[:2048])
     soundfile.write(folder / 'source.wav', samples, rate, subtype='PCM_16')
     identity = '<effect> bus=main type=gain gain=0\n'
+    defaults = '<effect> bus=main type=disto\n'
     drive = '<effect> bus=main type=disto disto_dry=100 disto_depth=36 disto_tone=65 '
     rendered = {}
     for label, stages in {
         'identity': identity,
+        'first-defaults': defaults,
+        'chained-defaults': identity + defaults,
+        'zero-drive': '<effect> bus=main type=disto disto_dry=0 disto_wet=100\n',
         'first-dry': drive + 'disto_wet=0\n',
+        'first-blend': drive + 'disto_wet=37.5\n',
         'first-wet': drive + 'disto_wet=100\n',
+        'four-stages': drive + 'disto_wet=100 disto_stages=4\n',
         'chained-dry': identity + drive + 'disto_wet=0\n',
         'chained-wet': identity + drive + 'disto_wet=100\n',
     }.items():
@@ -53,7 +59,23 @@ def test_distortion_mix_depends_on_position_in_pinned_chain(
         soundfile.write(raw.with_suffix('.wav'), audio, rate, subtype='FLOAT')
         rendered[label] = audio
 
+    np.testing.assert_array_equal(rendered['identity'], rendered['first-defaults'])
     np.testing.assert_array_equal(rendered['identity'], rendered['first-dry'])
+    np.testing.assert_allclose(
+        rendered['first-blend'],
+        0.625 * rendered['first-dry'] + 0.375 * rendered['first-wet'],
+        rtol=0,
+        atol=harness.FLOAT_ERROR,
+    )
+    np.testing.assert_allclose(
+        rendered['chained-defaults'],
+        rendered['zero-drive'],
+        rtol=0,
+        atol=harness.FLOAT_ERROR,
+    )
+    # Each stage has its own startup transient even with no input drive.
+    assert np.max(np.abs(rendered['zero-drive'][:256])) > 5 * harness.FLOAT_ERROR
+    assert np.max(np.abs(rendered['four-stages'] - rendered['first-wet'])) > 0.05
     np.testing.assert_allclose(
         rendered['first-wet'], rendered['chained-wet'], rtol=0, atol=harness.FLOAT_ERROR
     )
