@@ -719,6 +719,7 @@ def compile_instrument(
                     logical_release_checks_callback_attacks=logical_release_response
                     == 'sfizz_callback',
                     release_attacks_by_key=logical_release_response == 'sfizz_callback',
+                    release_choked_attacks=logical_release_response == 'sfizz_callback',
                     suppress_delayed_release_chokes=logical_release_response
                     == 'sfizz_callback'
                     and any(

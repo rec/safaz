@@ -285,6 +285,20 @@ def write(
             instrument.body.release_attacks_by_key,
             'SFZ export requires a profile matching key-based attack release',
         )
+    if (
+        callback_release != instrument.body.release_choked_attacks
+        and any(s.chokes for s in instrument.body.slots)
+        and any(
+            s.trigger in (enums.TriggerKind.release, enums.TriggerKind.logical_release)
+            for s in instrument.body.slots
+        )
+    ):
+        _issue(
+            issues,
+            'body.release_choked_attacks',
+            instrument.body.release_choked_attacks,
+            'SFZ export requires a profile matching choke-triggered release',
+        )
     if callback_release != instrument.body.suppress_delayed_release_chokes and any(
         s.trigger == enums.TriggerKind.logical_release and s.chokes
         for s in instrument.body.slots

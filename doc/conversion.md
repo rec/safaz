@@ -1256,6 +1256,11 @@ An eligible immediate release dispatches its group chokes at note-off.
 When sustain delays the release, the voice starts at pedal-up without
 dispatching its group chokes. The callback profile preserves this rule
 alongside the selected timed choke profile.
+Under the callback profile, a note-triggered group choke can also start
+release layers for the choked attack's key and velocity. `trigger=release_key`
+starts at the choke. `trigger=release` still obeys its attack check and pedal
+state. The physical key stays held, so its later note-off still dispatches
+release layers normally. Controller-triggered chokes skip this dispatch.
 
 `sostenuto_response="sfizz_default"` adds the default sostenuto pedal to
 `sfizz_callback` with a shared MIDI binding. CC66 captures attacks already
