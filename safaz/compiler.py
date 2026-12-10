@@ -704,6 +704,12 @@ def compile_instrument(
                     and any(
                         s.trigger == enums.TriggerKind.logical_release for s in slots
                     ),
+                    suppress_delayed_release_chokes=logical_release_response
+                    == 'sfizz_callback'
+                    and any(
+                        s.trigger == enums.TriggerKind.logical_release and s.chokes
+                        for s in slots
+                    ),
                     physical_release_without_attack='release_key'
                     in release_history_triggers,
                     release_velocity_from_latest_key=release_velocity_response

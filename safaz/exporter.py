@@ -271,6 +271,16 @@ def write(
             instrument.body.logical_release_checks_callback_attacks,
             'Logical-release export requires a profile matching the attack check',
         )
+    if callback_release != instrument.body.suppress_delayed_release_chokes and any(
+        s.trigger == enums.TriggerKind.logical_release and s.chokes
+        for s in instrument.body.slots
+    ):
+        _issue(
+            issues,
+            'body.suppress_delayed_release_chokes',
+            instrument.body.suppress_delayed_release_chokes,
+            'Logical-release export requires a profile matching the choke timing',
+        )
     release_without_attack = release_key_response == 'sfizz_live'
     if (
         release_without_attack != instrument.body.physical_release_without_attack

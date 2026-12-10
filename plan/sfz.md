@@ -653,9 +653,15 @@ without a terminal hold remain open.
   The enge paths reproduce the dispatch and replay it from a saved callback
   boundary. uFor checks existing allocations and note-ons admitted earlier
   in the callback, including attacks in retirement, before applying chokes
-  and voice limits. Further parity work includes callback retirement with
-  modulated source traversal and interactions between delayed releases,
-  chokes, and voice pools.
+  and voice limits. Pinned sfizz dispatches an eligible immediate release's
+  group choke and skips the choke if sustain delays the start to pedal-up.
+  The callback profile preserves that rule with captured timed chokes.
+  Both offline backends and native live reproduce the release and the
+  surviving or choked voice. A mid-note octave CC accelerates the source
+  traversal and suppresses a release that sounds with the CC held at zero.
+  Pinned sfizz and all three enge paths agree on both admission outcomes.
+  Sostenuto, choke-triggered release dispatch, and release-layer voice pools
+  still need qualification.
   The pinned `rt_dead` fixture uses a release-only region and a matching
   note with no attack sample. Explicit `off` stays silent. Explicit `on`
   plays at note-off, or at pedal-up if sustain holds the release. The

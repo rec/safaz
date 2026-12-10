@@ -23,10 +23,137 @@ from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
 
 
+@pytest.mark.parametrize(
+    ('pedal', 'eligible'), [('none', True), ('sustain', True), ('none', False)]
+)
+def test_logical_release_dispatches_chokes_at_physical_note_off(
+    pedal: str,
+    eligible: bool,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Exact event timing requires the pinned sfizz MIDI probe')
+    source, _, _, output = reference_paths
+    harness.verify_source(source)
+    rate = harness.RATE
+    folder = output / f'release-choke-{pedal}-{eligible}'
+    folder.mkdir()
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<global> amp_veltrack=0 pitch_keytrack=0\n'
+        f'<region> sample=attack.wav key={60 if eligible else 61} '
+        'loop_mode=loop_continuous loop_start=0 loop_end=3999\n'
+        '<region> sample=witness.wav key=67 off_by=10 off_mode=fast '
+        'loop_mode=loop_continuous loop_start=0 loop_end=3999\n'
+        '<region> sample=release.wav key=60 end=1999 '
+        'trigger=release loop_mode=one_shot group=10\n'
+    )
+    samples = {
+        'attack.wav': np.zeros((rate, 2)),
+        'witness.wav': np.column_stack((np.zeros(rate), np.full(rate, 0.125))),
+        'release.wav': np.column_stack((np.full(rate, 0.125), np.zeros(rate))),
+    }
+    for name, audio in samples.items():
+        soundfile.write(folder / name, audio, rate, subtype='PCM_16')
+    tick = 8192
+    timeline = [(0, 'c', 64, 127)] if pedal == 'sustain' else []
+    timeline.extend([(512, 'n', 67, 100), (768, 'n', 60, 100)])
+    if pedal == 'sustain':
+        timeline.extend([(4096, 'f', 60, 0), (tick, 'c', 64, 0)])
+    else:
+        timeline.append((tick, 'f', 60, 0))
+    events = folder / 'events.txt'
+    events.write_text(
+        ''.join(f'{t} {m} {number} {value}\n' for t, m, number, value in timeline)
+    )
+    reference = _release_probe(probe, sfz, events, 256)
+    soundfile.write(folder / 'reference.wav', reference, rate, subtype='FLOAT')
+    assert np.min(reference[1024:tick, 1]) > 100 * harness.PCM_ERROR
+    tail = reference[tick + 128 : tick + 1024, 0]
+    witness = reference[tick + 4096 :, 1]
+    if eligible:
+        assert np.min(tail) > 100 * harness.PCM_ERROR
+    else:
+        assert np.max(np.abs(tail)) <= harness.PCM_ERROR
+    if eligible and pedal == 'none':
+        assert np.max(np.abs(witness)) <= harness.PCM_ERROR
+    else:
+        assert np.min(witness) > 100 * harness.PCM_ERROR
+
+    binding = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+    compiled = read(
+        sfz,
+        logical_release_response='sfizz_callback',
+        timed_choke_response='portable_captured',
+        midi_binding=binding,
+    )
+    assert compiled.complete and compiled.instrument and compiled.binding, (
+        compiled.unimplemented
+    )
+    assert compiled.instrument.body.suppress_delayed_release_chokes
+    exported = write(
+        compiled.instrument,
+        midi_binding=compiled.binding,
+        logical_release_response='sfizz_callback',
+        timed_choke_response='portable_captured',
+    )
+    assert exported.complete, exported.unimplemented
+    reexport = folder / 'roundtrip.sfz'
+    reexport.write_text(exported.contents)
+    np.testing.assert_array_equal(
+        _release_probe(probe, reexport, events, 256), reference
+    )
+    converter = MidiConverter(
+        source='reference-test',
+        binding=compiled.binding,
+        instrument=compiled.instrument,
+    )
+    performance = _convert_timeline(converter, timeline)
+    prepared = sample_instrument.prepare(
+        compiled.instrument,
+        {
+            a.name: samples[Path(a.location.path).name]
+            for a in compiled.instrument.assets
+        },
+    )
+    for backend in ('numpy', 'native', 'live'):
+        rendered, releases = _render_release_callbacks(
+            prepared, performance, backend, 256, tick
+        )
+        assert releases == ([tick] if eligible else [])
+        soundfile.write(folder / f'{backend}.wav', rendered, rate, subtype='FLOAT')
+        for window in (
+            (slice(tick + 128, tick + 1024), 0),
+            (slice(tick + 4096, rate), 1),
+        ):
+            np.testing.assert_allclose(
+                rendered[window] * harness.MASTER_GAIN,
+                reference[:rate][window],
+                atol=2 * harness.PCM_ERROR,
+                rtol=0,
+            )
+
+
 @pytest.mark.parametrize('pedal', ['none', 'sustain'])
-@pytest.mark.parametrize(('block', 'sounds'), [(64, False), (2048, True)])
+@pytest.mark.parametrize(
+    ('block', 'pitch_cc', 'sounds'),
+    [
+        pytest.param(64, None, False, id='short-callback'),
+        pytest.param(2048, None, True, id='long-callback'),
+        pytest.param(256, 0, True, id='unmodulated-traversal'),
+        pytest.param(256, 127, False, id='accelerated-traversal'),
+    ],
+)
 def test_logical_release_checks_attack_retirement_at_callback_boundary(
     block: int,
+    pitch_cc: int | None,
     sounds: bool,
     pedal: str,
     reference_paths: tuple[Path, Path, Path, Path],
@@ -38,13 +165,15 @@ def test_logical_release_checks_attack_retirement_at_callback_boundary(
     source, _, _, output = reference_paths
     harness.verify_source(source)
     rate = harness.RATE
-    folder = output / f'release-attack-retirement-{block}-{pedal}'
+    folder = output / f'release-attack-retirement-{block}-{pitch_cc}-{pedal}'
     folder.mkdir()
     sfz = folder / 'instrument.sfz'
+    end = 621 if pitch_cc is None else 2047
+    modulation = '' if pitch_cc is None else ' pitch_oncc1=1200'
     sfz.write_text(
         '<control> set_cc7=127\n'
         '<global> amp_veltrack=0 pitch_keytrack=0\n'
-        '<region> sample=attack.wav key=60 end=621 loop_mode=one_shot\n'
+        f'<region> sample=attack.wav key=60 end={end} loop_mode=one_shot{modulation}\n'
         '<region> sample=release.wav key=60 end=1999 '
         'trigger=release loop_mode=one_shot rt_dead=off\n'
     )
@@ -55,7 +184,8 @@ def test_logical_release_checks_attack_retirement_at_callback_boundary(
     # The attack's terminal fade includes sfizz's 50 ms fade below -80 dB.
     # The short callbacks finish it before the event. The long callback
     # spans both the end of that fade and the release event.
-    onset, tick = 4096, 7680
+    onset = 4096
+    tick = 7680 if pitch_cc is None else 8448
     events = folder / 'events.txt'
     timeline = (
         [
@@ -67,6 +197,9 @@ def test_logical_release_checks_attack_retirement_at_callback_boundary(
         if pedal == 'sustain'
         else [(onset, 'n', 60, 100), (tick, 'f', 60, 0)]
     )
+    if pitch_cc is not None:
+        timeline.append((onset + 512, 'c', 1, pitch_cc))
+        timeline.sort()
     events.write_text(
         ''.join(f'{t} {m} {number} {value}\n' for t, m, number, value in timeline)
     )
@@ -88,6 +221,7 @@ def test_logical_release_checks_attack_retirement_at_callback_boundary(
     compiled = read(
         sfz,
         logical_release_response='sfizz_callback',
+        pitch_cc_response='portable_ramp',
         sample_end_response='portable_hold',
         midi_binding=binding,
     )
@@ -106,6 +240,7 @@ def test_logical_release_checks_attack_retirement_at_callback_boundary(
     restored = read(
         reexport,
         logical_release_response='sfizz_callback',
+        pitch_cc_response='portable_ramp',
         sample_end_response='portable_hold',
         midi_binding=binding,
     )
@@ -119,16 +254,7 @@ def test_logical_release_checks_attack_retirement_at_callback_boundary(
         binding=restored.binding,
         instrument=restored.instrument,
     )
-    performance: list[PerformanceEvent] = []
-    for frame, kind, number, value in timeline:
-        message = (
-            ControlChange(channel=1, controller=number, value=value)
-            if kind == 'c'
-            else NoteOn(channel=1, note=number, velocity=value)
-            if kind == 'n'
-            else NoteOff(channel=1, note=number, velocity=value)
-        )
-        performance.extend(converter.feed(message, tick=frame, ordinal=0))
+    performance = _convert_timeline(converter, timeline)
     prepared = sample_instrument.prepare(
         restored.instrument,
         {
@@ -382,6 +508,22 @@ def test_logical_release_checks_another_surviving_attack(
             rtol=0,
             atol=2 * harness.PCM_ERROR,
         )
+
+
+def _convert_timeline(
+    converter: MidiConverter, timeline: list[tuple[int, str, int, int]]
+) -> list[PerformanceEvent]:
+    performance: list[PerformanceEvent] = []
+    for frame, kind, number, value in timeline:
+        message = (
+            ControlChange(channel=1, controller=number, value=value)
+            if kind == 'c'
+            else NoteOn(channel=1, note=number, velocity=value)
+            if kind == 'n'
+            else NoteOff(channel=1, note=number, velocity=value)
+        )
+        performance.extend(converter.feed(message, tick=frame, ordinal=0))
+    return performance
 
 
 def _release_probe(probe: str, sfz: Path, events: Path, block: int) -> np.ndarray:

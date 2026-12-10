@@ -1248,6 +1248,10 @@ pass the sampler's `callback_voices()` at its start. Save the trace
 checkpoint alongside the renderer snapshot. Match the reference callback
 schedule when comparing release timing. Attack lifetime also depends on the
 selected sample-end profile and the renderer's release envelope.
+An eligible immediate release dispatches its group chokes at note-off.
+When sustain delays the release, the voice starts at pedal-up without
+dispatching its group chokes. The callback profile preserves this rule
+alongside the selected timed choke profile.
 
 `release_velocity_response="sfizz_latest_key"` uses the latest note-on
 velocity for the released key in its part. Physical note-off captures the
