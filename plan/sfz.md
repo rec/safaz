@@ -456,9 +456,9 @@ without a terminal hold remain open.
   Legacy depth can cross zero by scaling the destination route independently of
   the oscillator. The moving pitch and named channel volume fixtures
   match pinned sfizz within tolerance. The smoothed ordinary CC fixture
-  matches before and after the callback in which sfizz retargets from an
-  accumulated binary32 ramp endpoint. Exact smoothing at that boundary
-  remains open. The cutoff fixture checks signed callback depth against
+  matches the pinned arm64 render across the callback where a rounded
+  binary32 ramp endpoint retargets the smoother. The cutoff fixture
+  checks signed callback depth against
   the portable filter equations and re-exports sample for sample in
   pinned sfizz. Full moving-filter waveform parity remains open.
   Up to eight deterministic subwaves combine with per-wave frequency ratios,
@@ -547,18 +547,19 @@ without a terminal hold remain open.
   256- and 257-frame renders cover negative depth, a stepped reverse curve,
   and a smoothed bipolar curve, with control changes during release and
   snapshot replay in all three enge renderers. The first 8,192 frames of
-  the re-export match pinned sfizz exactly. The enge comparison's maximum
-  error is `6 / 32768` sample units for the first 20 callbacks, except
-  for a 96-frame smoother retarget with error up to 0.0035 sample units.
+  the re-export match pinned sfizz exactly. All of the first 20 enge
+  callbacks match within `6 / 32768` sample units, including the 96-frame
+  retarget after the rounded bipolar ramp.
   `volume_cc_response="sfizz_callback"` maps the same callback trajectory
   into dB. The pinned 256- and 257-frame fixtures combine two volume CCs
   with signed amplitude. They cover reversed curves, smoothing, steps,
   negative depth, release-time changes, and snapshot replay in all three
   enge renderers. The first 8,192 re-exported frames agree within three
   binary32 relative epsilon units. The first 20 enge callbacks match
-  pinned sfizz within `6 / 32768` sample units. Exact amplitude-smoother
-  retargeting at a binary32 ramp endpoint and callback timing for direct
-  pitch, spatial, filter, and EQ controls remain open.
+  pinned sfizz within `6 / 32768` sample units. Callback retargeting is
+  qualified against the pinned arm64 build. Other sfizz builds and
+  callback timing for direct pitch, spatial, filter, and EQ controls
+  still need qualification.
   Live CCs also modulate both cutoffs and resonances through the filter
   bounds shared with tracking, envelopes, and LFOs. The reference fixtures
   check held filter values against pinned sfizz and verify portable ramp

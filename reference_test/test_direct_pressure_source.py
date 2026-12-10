@@ -693,14 +693,12 @@ def test_lfo_part_controls_preserve_callback_timing(
             timeline.append(
                 (frame, 'p', value, 0) if cc == 129 else (frame, 'c', cc, value)
             )
-    # Finish before the unpaced probe needs background sample streaming.
     timeline.extend([(4608, 'f', 60, 0), (4608, 'f', 61, 0)])
     events = folder / 'events.txt'
     events.write_text(''.join(f'{t} {m} {k} {v}\n' for t, m, k, v in timeline))
-    raw = folder / 'reference.f32'
-    subprocess.run([probe, str(sfz), str(events), str(raw)], check=True, timeout=120)
-    audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
-    soundfile.write(raw.with_suffix('.wav'), audio, rate, subtype='FLOAT')
+    audio = _probe_callback_pressure(
+        sfz, events, folder / 'reference.f32', probe, 256, preload=True
+    )
     if prefix != 'pitchlfo':
         assert np.ptp(audio[800:1900, 0]) > 0.02
     np.testing.assert_array_equal(audio[256:4096, 0], audio[256:4096, 1])
@@ -732,24 +730,14 @@ def test_lfo_part_controls_preserve_callback_timing(
         lfo_rate_response='sfizz_callback',
         lfo_depth_response='sfizz_callback',
         replay_from=1792,
+        preload=True,
     ):
         tolerance = (
             harness.PCM_ERROR
             if prefix in ('pitchlfo', 'fillfo')
             else 3 * harness.FLOAT_ERROR
         )
-        if prefix == 'amplfo' and crosses_zero and cc == 21:
-            # A downward CC ramp leaves a binary32 endpoint residual in sfizz.
-            # It retargets the smoother at 2048 and settles by the next block.
-            np.testing.assert_allclose(
-                actual[:2048], expected[:2048], rtol=0, atol=tolerance
-            )
-            np.testing.assert_allclose(
-                actual[2304:4096], expected[2304:], rtol=0, atol=tolerance
-            )
-            assert np.max(np.abs(actual[2048:2304] - expected[2048:2304])) <= 0.0035
-        else:
-            np.testing.assert_allclose(actual[:4096], expected, rtol=0, atol=tolerance)
+        np.testing.assert_allclose(actual[:4096], expected, rtol=0, atol=tolerance)
 
 
 @pytest.mark.parametrize(
@@ -1012,17 +1000,12 @@ def test_direct_gain_uses_the_callback_cc_trajectory(
         preload=True,
         replay_from=13 * block,
     ):
-        error = np.abs(actual[: 20 * block] - audio[: 20 * block])
-        if case == 'smoothed-bipolar':
-            # A binary32 endpoint residual retargets sfizz's 2 ms smoother at
-            # the next callback. Bound the difference over those 96 samples.
-            start = 3 * block
-            end = start + 96
-            assert np.max(error[start:end]) <= 0.0035
-            assert np.max(error[:start]) <= 3 * harness.PCM_ERROR
-            assert np.max(error[end:]) <= 3 * harness.PCM_ERROR
-        else:
-            assert np.max(error) <= 3 * harness.PCM_ERROR
+        np.testing.assert_allclose(
+            actual[: 20 * block],
+            audio[: 20 * block],
+            rtol=0,
+            atol=3 * harness.PCM_ERROR,
+        )
 
 
 def _render_callback_pressure(

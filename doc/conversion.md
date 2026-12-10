@@ -1076,9 +1076,11 @@ events to build the gain trajectory. Positive depths support callback step
 interpolation, and negative depths stay continuous. Smoothing runs on the
 controller trajectory before the signed gain is applied. Export with the
 MIDI binding preserves the effective curve, step, and smoothing.
-Pinned sfizz can retarget a smoothed lane when a binary32 ramp leaves an
-endpoint residual at a callback boundary. The bipolar amplitude fixture
-bounds the resulting difference to one 2 ms smoothing interval.
+The callback profiles reproduce the pinned arm64 build's binary32 ramp
+endpoints and the resulting smoother retarget at a callback boundary.
+Ordinary MIDI controllers use the pinned build's 128-knot tables for
+predefined curves 0 through 3. The bipolar amplitude and legacy LFO depth
+fixtures verify both the retarget and the surrounding callbacks.
 
 Under the portable ramp profiles, `pitch_stepccN` and `volume_stepccN`
 truncate the 128 held MIDI levels toward zero to a multiple of the step in
