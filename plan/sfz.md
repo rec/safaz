@@ -184,6 +184,16 @@ to the second string. The wet tail is still measurable after frame
 processor needs the narrow excitation filters and resonator states.
 [Pinned strings fixture](../reference_test/test_strings_effect_source.py)
 
+Pinned `type=disto` changes the wet control's effective behavior with
+stage position. At 48 kHz, the first Main stage with `disto_wet=0`
+renders the dry input identically. After a unity gain stage, wet
+percentages of zero and 100 both render the processed response. The
+pinned implementation reuses its output buffer as input at later stages,
+so both sides of the blend read the processed signal. A compatible
+converter must preserve this chain-position behavior along with the
+eight-times oversampled distortion response.
+[Pinned distortion fixture](../reference_test/test_distortion_effect_source.py)
+
 The [SFZ v1 description](https://sfzformat.com/legacy/) assigns `sync_beats`
 and `sync_offset` to sample onset against the host song position. The pinned
 sfizz source has no handler for either opcode. The `portable_grid` profile
