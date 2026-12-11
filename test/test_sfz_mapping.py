@@ -1125,6 +1125,64 @@ def test_sfizz_controller_trigger_profile_round_trips_alternate_ranges() -> None
     assert restored.instrument.body == compiled.instrument.body
 
 
+@pytest.mark.parametrize('key', [60, -1])
+def test_sfizz_controller_sequences_round_trip_with_their_start_rules(key: int) -> None:
+    binding = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+    tracking = '' if key == 60 else 'pitch_keytrack=0 amp_veltrack=0 '
+    compiled = _compile(
+        f'<region> sample=sample.wav key={key} loop_mode=one_shot '
+        f'{tracking}on_locc21=64 seq_length=2 seq_position=2',
+        midi_binding=binding,
+        controller_trigger_response='sfizz_changes',
+    )
+    assert compiled.complete and compiled.instrument and compiled.binding, (
+        compiled.unimplemented
+    )
+    (slot,) = compiled.instrument.body.slots
+    assert slot.trigger.value == ('start' if key == 60 else 'control')
+    assert slot.sequence is not None and slot.sequence.position == 2
+    assert slot.control_trigger is not None and slot.control_trigger.value_change_only
+    if key == 60:
+        assert slot.mapping.lowest_key == slot.mapping.highest_key == 60
+
+    written = exporter.write(
+        compiled.instrument,
+        midi_binding=compiled.binding,
+        controller_trigger_response='sfizz_changes',
+    )
+    assert written.complete, written.unimplemented
+    restored = _compile(
+        written.contents,
+        midi_binding=binding,
+        controller_trigger_response='sfizz_changes',
+    )
+    assert restored.complete and restored.instrument, restored.unimplemented
+    assert restored.instrument.body == compiled.instrument.body
+
+
+@pytest.mark.parametrize(
+    'extra', ['amp_veltrack=-100', 'fil_veltrack=1200', 'sw_down=24']
+)
+def test_unqualified_mixed_controller_processing_keeps_a_located_diagnostic(
+    extra: str,
+) -> None:
+    compiled = _compile(
+        '<region> sample=sample.wav key=60 loop_mode=one_shot on_locc21=64 ' + extra,
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+        controller_trigger_response='sfizz_changes',
+    )
+    assert compiled.instrument is None
+    assert any(i.location.opcode == 'on_locc21' for i in compiled.unimplemented)
+
+
 @pytest.mark.parametrize('mixed', [False, True])
 def test_cc_triggers_keep_binding_requirements_explicit(mixed: bool) -> None:
     result = _compile(

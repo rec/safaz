@@ -1468,10 +1468,10 @@ inclusive ranges on 7-bit CCs. The default `portable_message` profile
 imports one triggering CC per region with both endpoints explicitly assigned.
 The `sfizz_changes` profile accepts several triggering CCs per region and
 defaults an omitted lower or upper endpoint to 0 or 127. Either range can
-start the region when its CC value changes. Both profiles require
-`key=-1`, `loop_mode=one_shot`,
-`pitch_keytrack=0`, and `amp_veltrack=0`, with no other note-dependent processing,
-selection, or explicit `trigger` declaration. Ordinary `loccN`/`hiccN` conditions
+start the region when its CC value changes. Controller-only regions require
+`key=-1`, `loop_mode=one_shot`, `pitch_keytrack=0`, and `amp_veltrack=0`,
+with no other note-dependent processing, selection, or explicit `trigger`
+declaration. Ordinary `loccN`/`hiccN` conditions
 use the updated part-control values. Uncertain combinations are located
 diagnostics, and their regions are omitted rather than becoming note regions.
 The registry keeps controller triggers classified as `controller_binding`.
@@ -1489,16 +1489,28 @@ limits can retire them. Note release, sustain, and leaving the controller range
 do not release them. The binding request and shared channel-range requirements
 match other imported controller conditions. With that binding, export
 round-trips the note-independent one-shot using the same profile.
-Unrepresentable triggers remain diagnosed and their regions are omitted.
+With `sfizz_changes`, an ordinary one-shot attack region can also start
+from either its note mapping or its controller ranges. The note start uses
+the played note and velocity. The controller start has no note identity
+and uses the region's pitch center and unity velocity gain. Mixed starts
+support disabled velocity gain or the default velocity curve at
+`amp_veltrack=100`, and either fixed pitch or ordinary 100-cent tracking.
+Unverified combinations such as custom velocity curves, keyswitches,
+random ranges, and crossfades are diagnosed.
 
 ## Sequence counters
 
-SFZ import reports `seq_length` and `seq_position` as unsupported by
-default; callers must explicitly request `sequence_counter='all_note_ons'`.
+For note-only slots, SFZ import reports `seq_length` and `seq_position` as
+unsupported by default. Callers must request `sequence_counter='all_note_ons'`.
 That rule advances once for every note-on in the part, even when no slot is
 eligible. Export writes the corresponding opcodes and retains the
 player-dependent diagnostic unless the caller selects
 `sequence_counter='all_note_ons'`. Re-import with the same profile.
+
+Under `sfizz_changes`, a sequenced controller-enabled region has its own
+position per part. Mapped note-ons and in-range controller messages advance
+that same position, including unchanged messages that cannot start a voice.
+Re-import and export controller sequences with `sfizz_changes`.
 
 Numeric group polyphony uses the separately selected
 `polyphony_overflow='oldest_immediate'` profile on import and export.

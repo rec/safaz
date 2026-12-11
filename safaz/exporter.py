@@ -1035,14 +1035,16 @@ def _region(
             opcodes.append(Opcode(name='position', value=_number_text(100 * position)))
     if slot.title is not None and _safe_value(slot.title):
         opcodes.insert(0, Opcode(name='region_label', value=slot.title))
-    opcodes.extend(control or _mapping(slot.mapping, pitched_source=pitched_source))
+    if slot.trigger != enums.TriggerKind.control:
+        opcodes.extend(_mapping(slot.mapping, pitched_source=pitched_source))
+    opcodes.extend(control)
     if slot.sequence is not None:
-        if slot.sequence.length > 100 or slot.trigger != enums.TriggerKind.start:
+        if slot.sequence.length > 100:
             _issue(
                 issues,
                 f'{path}.sequence',
                 slot.sequence,
-                'SFZ sequence requires a note-on trigger and a length of at most 100',
+                'SFZ sequence requires a length of at most 100',
             )
         else:
             opcodes.extend(
@@ -1051,7 +1053,7 @@ def _region(
                     Opcode(name='seq_position', value=str(slot.sequence.position)),
                 ]
             )
-            if sequence_counter == 'reject':
+            if sequence_counter == 'reject' and not control:
                 _issue(
                     issues,
                     f'{path}.sequence',
@@ -1740,6 +1742,8 @@ def _control_trigger_export(
     ]
     key = _pitch_key(trigger.pitch_hz)
     playback_settings = document.body.settings.playback
+    control_only = slot.trigger == enums.TriggerKind.control
+    routes = slot.modulation.routes
     if (
         len(bounds) != len(trigger.ranges)
         or trigger.value_change_only != sfizz_changes
@@ -1750,34 +1754,56 @@ def _control_trigger_export(
         or trigger.pitch_hz != 440.0 * 2 ** ((key - 69) / 12)
         or (slot.playback.mode or playback_settings.mode) != enums.PlaybackMode.one_shot
         or slot.playback.start_delay_seconds
-        or slot.mapping
+        or not control_only
+        and not sfizz_changes
+        or control_only
+        and slot.mapping
         != playback.Mapping(
             lowest_key=0,
             highest_key=127,
             minimum_velocity=1 / 127,
             pitch_tracking=False,
         )
+        or not control_only
+        and slot.mapping.pitch_tracking
+        and slot.mapping.reference_pitch_hz != trigger.pitch_hz
         or slot.sequence is not None
+        and not sfizz_changes
         or slot.random_range is not None
         or slot.articulations
         or slot.key_conditions
         or slot.previous_key is not None
         or slot.crossfades
-        or slot.modulation.routes
+        or routes
+        and (
+            control_only
+            or len(routes) != 1
+            or not _amplitude_velocity_route(slot, routes[0])
+            or len(routes[0].points) != 128
+            or any(
+                (p.input, p.amount) != (i / 127, 1 - (1 - (i / 127) ** 2))
+                for i, p in enumerate(routes[0].points)
+            )
+        )
     ):
         _issue(
             issues,
             f'{path}.control_trigger',
             trigger,
-            'SFZ control triggers need 7-bit CC ranges and independent '
+            'SFZ control triggers need 7-bit CC ranges and supported '
             'one-shot playback with the matching controller_trigger_response',
         )
         return []
-    opcodes = [
-        Opcode(name='key', value='-1'),
-        Opcode(name='pitch_keytrack', value='0'),
-        Opcode(name='pitch_keycenter', value=str(key)),
-    ]
+    opcodes = []
+    if control_only:
+        opcodes.extend(
+            [
+                Opcode(name='key', value='-1'),
+                Opcode(name='pitch_keytrack', value='0'),
+            ]
+        )
+    if control_only or not slot.mapping.pitch_tracking:
+        opcodes.append(Opcode(name='pitch_keycenter', value=str(key)))
     for number, low, high in bounds:
         opcodes.extend(
             [
@@ -5250,6 +5276,8 @@ def _modulation_opcodes(
     if not supported:
         return [*result, Opcode(name='amp_veltrack', value='0')]
     result.append(Opcode(name='amp_veltrack', value='100'))
+    if slot.control_trigger is not None:
+        return result
     for point in supported[0].points:
         velocity = _velocity_number(point.input)
         assert velocity is not None

@@ -517,8 +517,10 @@ def support_table() -> str:
         'note-independent one-shots with a MIDI binding. The same applies to '
         '`start_loccN`/`start_hiccN`. The `sfizz_changes` controller trigger '
         'profile accepts several triggering CCs, omitted endpoints, and '
-        'changed values only. Export preserves exact 7-bit ranges under the '
-        'matching profile.',
+        'changed values only. It also supports mixed note and controller '
+        'one-shots and region-local sequence positions shared by mapped notes '
+        'and in-range CC messages. Export preserves exact 7-bit ranges under '
+        'the matching profile.',
         '',
         'Live CC crossfades require a shared MIDI binding, explicit 7-bit '
         'endpoints, `xf_cccurve=gain`, and '

@@ -122,6 +122,12 @@ binding. Repeated matching messages trigger separate voices without changing
 note history. Ambiguous combinations, note-dependent processing, and sustained
 or looped controller voices remain diagnosed. These one-shot regions
 round-trip with their explicit MIDI binding.
+`controller_trigger_response="sfizz_changes"` also imports and exports
+one-shot attack regions that respond to both played notes and controller
+messages. The note gets its own velocity gain and the controller start uses
+unity gain. Controller-enabled regions can share a sequence position between
+mapped notes and in-range controller messages, including repeats that do not
+produce sound.
 Static two-pole lowpass, highpass, bandpass, and notch filter responses now
 import with the explicit `sfizz_rbj` response choice, including a second
 filter in series and inherited defaults. The default diagnoses active filters

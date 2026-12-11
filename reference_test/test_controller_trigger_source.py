@@ -174,23 +174,33 @@ def test_pinned_mixed_note_and_controller_region_keeps_both_start_rules(
         (64 / 127) ** 2, abs=harness.PCM_ERROR
     )
     np.testing.assert_array_equal([first_cc, second_cc, last_cc], loud_note)
+    _assert_controller_translation(sfz, events, probe, audio, starts)
 
 
-def test_pinned_mixed_note_and_controller_region_shares_sequence_counter(
+@pytest.mark.parametrize(
+    ('mapping', 'expected'),
+    [
+        ('key=69', [768, 1792, 3328]),
+        ('key=-1 pitch_keytrack=0', [3840]),
+    ],
+)
+def test_pinned_controller_sequence_counts_only_mapped_events(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
+    mapping: str,
+    expected: list[int],
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
         pytest.skip('Shared sequences require the pinned sfizz probe')
-    folder = reference_paths[3] / 'controller-trigger-mixed-sequence'
+    folder = reference_paths[3] / f'controller-trigger-sequence-{expected[0]}'
     folder.mkdir()
     rate = harness.RATE
     soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
         '<control> set_cc7=127\n'
-        '<region> sample=sample.wav key=69 end=383 loop_mode=one_shot pan=-100 '
+        f'<region> sample=sample.wav {mapping} end=383 loop_mode=one_shot pan=-100 '
         'on_locc20=64 seq_length=2 seq_position=2 amp_veltrack=0\n'
     )
     events = folder / 'events.txt'
@@ -203,10 +213,82 @@ def test_pinned_mixed_note_and_controller_region_shares_sequence_counter(
         '2816 n 69 127\n'
         '3200 n 68 127\n'
         '3328 c 20 96\n'
+        '3840 c 20 100\n'
     )
     audio = _probe(sfz, events, probe, 256)
     starts = np.flatnonzero(np.diff(audio[:, 0], prepend=0) > 8 * harness.PCM_ERROR)
-    assert starts.tolist() == [768, 1792, 3328]
+    assert starts.tolist() == expected
+    _assert_controller_translation(sfz, events, probe, audio, starts)
+
+
+def _assert_controller_translation(
+    sfz: Path,
+    events: Path,
+    probe: str,
+    audio: np.ndarray,
+    starts: np.ndarray,
+) -> None:
+    imported = read(
+        sfz,
+        controller_trigger_response='sfizz_changes',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert imported.complete and imported.instrument and imported.binding, (
+        imported.unimplemented
+    )
+    exported = write(
+        imported.instrument,
+        midi_binding=imported.binding,
+        controller_trigger_response='sfizz_changes',
+    )
+    assert exported.complete, exported.unimplemented
+    roundtrip = sfz.with_name('roundtrip.sfz')
+    roundtrip.write_text(exported.contents)
+    np.testing.assert_array_equal(_probe(roundtrip, events, probe, 256), audio)
+
+    score = imported.instrument
+    sample = soundfile.read(sfz.with_name('sample.wav'), always_2d=True)[0]
+    prepared = prepare(score, {score.assets[0].name: sample})
+    midi = MidiConverter(
+        source='controller', binding=imported.binding, instrument=score
+    )
+    performance = []
+    for ordinal, line in enumerate(events.read_text().splitlines()):
+        tick, kind, key, value = line.split()
+        message = (
+            ControlChange(channel=1, controller=int(key), value=int(value))
+            if kind == 'c'
+            else NoteOn(channel=1, note=int(key), velocity=int(value))
+        )
+        performance.extend(midi.feed(message, tick=int(tick), ordinal=ordinal))
+    actions = prepare_trace(prepared, performance, seed=0).actions
+    rate = harness.RATE
+    for backend in ('numpy', 'native'):
+        rendered = OfflineSampler(prepared, backend).advance(actions, 0, rate)
+        detected = np.flatnonzero(
+            np.diff(rendered[:, 0], prepend=0) > 8 * harness.PCM_ERROR
+        )
+        np.testing.assert_array_equal(detected, starts)
+        reference_levels = audio[starts + 64, 0]
+        rendered_levels = rendered[starts + 64, 0]
+        np.testing.assert_allclose(
+            rendered_levels * (reference_levels.max() / rendered_levels.max()),
+            reference_levels,
+            atol=harness.PCM_ERROR,
+            rtol=0,
+        )
+        soundfile.write(
+            sfz.with_name(f'{backend}.wav'), rendered, rate, subtype='FLOAT'
+        )
+    live = np.empty((rate, 2))
+    engine = NativeLiveEngine({'sampler': PersistentSampler(prepared)}, rate)
+    engine.advance_into({'sampler': actions}, [], 0, rate, live)
+    np.testing.assert_allclose(live, rendered, atol=harness.FLOAT_ERROR, rtol=0)
+    soundfile.write(sfz.with_name('live.wav'), live, rate, subtype='FLOAT')
 
 
 def _probe(sfz: Path, events: Path, probe: str, block: int) -> np.ndarray:

@@ -1479,15 +1479,9 @@ def _slot(
     *,
     controller_trigger_response: Literal['portable_message', 'sfizz_changes'],
 ) -> tuple[Slot, playback.Slice | None, tuple[str, selection.Choke] | None] | None:
-    control_trigger = None
-    if any(CONTROLLER_TRIGGER.fullmatch(o.opcode) for o in region.opcodes):
-        control_trigger = _control_trigger(
-            region,
-            unimplemented,
-            sfizz_changes=controller_trigger_response == 'sfizz_changes',
-        )
-        if control_trigger is None:
-            return None
+    has_control_trigger = any(
+        CONTROLLER_TRIGGER.fullmatch(o.opcode) for o in region.opcodes
+    )
     values: dict[str, str] = {}
     declarations: dict[str, ParsedOpcode] = {}
     low_key = 0
@@ -1511,7 +1505,7 @@ def _slot(
             last_playback_mode_opcode = opcode
         if opcode == 'key':
             last_key = position
-            if control_trigger is None:
+            if not (has_control_trigger and value == '-1'):
                 low_key = high_key = pitch_keycenter = _key(value, opcode)
         elif opcode == 'lokey':
             low_key = _key(value, opcode)
@@ -1521,8 +1515,21 @@ def _slot(
             last_pitch_keycenter = position
             pitch_keycenter = _key(value, opcode)
 
+    control_only = has_control_trigger and values.get('key') == '-1'
+    control_trigger = None
+    if has_control_trigger:
+        control_trigger = _control_trigger(
+            region,
+            values,
+            pitch_keycenter,
+            unimplemented,
+            sfizz_changes=controller_trigger_response == 'sfizz_changes',
+        )
+        if control_trigger is None:
+            return None
+
     if (
-        control_trigger is None
+        not control_only
         and last_key > last_pitch_keycenter >= 0
         and _key(values['key'], 'key')
         != _key(values['pitch_keycenter'], 'pitch_keycenter')
@@ -1638,7 +1645,8 @@ def _slot(
         kwargs['source'] = generated
         kwargs['random_phase'] = random_phase
     if control_trigger is not None:
-        kwargs['trigger'] = enums.TriggerKind.control
+        if control_only:
+            kwargs['trigger'] = enums.TriggerKind.control
         kwargs['control_trigger'] = control_trigger
     if articulations is not None and 'sw_last' in values:
         kwargs['articulations'] = [f'sfz-switch-{_key(values["sw_last"], "sw_last")}']
@@ -1773,7 +1781,9 @@ def _slot(
             for opcode in pressure:
                 _add_unimplemented(unimplemented, opcode, reason)
     if 'seq_length' in values or 'seq_position' in values:
-        if sequence_counter == 'reject' or values.get('trigger') not in (
+        if (sequence_counter == 'reject' and control_trigger is None) or values.get(
+            'trigger'
+        ) not in (
             None,
             'attack',
         ):
@@ -4183,11 +4193,12 @@ def _filter_lfo_modulation(
 
 def _control_trigger(
     region: ParsedRegion,
+    values: dict[str, str],
+    pitch_keycenter: int,
     unimplemented: list[UnimplementedFeature],
     *,
     sfizz_changes: bool,
 ) -> selection.ControlTrigger | None:
-    values = {OPCODE_ALIASES.get(o.opcode, o.opcode): o.value for o in region.opcodes}
     declarations: list[ParsedOpcode] = []
     ranges: dict[int, dict[str, int]] = {}
     for opcode in region.opcodes:
@@ -4200,18 +4211,19 @@ def _control_trigger(
                 opcode.value, opcode.opcode, minimum=-1, maximum=127
             )
             declarations.append(opcode)
+    control_only = values.get('key') == '-1'
     reason = None
     if len(ranges) != 1 and not sfizz_changes:
         reason = 'Multiple SFZ triggering controllers require the sfizz_changes profile'
-    elif 'trigger' in values:
+    elif 'trigger' in values and (control_only or values['trigger'] != 'attack'):
         reason = 'SFZ controller trigger combined with explicit trigger is not defined'
-    elif values.get('key') != '-1':
+    elif not control_only and not sfizz_changes:
         reason = (
             'SFZ controller trigger requires explicit key=-1 to disable note selection'
         )
     elif values.get('loop_mode') != 'one_shot':
         reason = 'SFZ controller trigger requires explicit one-shot playback'
-    elif (
+    elif control_only and (
         _integer(
             values.get('pitch_keytrack', '100'),
             'pitch_keytrack',
@@ -4227,12 +4239,33 @@ def _control_trigger(
         )
     elif (
         any(
-            n in ('lokey', 'hikey', 'lovel', 'hivel', 'lorand', 'hirand')
-            or n.startswith(
-                ('sw_', 'seq_', 'ampeg_vel2', 'amp_velcurve_', 'xfin_', 'xfout_')
+            control_only
+            and n in ('lokey', 'hikey', 'lovel', 'hivel')
+            or n in ('lorand', 'hirand')
+            or n.startswith('seq_')
+            and not sfizz_changes
+            or n.startswith(('sw_', 'ampeg_vel2', 'amp_velcurve_', 'xfin_', 'xfout_'))
+            or not control_only
+            and (
+                'vel2' in n
+                or 'velto' in n
+                or n.endswith('_veltrack')
+                and n not in ('amp_veltrack', 'pitch_veltrack')
+                or n.endswith('_keytrack')
+                and n not in ('amp_keytrack', 'pitch_keytrack')
             )
             for n in values
         )
+        or not control_only
+        and _number(values.get('amp_veltrack', '100'), 'amp_veltrack') not in (0, 100)
+        or not control_only
+        and _integer(
+            values.get('pitch_keytrack', '100'),
+            'pitch_keytrack',
+            minimum=-1200,
+            maximum=1200,
+        )
+        not in (0, 100)
         or _number(values.get('amp_keytrack', '0'), 'amp_keytrack')
         or _integer(
             values.get('pitch_veltrack', '0'),
@@ -4266,12 +4299,11 @@ def _control_trigger(
         )
         for n, r in ranges.items()
     )
-    key = _key(values.get('pitch_keycenter', '60'), 'pitch_keycenter')
     return selection.ControlTrigger(
         control=primary.control,
         minimum_value=primary.minimum_value,
         maximum_value=primary.maximum_value,
-        pitch_hz=440.0 * 2 ** ((key - 69) / 12),
+        pitch_hz=440.0 * 2 ** ((pitch_keycenter - 69) / 12),
         velocity=1,
         additional_ranges=additional,
         value_change_only=sfizz_changes,
