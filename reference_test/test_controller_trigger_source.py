@@ -1,5 +1,6 @@
 import subprocess
 from pathlib import Path
+from typing import Literal
 
 import harness
 import numpy as np
@@ -315,6 +316,41 @@ def test_pinned_pitch_wheel_can_start_a_one_shot_with_bend_disabled(
     _assert_controller_translation(sfz, events, probe, audio, starts)
 
 
+def test_pinned_pitch_wheel_start_tracks_bend_after_onset(
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Pitch-wheel starts require the pinned sfizz probe')
+    folder = reference_paths[3] / 'controller-trigger-active-bend'
+    folder.mkdir()
+    rate = harness.RATE
+    ramp = (4096 + np.minimum(np.arange(rate) * 4, 6144)) / 32768
+    soundfile.write(folder / 'sample.wav', ramp, rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<region> sample=sample.wav key=-1 pitch_keytrack=0 end=1023 '
+        'loop_mode=one_shot pan=-100 amp_veltrack=0 '
+        'bend_up=1200 bend_down=-300 on_locc128=64\n'
+    )
+    events = folder / 'events.txt'
+    events.write_text('256 w 4096 0\n1280 w 8191 0\n1536 w 0 0\n2304 w 6144 0\n')
+    audio = _probe(sfz, events, probe, 256)
+    starts = np.flatnonzero(np.diff(audio[:, 0], prepend=0) > 8 * harness.PCM_ERROR)
+    assert starts.tolist() == [1280, 2304]
+    rendered = _assert_controller_translation(
+        sfz, events, probe, audio, starts, pitch_bend_response='sfizz_symmetric'
+    )
+    windows = np.array([1280, 1536, 2304])
+    for played in [audio, *rendered]:
+        rise = played[windows + 96, 0] - played[windows + 32, 0]
+        np.testing.assert_allclose(
+            rise / rise[1], [2, 1, 2 ** (6144 / 8191)], rtol=0, atol=0.005
+        )
+
+
 def test_pinned_polyphonic_pressure_and_cc_starts_share_one_sequence(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
@@ -360,10 +396,13 @@ def _assert_controller_translation(
     probe: str,
     audio: np.ndarray,
     starts: np.ndarray,
-) -> None:
+    *,
+    pitch_bend_response: Literal['diagnose', 'sfizz_symmetric'] = 'diagnose',
+) -> list[np.ndarray]:
     imported = read(
         sfz,
         controller_trigger_response='sfizz_changes',
+        pitch_bend_response=pitch_bend_response,
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -406,8 +445,10 @@ def _assert_controller_translation(
         performance.extend(midi.feed(message, tick=int(tick), ordinal=ordinal))
     actions = prepare_trace(prepared, performance, seed=0).actions
     rate = harness.RATE
+    renders = []
     for backend in ('numpy', 'native'):
         rendered = OfflineSampler(prepared, backend).advance(actions, 0, rate)
+        renders.append(rendered)
         detected = np.flatnonzero(
             np.diff(rendered[:, 0], prepend=0) > 8 * harness.PCM_ERROR
         )
@@ -428,6 +469,7 @@ def _assert_controller_translation(
     engine.advance_into({'sampler': actions}, [], 0, rate, live)
     np.testing.assert_allclose(live, rendered, atol=harness.FLOAT_ERROR, rtol=0)
     soundfile.write(sfz.with_name('live.wav'), live, rate, subtype='FLOAT')
+    return renders
 
 
 def _probe(sfz: Path, events: Path, probe: str, block: int) -> np.ndarray:

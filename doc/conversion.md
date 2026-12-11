@@ -1466,9 +1466,12 @@ overlapping presses with separate velocity layers.
 `on_loccN`/`on_hiccN` and their `start_loccN`/`start_hiccN` aliases use
 inclusive ranges on 7-bit CCs. The `sfizz_changes` profile also accepts 129
 for MIDI channel pressure and 128 for the nonnegative half of the MIDI pitch
-wheel. The pitch-wheel trigger requires explicit `bend_up=0` and
-`bend_down=0` with omitted bend smoothing and step opcodes. Its upper limit
-includes the 14-bit wheel positions below the next 7-bit step. Both inputs use
+wheel. The pitch-wheel trigger accepts explicit `bend_up=0` and
+`bend_down=0` with omitted bend smoothing and step opcodes. With
+`pitch_bend_response="sfizz_symmetric"` and an explicit bend range, a
+wheel-started voice follows unsmoothed pitch bend through playback. The
+trigger reads the incoming wheel position and its upper limit includes the
+14-bit positions below the next 7-bit step. Both inputs use
 their dedicated MIDI bindings and the same range, changed-value, and sequence
 rules. Controller 130 uses the polyphonic pressure binding and requires a
 playable key range. A pressure message must match that key range and the

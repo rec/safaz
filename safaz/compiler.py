@@ -1547,6 +1547,7 @@ def _slot(
             velocity_modulation,
             unimplemented,
             sfizz_changes=controller_trigger_response == 'sfizz_changes',
+            allow_wheel_bend=pitch_bend_response == 'sfizz_symmetric',
         )
         if control_trigger is None:
             return None
@@ -2667,12 +2668,12 @@ def _slot(
     wheel_triggered = control_trigger is not None and any(
         r.control == 'pitch-bend' for r in control_trigger.ranges
     )
-    if not wheel_triggered and (
+    if (not wheel_triggered or not _disabled_pitch_bend(values)) and (
         bend := _pitch_bend(
             values,
             declarations,
             midi_available,
-            control_trigger is not None,
+            control_trigger is not None and not wheel_triggered,
             pitch_bend_response,
             unimplemented,
         )
@@ -4227,6 +4228,7 @@ def _control_trigger(
     unimplemented: list[UnimplementedFeature],
     *,
     sfizz_changes: bool,
+    allow_wheel_bend: bool,
 ) -> selection.ControlTrigger | None:
     declarations: list[ParsedOpcode] = []
     ranges: dict[int, dict[str, int]] = {}
@@ -4245,13 +4247,15 @@ def _control_trigger(
             declarations.append(opcode)
     control_only = values.get('key') == '-1'
     reason = None
-    if PITCH_BEND_CC in ranges and (
-        _number(values.get('bend_up', '200'), 'bend_up') != 0
-        or _number(values.get('bend_down', '-200'), 'bend_down') != 0
-        or 'bend_step' in values
-        or 'bend_smooth' in values
+    if (
+        PITCH_BEND_CC in ranges
+        and not _disabled_pitch_bend(values)
+        and not (allow_wheel_bend and ('bend_up' in values or 'bend_down' in values))
     ):
-        reason = 'SFZ pitch-wheel triggers require disabled pitch bending'
+        reason = (
+            'SFZ pitch-wheel triggers require disabled pitch bending or an explicit '
+            'bend range with pitch_bend_response="sfizz_symmetric"'
+        )
     elif not sfizz_changes and ranges.keys() & {
         CHANNEL_PRESSURE_CC,
         POLYPHONIC_PRESSURE_CC,
@@ -4386,6 +4390,15 @@ def _trigger(
         )
         return None
     raise ValueError(f'Unsupported SFZ trigger: {value}')
+
+
+def _disabled_pitch_bend(values: dict[str, str]) -> bool:
+    return (
+        _number(values.get('bend_up', '200'), 'bend_up') == 0
+        and _number(values.get('bend_down', '-200'), 'bend_down') == 0
+        and 'bend_step' not in values
+        and 'bend_smooth' not in values
+    )
 
 
 def _pitch_bend(

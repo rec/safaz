@@ -1765,7 +1765,12 @@ def _control_trigger_export(
     key = _pitch_key(trigger.pitch_hz)
     playback_settings = document.body.settings.playback
     control_only = slot.trigger == enums.TriggerKind.control
-    routes = slot.modulation.routes
+    wheel_triggered = any(n == PITCH_BEND_CC for n, _, _ in bounds)
+    routes = [
+        r
+        for r in slot.modulation.routes
+        if not wheel_triggered or _pitch_bend_export(slot, r, bend_control) is None
+    ]
     if (
         len(bounds) != len(trigger.ranges)
         or trigger.value_change_only != sfizz_changes
@@ -1827,7 +1832,7 @@ def _control_trigger_export(
         )
     if control_only or not slot.mapping.pitch_tracking:
         opcodes.append(Opcode(name='pitch_keycenter', value=str(key)))
-    if any(n == PITCH_BEND_CC for n, _, _ in bounds):
+    if wheel_triggered and len(routes) == len(slot.modulation.routes):
         opcodes.extend(
             [Opcode(name='bend_up', value='0'), Opcode(name='bend_down', value='0')]
         )
@@ -4486,8 +4491,14 @@ def _pitch_bend_export(
 ) -> dict[str, str] | None:
     if (
         control is None
-        or slot.trigger != enums.TriggerKind.start
+        or slot.control_trigger is None
+        and slot.trigger != enums.TriggerKind.start
         or slot.control_trigger is not None
+        and not any(r.control == control for r in slot.control_trigger.ranges)
+        or route.target
+        != modulation.Target(name='processing', parameter='tuning_cents')
+        or route.operation != modulation.Operation.add
+        or route.unit != modulation.Unit.cents
         or modulation.Source(name=route.source, scope='part', minimum=-1, maximum=1)
         not in slot.modulation.sources
     ):
@@ -4497,6 +4508,10 @@ def _pitch_bend_export(
         return None
     milliseconds = 1000 * binding.smoothing
     if milliseconds.denominator != 1 or not 0 <= milliseconds <= 65535:
+        return None
+    if slot.control_trigger is not None and (
+        milliseconds or route.interpolation != modulation.Interpolation.linear
+    ):
         return None
     if route.interpolation == modulation.Interpolation.step:
         stepped = stepped_bend_values(route.points)

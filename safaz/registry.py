@@ -521,7 +521,8 @@ def support_table() -> str:
         'changed values only. It also supports mixed note and controller '
         'one-shots and region-local sequence positions shared by mapped notes '
         'and in-range CC messages, channel pressure (129), keyed polyphonic '
-        'pressure (130), or pitch wheel (128) with pitch bending disabled. '
+        'pressure (130), or pitch wheel (128) with pitch bending disabled '
+        'or an explicit unsmoothed bend range under `sfizz_symmetric`. '
         'Matching polyphonic pressure repeats can start the region. Custom '
         'mixed-start velocity curves require unity at full velocity. Export '
         'preserves exact 7-bit ranges under the matching profile.',

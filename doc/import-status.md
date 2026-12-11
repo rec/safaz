@@ -130,7 +130,9 @@ unity gain at the maximum velocity. Controller-enabled regions can share a
 sequence position between mapped notes, in-range CC messages, and MIDI
 channel pressure (controller 129), including repeats that do not produce sound.
 The same profile supports pitch-wheel starts for nonnegative wheel values
-(controller 128) with pitch bending explicitly disabled. Polyphonic pressure
+(controller 128) with pitch bending explicitly disabled or with an
+explicit unsmoothed bend range under `pitch_bend_response="sfizz_symmetric"`.
+Polyphonic pressure
 (controller 130) uses the region's key range and accepts repeated matching
 values. It can share the region's sequence with notes and ordinary CCs.
 Static two-pole lowpass, highpass, bandpass, and notch filter responses now
