@@ -522,6 +522,7 @@ def support_table() -> str:
         'changed values only. It also supports mixed note and controller '
         'starts with explicit one_shot, no_loop, loop_continuous, or loop_sustain. '
         'Under `sfizz_repeat`, a trailing `count` can select one-shot playback. '
+        'Whole-sample repeats also round-trip on controller-only regions. '
         'Fixed delay is available on controller-only starts and on mixed regions '
         'without one-shot playback. '
         'Loops can be finite and must follow the sample playback direction. '

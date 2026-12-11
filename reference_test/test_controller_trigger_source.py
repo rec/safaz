@@ -1039,6 +1039,13 @@ def test_pinned_mixed_region_releases_only_the_note_started_voice(
             [4096],
             id='controller-only',
         ),
+        pytest.param(
+            'key=-1 pitch_keytrack=0',
+            'count=2',
+            2,
+            [4096],
+            id='controller-only-repeats',
+        ),
     ],
 )
 def test_pinned_controller_enabled_one_shots_hold_the_terminal_frame(

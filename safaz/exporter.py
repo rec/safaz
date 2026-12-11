@@ -2553,7 +2553,7 @@ def _playback_opcodes(
         sfizz_repeat_span(sample_slice)
         if sample_count_response == 'sfizz_repeat'
         and (value.play_count or 0) > 1
-        and slot.trigger == enums.TriggerKind.start
+        and slot.trigger in (enums.TriggerKind.start, enums.TriggerKind.control)
         and (slot.control_trigger is None or slot.control_trigger.value_change_only)
         and (direction != enums.Direction.backward or sfizz_reverse_coordinates)
         else None

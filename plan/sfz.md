@@ -501,7 +501,7 @@ without a terminal hold remain open.
   With `sfizz_changes`, a trailing `count` also selects one-shot playback
   on controller-enabled regions, including when `loop_mode` is omitted.
   Pinned sfizz and all three enge paths verify this with mixed note and
-  controller starts in both directions. Both
+  controller starts and controller-only regions in both directions. Both
   enge offline backends and pinned sfizz qualify in-stream interpolation before
   the seam, fractional overshoot, and the separate final hold in both traversal
   directions. The comparison aligns the source clock after sfizz's held render
