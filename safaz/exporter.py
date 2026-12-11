@@ -384,7 +384,9 @@ def write(
     if note_pool_opcodes:
         global_lines.append('off_mode=normal')
     articulations = instrument.body.settings.articulations
-    switches = _keyswitch_map(articulations)
+    switches = _keyswitch_map(
+        articulations, sfizz_changes=controller_trigger_response == 'sfizz_changes'
+    )
     emitted_switches: set[int] = set()
     has_switch_condition = False
     regions: list[list[str]] = []
@@ -563,7 +565,8 @@ def write(
                 'body.settings.articulations',
                 articulations,
                 'SFZ requires a contiguous consumed switch range '
-                'and a region for each sticky switch',
+                'and a region for each sticky switch. Unassigned keys must '
+                'match the selected controller trigger profile',
             )
         if switches is not None and has_switch_condition:
             keys = [k.key for k in articulations.keys]
@@ -1837,7 +1840,10 @@ def _control_trigger_export(
             or slot.articulations
             and (
                 articulations is None
-                or any(k.articulation is None for k in articulations.keys)
+                or any(
+                    k.articulation is None and not k.preserve_selection
+                    for k in articulations.keys
+                )
             )
         )
         or slot.previous_key is not None
@@ -1896,12 +1902,17 @@ def _control_trigger_export(
 
 def _keyswitch_map(
     articulations: selection.Articulations | None,
+    *,
+    sfizz_changes: bool,
 ) -> dict[str, int] | None:
     if articulations is None or articulations.controls or not articulations.keys:
         return None
     keys = sorted(k.key for k in articulations.keys)
+    preserve_unassigned = sfizz_changes and bool(articulations.ids)
     if keys != list(range(keys[0], keys[-1] + 1)) or any(
-        not k.consume or k.behavior != enums.KeyBehavior.latched
+        not k.consume
+        or k.behavior != enums.KeyBehavior.latched
+        or k.preserve_selection != (preserve_unassigned and k.articulation is None)
         for k in articulations.keys
     ):
         return None
@@ -1943,11 +1954,7 @@ def _keyswitch_opcodes(
             and slot.control_trigger is not None
             and not slot.articulations
             and not slot.key_conditions
-            and (
-                latch.articulation is None
-                or sticky_key is not None
-                and len(keys) == len(switches)
-            )
+            and (latch.articulation is None or sticky_key is not None)
             and latch.initially_enabled
             == (sticky_key is not None and latch.articulation == articulations.default)
             and (len(press) + (sticky_key is not None) >= 2 or coincident)

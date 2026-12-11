@@ -1531,9 +1531,10 @@ With `sfizz_changes`, mixed and controller-only regions can use
 `sw_last`, `sw_down`, and `sw_up` gates in the shared consumed switch
 range. Together they update one latch per region and part. A physical key
 edge wins over a sticky switch on the same event. When both held switches
-use the same key, `sw_down` wins. For sticky gates, every key in the
-range must select an articulation because pinned sfizz leaves the latch
-unchanged on unassigned keys. A controller start can also test `sw_previous`. It reads the
+use the same key, `sw_down` wins. A key in the shared range without a sticky
+assignment preserves the current articulation. Press and release edges on
+that key still update a held switch. A controller start can also test
+`sw_previous`. It reads the
 latest note-on in the part, even if the note did not start a voice, and
 note-off does not clear the history. A mixed region can have
 key and velocity fade bounds outside its note mapping. Key fades default

@@ -1170,7 +1170,6 @@ def test_sfizz_controller_sequences_round_trip_with_their_start_rules(key: int) 
     [
         ('fil_veltrack=1200', 'on_locc21'),
         ('sw_down=24', 'on_locc21'),
-        ('sw_lokey=24 sw_hikey=25 sw_last=24 sw_down=24', 'on_locc21'),
         ('lorand=0.25', 'on_locc21'),
     ],
 )

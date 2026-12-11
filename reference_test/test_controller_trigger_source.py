@@ -615,10 +615,10 @@ def test_pinned_polyphonic_pressure_and_cc_starts_share_one_sequence(
     [
         (
             'sw_last=24',
-            'sw_lokey=24 sw_hikey=25 sw_default=25',
+            'sw_lokey=24 sw_hikey=26 sw_default=26',
             'key=-1 pitch_keytrack=0',
-            '<region> key=72 sw_last=25',
-            [2304, 4352, 8448],
+            '<region> key=72 sw_last=26',
+            [2304, 4352, 6400, 8448],
         ),
         ('sw_down=24', 'sw_lokey=24 sw_hikey=25', 'key=69', '', [2304, 3328, 8448]),
         (
@@ -681,21 +681,32 @@ def test_pinned_controller_starts_obey_keyswitch_gates(
 
 
 @pytest.mark.parametrize(
-    ('switches', 'expected'),
+    ('switches', 'sparse', 'expected'),
     [
         pytest.param(
-            'sw_last=24 sw_down=26', [2304, 3328, 7424, 11520], id='sticky-down'
+            'sw_last=24 sw_down=26', False, [2304, 3328, 7424, 11520], id='sticky-down'
         ),
-        pytest.param('sw_last=24 sw_up=26', [4352, 5888, 7424], id='sticky-up'),
-        pytest.param('sw_down=26 sw_up=24', [2304, 3328, 5888, 11520], id='both-held'),
-        pytest.param('sw_down=26 sw_up=26', [2304, 3328, 11520], id='same-held-key'),
-        pytest.param('sw_last=24 sw_up=24', [5888], id='sticky-and-up-same-key'),
+        pytest.param(
+            'sw_last=24 sw_down=26',
+            True,
+            [2304, 3328, 7424, 8448, 11520],
+            id='sticky-down-with-unassigned-keys',
+        ),
+        pytest.param('sw_last=24 sw_up=26', False, [4352, 5888, 7424], id='sticky-up'),
+        pytest.param(
+            'sw_down=26 sw_up=24', False, [2304, 3328, 5888, 11520], id='both-held'
+        ),
+        pytest.param(
+            'sw_down=26 sw_up=26', False, [2304, 3328, 11520], id='same-held-key'
+        ),
+        pytest.param('sw_last=24 sw_up=24', False, [5888], id='sticky-and-up-same-key'),
     ],
 )
 def test_pinned_combined_switches_replace_the_same_region_latch(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
     switches: str,
+    sparse: bool,
     expected: list[int],
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
@@ -706,16 +717,19 @@ def test_pinned_combined_switches_replace_the_same_region_latch(
     rate = harness.RATE
     soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
     sfz = folder / 'instrument.sfz'
+    highest_switch = 27 if sparse else 26
+    optional_region = '' if sparse else '<region> key=73 sw_last=26\n'
     sfz.write_text(
         '<control> set_cc7=127\n'
-        '<global> sample=sample.wav sw_lokey=24 sw_hikey=26 sw_default=25 '
-        'end=383 loop_mode=one_shot pan=-100 amp_veltrack=0\n'
+        f'<global> sample=sample.wav sw_lokey=24 sw_hikey={highest_switch} '
+        'sw_default=25 end=383 loop_mode=one_shot pan=-100 amp_veltrack=0\n'
         f'<region> key=69 on_locc20=64 {switches}\n'
         '<region> key=72 sw_last=25\n'
-        '<region> key=73 sw_last=26\n'
+        f'{optional_region}'
         '<region> key=74 sw_last=24\n'
     )
     events = folder / 'events.txt'
+    between_switches = '8192 n 27 127\n8448 c 20 100\n' if sparse else ''
     events.write_text(
         '256 c 20 72\n'
         '2048 n 26 127\n'
@@ -728,6 +742,7 @@ def test_pinned_combined_switches_replace_the_same_region_latch(
         '5888 c 20 92\n'
         '7168 n 24 127\n'
         '7424 c 20 96\n'
+        f'{between_switches}'
         '9216 n 25 127\n'
         '9472 c 20 104\n'
         '11264 n 26 127\n'

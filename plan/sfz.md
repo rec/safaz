@@ -1067,8 +1067,9 @@ without a terminal hold remain open.
   curves whose full-velocity gain differs from unity. Controller starts
   retain unity gain in the pinned and portable renders. Sticky and held
   switches can gate a controller-enabled region in a shared consumed switch
-  range. Combined conditions use a single region latch. Sticky ranges
-  require an articulation on each key. Pinned fixtures
+  range. Combined conditions use a single region latch. Unassigned keys
+  preserve the sticky state, including in ranges with held-switch edges
+  at keys without a sticky assignment. Pinned fixtures
   cover the default latch state, switching away, press and release transitions,
   and a held switch gating both a note and a CC start. Held-down assignments
   take precedence when a key doubles as a held-up switch. A previous-note gate

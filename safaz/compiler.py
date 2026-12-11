@@ -437,7 +437,11 @@ def compile_instrument(
         source.regions, sostenuto, unimplemented
     )
     controller_defaults = _controller_defaults(source.control_opcodes, unimplemented)
-    articulations = _keyswitches(source.regions, unimplemented)
+    articulations = _keyswitches(
+        source.regions,
+        unimplemented,
+        sfizz_changes=controller_trigger_response == 'sfizz_changes',
+    )
     controller_numbers = {
         int(match.group(2))
         for region in source.regions
@@ -981,7 +985,10 @@ def _controller_defaults(
 
 
 def _keyswitches(
-    regions: list[ParsedRegion], unimplemented: list[UnimplementedFeature]
+    regions: list[ParsedRegion],
+    unimplemented: list[UnimplementedFeature],
+    *,
+    sfizz_changes: bool,
 ) -> selection.Articulations | None:
     keys: set[int] = set()
     sticky_keys: set[int] = set()
@@ -1060,6 +1067,9 @@ def _keyswitches(
             selection.KeySwitch(
                 key=key,
                 articulation=f'sfz-switch-{key}' if key in sticky_keys else None,
+                preserve_selection=sfizz_changes
+                and bool(sticky_keys)
+                and key not in sticky_keys,
             )
             for key in range(low, high + 1)
         ],
@@ -1712,16 +1722,6 @@ def _slot(
     if combined_latch and articulations is not None:
         down = _key(values['sw_down'], 'sw_down') if 'sw_down' in values else None
         up = _key(values['sw_up'], 'sw_up') if 'sw_up' in values else None
-        if sticky is not None and any(
-            k.articulation is None for k in articulations.keys
-        ):
-            _add_unimplemented(
-                unimplemented,
-                declarations['sw_last'],
-                'Combined sticky and held switches require a sticky assignment '
-                'on each switch key',
-            )
-            return None
         press = {up: False} if up is not None else {}
         if down is not None:
             # sfizz dispatches held-down assignments after held-up assignments.
@@ -4365,17 +4365,9 @@ def _control_trigger(
             'SFZ controller trigger requires explicit one-shot playback '
             'or an explicit supported loop mode with sfizz_changes'
         )
-    elif switches and (
-        not sfizz_changes
-        or articulations is None
-        or (
-            'sw_last' in switches
-            and any(k.articulation is None for k in articulations.keys)
-        )
-    ):
+    elif switches and (not sfizz_changes or articulations is None):
         reason = (
-            'SFZ controller switches require a shared consumed range with '
-            'sfizz_changes. Sticky ranges require an articulation on every switch key'
+            'SFZ controller switches require a shared consumed range with sfizz_changes'
         )
     elif ('lorand' in values or 'hirand' in values) and not (
         sfizz_changes and seeded_variation
