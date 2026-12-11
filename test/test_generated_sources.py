@@ -5,6 +5,7 @@ from typing import Literal
 import pytest
 from ufor.events import Release, Trigger
 from ufor.instrument_trace import VoiceRetirement
+from ufor.interface import ScoreReference
 from ufor.samples.instrument import (
     GeneratedSampleSlot,
     SampleInstrumentScore,
@@ -22,7 +23,7 @@ from ufor.samples.trace import VoiceStart, prepare
 
 from safaz.exporter import write
 from safaz.generated import GeneratedSourceResponse
-from safaz.model import InstrumentLocation, SfzLocation
+from safaz.model import InstrumentLocation, SfzLocation, SfzMidiBindingRequest
 from safaz.reader import read
 
 
@@ -346,9 +347,9 @@ def test_fm_triangle_round_trips_stereo_and_seeded_phase(tmp_path: Path) -> None
 
 @pytest.mark.parametrize(
     ('count', 'reason'),
-    [(1, 'portable periodic unison source'), (3, 'pitch_cc_response')],
+    [(1, 'portable periodic unison or oscillator pair'), (3, 'pitch_cc_response')],
 )
-def test_oscillator_detune_cc_requires_unison_and_pitch_profile(
+def test_oscillator_detune_cc_requires_a_compatible_source_and_pitch_profile(
     tmp_path: Path, count: int, reason: str
 ) -> None:
     sfz = tmp_path / 'detune-cc.sfz'
@@ -361,6 +362,51 @@ def test_oscillator_detune_cc_requires_unison_and_pitch_profile(
     assert isinstance(issue.location, SfzLocation)
     assert issue.location.opcode == 'oscillator_detune_oncc1'
     assert reason in issue.reason
+
+
+@pytest.mark.parametrize('response', ['portable_ramp', 'sfizz_callback'])
+def test_oscillator_pair_controller_routes_round_trip(
+    tmp_path: Path, response: Literal['portable_ramp', 'sfizz_callback']
+) -> None:
+    sfz = tmp_path / 'pair.sfz'
+    sfz.write_text(
+        '<region> sample=*sine key=69 oscillator_multi=2 oscillator_mod_depth=60 '
+        'oscillator_detune_oncc3=1200 oscillator_mod_depth_oncc1=50 '
+        'oscillator_mod_depth_oncc2=0 oscillator_mod_depth_curvecc2=1\n'
+    )
+    opts = {
+        'generated_source_response': 'portable_band_limited',
+        'pitch_cc_response': response,
+        'amplitude_cc_response': response,
+        'midi_binding': SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    }
+    original = read(sfz, **opts)
+    assert original.complete and original.instrument is not None, original.unimplemented
+    (slot,) = original.instrument.body.slots
+    assert [
+        (r.target.name, r.target.parameter, r.operation.value)
+        for r in slot.modulation.routes
+        if r.source.startswith('oscillator_')
+    ] == [
+        ('oscillator-pair', 'detune_cents', 'add'),
+        ('oscillator-pair', 'depth_scale', 'multiply'),
+        ('oscillator-pair', 'depth_scale', 'multiply'),
+    ]
+    exported = write(
+        original.instrument,
+        generated_source_response='portable_band_limited',
+        midi_binding=original.binding,
+    )
+    assert exported.complete, exported.unimplemented
+    assert 'oscillator_mod_depth_oncc2=0\n' in exported.contents
+    sfz.write_text(exported.contents)
+    restored = read(sfz, **opts)
+    assert restored.complete and restored.instrument is not None, restored.unimplemented
+    assert restored.instrument.body.slots == [slot]
 
 
 @pytest.mark.parametrize('sample', ['sine', 'tri', 'square', 'saw'])

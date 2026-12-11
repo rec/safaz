@@ -1410,7 +1410,9 @@ def additive_parameter(
     )
 
 
-def amplitude_parameter(routes: list[modulation.Route]) -> modulation.Parameter:
+def ratio_parameter(
+    routes: list[modulation.Route], target: modulation.Target
+) -> modulation.Parameter:
     # Keep zero and neutral unity in the bounds as signed factors are combined.
     minimum, maximum = 0.0, 1.0
     for route in routes:
@@ -1419,7 +1421,7 @@ def amplitude_parameter(routes: list[modulation.Route]) -> modulation.Parameter:
         products = (minimum * low, minimum * high, maximum * low, maximum * high)
         minimum, maximum = min(products), max(products)
     return modulation.Parameter(
-        target=modulation.Target(name='processing', parameter='amplitude'),
+        target=target,
         unit=modulation.Unit.ratio,
         scope='voice',
         minimum=minimum,
@@ -2467,6 +2469,7 @@ EQ_FIELDS = {
 CONTROLLER_DEPTHS = {
     'pitch': (-12000, 12000, 'cents', 120000),
     'oscillator_detune': (-12000, 12000, 'cents', 120000),
+    'oscillator_mod_depth': (0, 10000, 'percent', 10000),
     'pan': (-200, 200, 'percent', 200),
     'position': (-200, 200, 'percent', 200),
     'width': (-200, 200, 'percent', 200),

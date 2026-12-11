@@ -43,7 +43,7 @@ additional converter or playback support.
 | --- | --- |
 | Beat-synchronized controls | Pinned sfizz gives staggered notes a common host phase with positive `lfoN_beats` through a tempo change. With transport stopped, each voice advances its own `lfoN_freq` phase. Playback suspends that phase and the next stop resumes it. At a block-aligned seek, playing voices use the new host phase immediately. Stopped voices keep their fallback phase until playback resumes at the new position. `lfo_beat_response="portable_transport"` imports and exports fixed numbered pitch, volume, pan, stereo width, output position, cutoff, resonance and EQ periods on untimed deterministic waves 0 through 7. Both enge offline backends and the live sampler accept a predeclared `TempoMap`. The pitch, volume and pan fixture verifies play, stop, seeks, irregular partitions, and snapshot replay on all three. The pinned two-filter fixture matches static cutoff and resonance for held triangle and pulse. Both offline backends and native live match the moving filter equations for those waves. The held EQ fixture verifies frequency, gain and bandwidth for both waves. Moving EQ checks fixed-tempo portable playback against the equivalent pinned Hz oscillator, with pulse comparisons restricted to settled EQ windows. Native live matches the portable EQ render and replays its snapshot exactly. Unscheduled host changes, modulated periods, random and composite waves, additional destinations, and sample synchronization remain open. |
 | Buses, sends and effects | `output_response="stereo_pairs"` maps dry output numbers to configured stereo pairs and supports static pan, width and position within a pair. Pinned sfizz folds the tested pairs in a stereo client. The portable profile reports a missing pair at the authored opcode. Mono regions support live pan. Stereo regions support independent input balance, width and output position driven by CCs, numbered LFOs and fixed linear envelopes on the selected pair. Pinned fixtures verify the selected pair, and enge verifies the portable ramp and snapshot replay offline and in native live playback. Pinned identity and gain fixtures verify isolated pairs and independent direct and return gains offline and in native live playback. Two overlapping voices contribute their post-pan sends to one bus, where a dB gain stage scales the sum before both returns. `output_response="sfizz_static_buses"` imports and exports the Main chain and parallel FX1 through FX256 buses per stereo pair, with independent return gains. Each bus supports an ordered chain of static gain, width, two-pole filter, EQ, rectifier, LoFi, auto-pan, peak follower limiter, independent and callback-linked gate and compressor, hysteresis distortion, plate reverb, and sympathetic strings stages, verified in pinned sfizz, both enge offline engines, and native live. enge verifies shared state and tap-delay tails through offline and native live snapshots. Other SFZ processors, routing between buses, dynamic controls, and native live post-effect taps remain open. |
-| Generated sources and waveguides | The fixed-phase profile covers sine and silence. Portable profiles add band-limited triangle, square and saw, stereo periodic unison, two-operator ring and FM, and seeded mono and stereo noise. Both enge offline backends and native live verify release and snapshot replay. Pinned sfizz verifies periodic unison detune and placement for three and five sines, with identical re-export renders. A stepped, smoothed detune CC shifts the whole stack alongside independent pitch CC. Two-operator depth and detune controls, other waveform families and waveguides remain open. |
+| Generated sources and waveguides | The fixed-phase profile covers sine and silence. Portable profiles add band-limited triangle, square and saw, stereo periodic unison, two-operator ring and FM, and seeded mono and stereo noise. Both enge offline backends and native live verify release and snapshot replay. Pinned sfizz verifies periodic unison detune and placement for three and five sines, with identical re-export renders. A stepped, smoothed detune CC shifts the whole stack alongside independent pitch CC. In pairs, depth CCs multiply the authored depth and detune CCs tune only the modulator. Pinned sine renders qualify moving plain and stepped, smoothed CCs on both modes. Other waveform families and waveguides remain open. |
 | Vendor directives and opcodes | Quoted local includes resolve against the main SFZ directory. The `sfizz_inline` profile qualifies one-word definitions, directives after a space or tab following an opcode, and chained directives on one line. Definitions apply in token order through nested includes. A hash attached to an opcode value stays in the value. Include paths, sample values and compound opcode names use the shortest defined macro prefix. Additional vendor directives and opcodes still need compatibility coverage. |
 | Player-dependent sample units | The `sfizz_stream` reverse profile reflects offsets and explicit loop coordinates, ignores embedded reverse loops, and matches pinned sfizz onsets and settled values across frame-zero loops at 24 and 48 kHz source rates. The `portable_onset` sample-window profile imports and exports `offset_ccN` and `end_ccN` for directional, unlooped note-on regions. Held CC changes apply only to later starts. An empty adjusted window applies its chokes without starting a voice. Directional indefinite continuous loops retain end-only CC depths and use the authored loop through release. Both enge offline backends and native live verify the retained loop through release. Captured bounds on directional loops preserve the complete authored loop. Transient sfizz empty-voice allocation and bounds that cut into the loop remain open. |
 
@@ -106,7 +106,9 @@ The pinned detune CC fixture combines a curved, stepped, smoothed
 confirm that detune CC shifts the whole stack while preserving the component
 intervals. On re-export the pinned render is identical. Both enge offline
 backends and native live agree across the transition, and native live restores
-the in-flight ramp. Pinned transition-phase equivalence remains open.
+the in-flight ramp. The sample-by-sample comparison after onset measures a
+peak difference of `0.00114` across the ramp and settled output. The fixture
+checks the peak against `0.0015`. Tighter phase equivalence remains open.
 
 Pinned sine renders qualify three two-oscillator spellings. Mode zero with
 count two multiplies the carrier and scaled modulator. With the default
@@ -120,10 +122,19 @@ import and export the static modes through uFor's `oscillator_pair`
 source. Export uses mode two for both spellings of FM. Pinned re-exports
 render identically for the qualified sine cases. Offline and live enge
 rendering preserve both phases through release, callback splits and snapshot
-replay. Through-zero tests cover sine and band-limited triangle. Controller
-routes specific to the pair's modulator detune and depth remain open. Pinned
+replay. Through-zero tests cover sine and band-limited triangle.
+The portable profiles import and export additive modulator detune and
+multiplicative depth using the pitch and amplitude CC profiles. Pinned
 held-CC fixtures verify that two depth factors multiply the authored
 depth and a detune CC changes the modulator's frequency independently.
+The sine fixtures move the three CCs on separate callbacks and match pinned
+sfizz after onset within two PCM error units. They cover plain controls and
+a curved, stepped and smoothed depth control paired with stepped and
+smoothed detune.
+The pinned re-exports render identically and native live replays a snapshot
+through the moving depth. Portable tests verify independent 5 ms ramps,
+signed depth multiplication, and both oscillator phases against the
+sampled equations.
 
 At 48 kHz, the pinned mono `*noise` fixture verifies uniform noise with a
 standard deviation of `1/sqrt(3)` relative to the sine's peak. `*gnoise`

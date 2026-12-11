@@ -98,7 +98,6 @@ from .modulators import (
     LfoResponse,
     accepted_lfo,
     additive_parameter,
-    amplitude_parameter,
     callback_cc_curve,
     callback_pressure_curve_index,
     callback_pressure_points,
@@ -116,6 +115,7 @@ from .modulators import (
     numbered_signal_minimum,
     numbered_source_extent,
     numbered_spatial_route,
+    ratio_parameter,
     selected_wave,
     stepped_bend_points,
     waveform_lfo,
@@ -450,6 +450,7 @@ def compile_instrument(
     live_cc_responses = {
         'pitch': pitch_cc_response,
         'oscillator_detune': pitch_cc_response,
+        'oscillator_mod_depth': amplitude_cc_response,
         'volume': volume_cc_response,
         'amplitude': amplitude_cc_response,
         'pan': pan_cc_response,
@@ -466,7 +467,7 @@ def compile_instrument(
         for r in source.regions
         for d in r.opcodes
         if (m := CONTINUOUS_CC.fullmatch(d.opcode))
-        and (m[2] in ('cc', 'oncc') or m[1] == 'amplitude')
+        and (m[2] in ('cc', 'oncc') or m[1] in ('amplitude', 'oscillator_mod_depth'))
         and int(m[3]) <= 127
         and live_cc_responses[CONTINUOUS_CC_ALIASES.get(m[1], m[1])] != 'diagnose'
     }
@@ -1967,6 +1968,7 @@ def _slot(
         key_pressure_response=direct_key_pressure_response,
         ordinary_attack=ordinary_attack,
         unison=isinstance(generated, UnisonSource),
+        oscillator_pair=isinstance(generated, OscillatorPairSource),
     )
     for number, suffix, control in (
         (1, 'chanaft', 'channel-pressure'),
@@ -2688,6 +2690,8 @@ def _slot(
                 name=name, reference=name, release_timing=processing.ReleaseTiming.voice
             )
         )
+    pair_detune: list[modulation.Route] = []
+    pair_depth: list[modulation.Route] = []
     for declaration, route, binding in controller_routes:
         if route.target.name.startswith('filter-'):
             if route.source not in filter_sources:
@@ -2696,6 +2700,19 @@ def _slot(
             if route not in eq_routes:
                 continue
         else:
+            if route.target.name == 'oscillator-pair':
+                if route.target.parameter == 'detune_cents':
+                    bounds = additive_parameter([*pair_detune, route], 0)
+                    if max(abs(bounds.minimum), abs(bounds.maximum)) > 120000:
+                        _add_unimplemented(
+                            unimplemented,
+                            declaration,
+                            'Combined oscillator detune CCs exceed 120000 cents',
+                        )
+                        continue
+                    pair_detune.append(route)
+                else:
+                    pair_depth.append(route)
             if route.target.parameter == 'amplitude':
                 ceiling = gain_ceiling * max(1.0, *(p.amount for p in route.points))
                 if ceiling > 1e300:
@@ -2717,6 +2734,10 @@ def _slot(
             )
         )
         bindings.append(binding)
+    if pair_detune:
+        parameters.append(additive_parameter(pair_detune, 0))
+    if pair_depth:
+        parameters.append(ratio_parameter(pair_depth, pair_depth[0].target))
     pitch_routes = [r for r in routes if r.target.parameter == 'tuning_cents']
     if pitch_routes:
         parameters.append(
@@ -2735,7 +2756,9 @@ def _slot(
         volume_target = modulation.Target(name='processing', parameter='amplitude')
         parameters = [p for p in parameters if p.target != volume_target]
         parameters.append(
-            amplitude_parameter([r for r in routes if r.target == volume_target])
+            ratio_parameter(
+                [r for r in routes if r.target == volume_target], volume_target
+            )
         )
     lfo_rates, rate_bindings = lfo_rate_modulation(
         rate_controls,
@@ -4354,6 +4377,7 @@ def _continuous_cc(
     key_pressure_response: DirectKeyPressureResponse,
     ordinary_attack: bool,
     unison: bool,
+    oscillator_pair: bool,
 ) -> list[tuple[ParsedOpcode, modulation.Route, processing.ControlBinding]]:
     groups: dict[tuple[str, int], dict[str, ParsedOpcode]] = {}
     for declaration in declarations:
@@ -4372,7 +4396,11 @@ def _continuous_cc(
         callback_cc = 0 <= number <= 127 and responses[target] == 'sfizz_callback'
         ratio = CONTROLLER_RATIOS.get(target)
         amplitude = target == 'amplitude'
+        pair_depth = target == 'oscillator_mod_depth'
+        pair_detune = oscillator_pair and target == 'oscillator_detune'
         spatial = target in STEREO_TARGETS
+        percent = amplitude or spatial or pair_depth
+        multiply = ratio is not None or amplitude or pair_depth
         eq_band, _, eq_field = target.partition('_')
         eq = EQ_FIELDS.get(eq_field)
         if eq is None:
@@ -4394,10 +4422,13 @@ def _continuous_cc(
         except ValueError:
             curve = smooth = -1
         reason = None
-        if target == 'oscillator_detune' and not unison:
+        if target == 'oscillator_detune' and not (unison or oscillator_pair):
             reason = (
-                'SFZ oscillator detune CC requires a portable periodic unison source'
+                'SFZ oscillator detune CC requires a portable periodic '
+                'unison or oscillator pair'
             )
+        elif pair_depth and not oscillator_pair:
+            reason = 'SFZ oscillator modulation depth CC requires an oscillator pair'
         elif key_pressure and key_pressure_response == 'diagnose':
             reason = (
                 'Pinned sfizz CC130 shares pressure from the first requesting voice '
@@ -4415,6 +4446,8 @@ def _continuous_cc(
                 if spatial
                 else 'pitch'
                 if target == 'oscillator_detune'
+                else 'amplitude'
+                if pair_depth
                 else target
             )
             reason = f'SFZ {target} CC requires {profile}_cc_response="portable_ramp"'
@@ -4458,7 +4491,7 @@ def _continuous_cc(
             for declaration in group.values():
                 _add_unimplemented(unimplemented, declaration, reason)
             continue
-        if not (depth or amplitude or callback_pressure):
+        if not (depth or amplitude or pair_depth or callback_pressure):
             continue
         declaration = group.get('oncc') or next(iter(group.values()))
         curve_index = curve if curve <= 6 else 0
@@ -4467,7 +4500,7 @@ def _continuous_cc(
         if callback_pressure or callback_cc:
             try:
                 normalized = callback_pressure_step(
-                    depth, step, percent=callback_cc and (amplitude or spatial)
+                    depth, step, percent=callback_cc and percent
                 )
             except OverflowError:
                 _add_unimplemented(
@@ -4483,9 +4516,7 @@ def _continuous_cc(
                 step=normalized,
                 key_pressure_group=f'sfz-curve-{curve}' if callback_pressure else None,
             )
-            points = callback_pressure_points(
-                callback, depth, ratio, amplitude or spatial
-            )
+            points = callback_pressure_points(callback, depth, ratio, percent)
         else:
             points = controller_points(
                 depth,
@@ -4493,7 +4524,7 @@ def _continuous_cc(
                 levels,
                 ratio=ratio,
                 step=step,
-                percent=amplitude or spatial,
+                percent=percent,
             )
         name = f'{target}-cc-{number}'
         if eq is not None:
@@ -4503,6 +4534,11 @@ def _continuous_cc(
         elif spatial:
             address = modulation.Target(
                 name='processing', parameter=spatial_targets[target]
+            )
+        elif pair_depth or pair_detune:
+            address = modulation.Target(
+                name='oscillator-pair',
+                parameter='depth_scale' if pair_depth else 'detune_cents',
             )
         elif filter_name is None:
             address = modulation.Target(
@@ -4522,14 +4558,14 @@ def _continuous_cc(
                     source=name,
                     target=address,
                     operation=modulation.Operation.multiply
-                    if ratio or amplitude
+                    if multiply
                     else modulation.Operation.add,
                     unit=eq[1]
                     if eq is not None
                     else modulation.Unit.normalized
                     if spatial
                     else modulation.Unit.ratio
-                    if ratio or amplitude
+                    if multiply
                     else modulation.Unit.cents,
                     points=points,
                     interpolation=modulation.Interpolation.exponential

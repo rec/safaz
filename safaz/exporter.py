@@ -79,7 +79,6 @@ from .modulators import (
     LfoRateResponse,
     additive_bounds,
     additive_parameter,
-    amplitude_parameter,
     callback_pressure_authored_step,
     callback_pressure_curve_index,
     callback_pressure_points,
@@ -99,6 +98,7 @@ from .modulators import (
     numbered_signal_minimum,
     numbered_source_extent,
     numbered_spatial_route,
+    ratio_parameter,
     route_depth_control,
     route_depth_range_scale,
     signed_numbered_amplitude,
@@ -4481,9 +4481,9 @@ def _continuous_cc_export(
     direct_key_pressure_response: DirectKeyPressureResponse = 'diagnose',
 ) -> dict[str, str] | None:
     ratio = CONTROLLER_RATIOS.get(target)
-    amplitude = target == 'amplitude'
+    linear_depth = target in ('amplitude', 'oscillator_mod_depth')
     spatial = target in STEREO_TARGETS
-    percent = amplitude or spatial
+    percent = linear_depth or spatial
     eq = EQ_FIELDS.get(target.partition('_')[2])
     if eq is None:
         low, high, _, limit = CONTROLLER_DEPTHS[target]
@@ -4491,7 +4491,7 @@ def _continuous_cc_export(
             modulation.Unit.normalized
             if spatial
             else modulation.Unit.ratio
-            if ratio or amplitude
+            if ratio or linear_depth
             else modulation.Unit.cents
         )
     else:
@@ -4539,7 +4539,7 @@ def _continuous_cc_export(
         or route.operation
         != (
             modulation.Operation.multiply
-            if ratio or amplitude
+            if ratio or linear_depth
             else modulation.Operation.add
         )
         or route.unit != unit
@@ -4587,7 +4587,7 @@ def _continuous_cc_export(
             (
                 d
                 for d in depths
-                if (d or amplitude)
+                if (d or linear_depth)
                 and low <= d <= high
                 and controller_points(d, curve, ratio=ratio, percent=percent)
                 == route.points
@@ -4677,8 +4677,7 @@ def _callback_cc_export(
             step := callback_pressure_authored_step(
                 depth,
                 response.step,
-                percent=cc < 128
-                and (target == 'amplitude' or target in STEREO_TARGETS),
+                percent=cc < 128 and percent,
             )
         )
         is None
@@ -4977,7 +4976,10 @@ def _amplitude_lfo_export(
         values.update(opcodes)
         generators.add(reference)
         supported.append(route)
-    if not supported or amplitude_parameter(routes) not in slot.modulation.parameters:
+    if (
+        not supported
+        or ratio_parameter(routes, target) not in slot.modulation.parameters
+    ):
         return {}, [], set()
     if len(fade_laws) > 1:
         return {}, [], set()
@@ -5188,12 +5190,40 @@ def _modulation_opcodes(
     )
     generators.update(pitch_generators, volume_generators, spatial_generators)
     result = [Opcode(name=n, value=v) for n, v in (pitch | volume | spatial).items()]
+    pair_routes: list[modulation.Route] = []
+    for field, opcode in (
+        ('detune_cents', 'oscillator_detune'),
+        ('depth_scale', 'oscillator_mod_depth'),
+    ):
+        address = modulation.Target(name='oscillator-pair', parameter=field)
+        routes = [r for r in slot.modulation.routes if r.target == address]
+        if not routes:
+            continue
+        parameter = (
+            ratio_parameter(routes, address)
+            if field == 'depth_scale'
+            else additive_parameter(routes, 0)
+        )
+        if parameter not in slot.modulation.parameters:
+            continue
+        pending_curves = curves.copy()
+        opcodes: dict[str, str] = {}
+        for route in routes:
+            cc = _continuous_cc_export(slot, route, controllers, pending_curves, opcode)
+            if cc is None or opcodes.keys() & cc.keys():
+                break
+            opcodes.update(cc)
+        else:
+            curves.update(pending_curves)
+            result.extend(Opcode(name=n, value=v) for n, v in opcodes.items())
+            pair_routes.extend(routes)
     for i, curve in enumerate(slot.modulation.routes):
         if (
             curve in exported_routes
             or curve in pitch_routes
             or curve in volume_routes
             or curve in spatial_routes
+            or curve in pair_routes
         ):
             continue
         if _amplitude_velocity_route(slot, curve):

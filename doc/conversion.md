@@ -414,8 +414,14 @@ frequency modulation, following the pinned player, and export FM as mode
 An FM region with `oscillator_multi` of at least three has two identical
 source channels for stereo processing and exports a count of three.
 The portable band limit for each oscillator uses the magnitude of its
-instantaneous frequency. CC modulation of the pair's depth or modulator
-detune, oscillator quality and generated source file bounds remain diagnosed.
+instantaneous frequency. With a MIDI binding, `oscillator_detune_onccN`
+adds cents only to the modulator, using `pitch_cc_response`.
+`oscillator_mod_depth_onccN` supplies a factor in percent, using
+`amplitude_cc_response`. Each connected controller multiplies the authored
+depth by its current factor. A zero factor silences ring modulation and
+leaves the FM carrier at its resolved pitch. Curves, steps and smoothing
+use the selected controller profile. Oscillator quality and generated
+source file bounds remain diagnosed.
 `generated_source_response="portable_noise"` also maps note-on
 `sample=*noise` to uniform noise with a peak of one and `sample=*gnoise`
 to the mean of four uniforms with a peak of `sqrt(3)/2`. Export uses these

@@ -453,6 +453,9 @@ def test_unison_detune_cc_shifts_the_stack_alongside_pitch_cc(
         )
         np.testing.assert_allclose(audio, live, rtol=0, atol=harness.FLOAT_ERROR)
         soundfile.write(folder / f'{backend}.wav', audio, rate, subtype='FLOAT')
+    np.testing.assert_allclose(
+        live[512:] * harness.MASTER_GAIN, pinned[512:rate], rtol=0, atol=0.0015
+    )
     for rendered in (pinned, live * harness.MASTER_GAIN):
         for first, last, shift in ((4096, 14336, 0), (24576, 46080, 200)):
             window = rendered[first:last]
@@ -620,15 +623,17 @@ def test_pinned_fm_keeps_stereo_routing_when_the_authored_count_exceeds_two(
 
 
 @pytest.mark.parametrize('mode', [0, 2], ids=['ring', 'fm'])
+@pytest.mark.parametrize('shaped', [False, True], ids=['plain', 'stepped-smoothed'])
 def test_pinned_oscillator_pair_ccs_scale_depth_and_tune_only_the_modulator(
     mode: int,
+    shaped: bool,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
         pytest.skip('Two-oscillator synthesis requires the pinned sfizz probe')
-    folder = reference_paths[3] / f'generated-pair-controller-{mode}'
+    folder = reference_paths[3] / f'generated-pair-controller-{mode}-{shaped}'
     folder.mkdir()
     common = (
         f'volume=-24 oscillator_mode={mode} oscillator_multi=2 oscillator_phase=0.125 '
@@ -642,6 +647,7 @@ def test_pinned_oscillator_pair_ccs_scale_depth_and_tune_only_the_modulator(
     )
     controlled = folder / 'controlled'
     controlled.mkdir()
+    midi = '0 c 1 127\n0 c 2 127\n0 c 3 127\n256 n 69 127\n'
     audio = _render(
         probe,
         controlled,
@@ -649,10 +655,117 @@ def test_pinned_oscillator_pair_ccs_scale_depth_and_tune_only_the_modulator(
         69,
         common + 'oscillator_mod_depth=60 oscillator_mod_depth_oncc1=50 '
         'oscillator_mod_depth_oncc2=50 oscillator_detune_oncc3=1200',
-        midi='0 c 1 127\n0 c 2 127\n0 c 3 127\n256 n 69 127\n',
+        midi=midi,
     )
     assert np.max(np.abs(reference)) > 0.001
     np.testing.assert_array_equal(audio, reference)
+
+    authored = controlled / 'sine.sfz'
+    if shaped:
+        contents = authored.read_text().replace(
+            '<control> set_cc7=127',
+            '<control> set_cc7=127 set_cc1=127 set_cc2=127 set_cc3=127',
+        )
+        authored.write_text(
+            contents + 'oscillator_mod_depth_stepcc1=2 oscillator_mod_depth_curvecc1=4 '
+            'oscillator_mod_depth_smoothcc1=15 oscillator_detune_stepcc3=100 '
+            'oscillator_detune_smoothcc3=20\n'
+        )
+    original = read(
+        authored,
+        generated_source_response='portable_band_limited',
+        pitch_cc_response='sfizz_callback',
+        amplitude_cc_response='sfizz_callback',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert original.complete and original.instrument and original.binding, (
+        original.unimplemented
+    )
+    exported = write(
+        original.instrument,
+        generated_source_response='portable_band_limited',
+        midi_binding=original.binding,
+    )
+    assert exported.complete, exported.unimplemented
+    sfz = folder / 'exported.sfz'
+    sfz.write_text(exported.contents)
+    ramp = '16384 c 1 64\n24576 c 2 96\n32768 c 3 64\n'
+    events_path = controlled / 'events.txt'
+    events_path.write_text(midi + ramp)
+    for source in (authored, sfz):
+        raw = source.with_name('moving.f32')
+        subprocess.run(
+            [probe, str(source), str(events_path), str(raw)],
+            check=True,
+            timeout=120,
+        )
+    pinned = np.fromfile(controlled / 'moving.f32', dtype=np.float32).reshape(-1, 2)
+    soundfile.write(folder / 'pinned.wav', pinned, harness.RATE, subtype='FLOAT')
+    np.testing.assert_array_equal(
+        np.fromfile(folder / 'moving.f32', dtype=np.float32).reshape(-1, 2), pinned
+    )
+
+    prepared = prepare(original.instrument, {})
+    converter = MidiConverter(
+        source='keys', binding=original.binding, instrument=original.instrument
+    )
+    messages = [
+        (0, ControlChange(channel=1, controller=1, value=127)),
+        (0, ControlChange(channel=1, controller=2, value=127)),
+        (0, ControlChange(channel=1, controller=3, value=127)),
+        (256, NoteOn(channel=1, note=69, velocity=127)),
+        (16384, ControlChange(channel=1, controller=1, value=64)),
+        (24576, ControlChange(channel=1, controller=2, value=96)),
+        (32768, ControlChange(channel=1, controller=3, value=64)),
+    ]
+    events = [
+        event
+        for i, (frame, message) in enumerate(messages)
+        for event in converter.feed(message, tick=frame, ordinal=i)
+    ]
+    actions = prepare_trace(prepared, events, seed=1).actions
+    blocks = [
+        (first, last, [a for a in actions if first <= a.tick < last])
+        for first, last in pairwise([*range(0, len(pinned), 256), len(pinned)])
+    ]
+    renderings = []
+    for backend in ('numpy', 'native'):
+        sampler = OfflineSampler(prepared, backend)
+        rendered = np.concatenate(
+            [
+                sampler.advance(batch, start, end, callback_end=end)
+                for start, end, batch in blocks
+            ]
+        )
+        soundfile.write(
+            folder / f'{backend}.wav', rendered, harness.RATE, subtype='FLOAT'
+        )
+        renderings.append(rendered)
+    np.testing.assert_allclose(renderings[0], renderings[1], rtol=0, atol=1e-10)
+    engine = NativeLiveEngine(
+        {'pair': PersistentSampler(prepared, voices=1)}, harness.RATE
+    )
+    live = np.empty_like(renderings[0])
+    for start, end, batch in blocks:
+        snapshot = engine.snapshot() if start == 16640 else None
+        engine.advance_into({'pair': batch}, [], start, end, live[start:end])
+        if snapshot is not None:
+            replay = np.empty_like(live[start:end])
+            engine.restore(snapshot)
+            engine.advance_into({'pair': batch}, [], start, end, replay)
+            np.testing.assert_array_equal(replay, live[start:end])
+    soundfile.write(folder / 'live.wav', live, harness.RATE, subtype='FLOAT')
+    np.testing.assert_allclose(live, renderings[1], rtol=0, atol=1e-10)
+    np.testing.assert_allclose(
+        live[512:] * harness.MASTER_GAIN,
+        pinned[512:],
+        rtol=0,
+        atol=2 * harness.PCM_ERROR,
+    )
 
 
 def test_pinned_generated_saw_drops_its_fourth_harmonic_at_one_table_boundary(

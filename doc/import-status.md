@@ -210,8 +210,10 @@ Both portable profiles also support fixed-detune periodic unison from three
 through nine oscillators with pinned stereo placement and a common onset phase.
 `oscillator_detune_onccN` modulates the pitch of all stacked oscillators
 with the selected pitch CC response.
-The portable profiles also cover static two-operator ring and frequency
-modulation, including signed FM frequencies and stereo FM routing.
+The portable profiles also cover two-operator ring and frequency modulation,
+including signed FM frequencies and stereo FM routing. In a pair,
+`oscillator_detune_onccN` shifts only the modulator and
+`oscillator_mod_depth_onccN` multiplies its authored depth.
 `portable_noise` adds `*noise` and `*gnoise` with seeded per-voice playback
 and independent stereo inputs for `oscillator_multi` values from three through nine.
 `portable_sampled` maps fixed flexible-envelope curves to sampled progress

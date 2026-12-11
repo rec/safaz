@@ -277,8 +277,9 @@ def support_table() -> str:
         'a stereo periodic stack with shared onset phase. '
         '`oscillator_detune_onccN` adds common pitch modulation across the '
         'stack with the selected pitch CC response. '
-        'Two-operator ring and frequency modulation accept static '
-        '`oscillator_detune` and `oscillator_mod_depth`. '
+        'In two-operator ring and frequency modulation, detune CCs shift '
+        'only the modulator. Modulation-depth CCs multiply the authored '
+        'depth with the selected amplitude CC response. '
         '`generated_source_response="portable_noise"` adds `*noise` and '
         '`*gnoise` with seeded per-voice streams. `oscillator_multi` from 3 '
         'through 9 selects independent stereo streams for these generators. '
@@ -896,7 +897,7 @@ CONTROLLER_CONDITION = re.compile(r'(lo|hi)cc(\d+)')
 CONTROLLER_TRIGGER = re.compile(r'(?:on|start)_(lo|hi)cc(\d+)')
 CONTROLLER_CROSSFADE = re.compile(r'(xf(?:in|out)_(?:lo|hi))cc(\d+)')
 CONTINUOUS_CC = re.compile(
-    r'(pitch|tune|oscillator_detune|pan|width|position|volume|gain|amplitude|'
+    r'(pitch|tune|oscillator_detune|oscillator_mod_depth|pan|width|position|volume|gain|amplitude|'
     r'cutoff[12]?|resonance[12]?|eq[123]_(?:freq|gain|bw))_'
     r'(oncc|cc|curvecc|smoothcc|stepcc)(\d+)'
 )
