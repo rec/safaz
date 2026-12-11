@@ -1511,7 +1511,12 @@ support disabled velocity gain or a velocity curve with unity gain at
 maximum velocity, and either fixed pitch or ordinary 100-cent tracking.
 Positive partial `amp_veltrack` and custom `amp_velcurve_N` points can
 shape the note gain. Export preserves the resulting 7-bit curve.
-Keyswitches, random ranges, and crossfades are diagnosed.
+With `sfizz_changes`, mixed and controller-only regions can use one
+`sw_last`, `sw_down`, or `sw_up` gate per region in the shared consumed
+switch range. For sticky gates, every key in the range must select an
+articulation because pinned sfizz leaves the latch unchanged on unassigned
+keys. Combined and previous-note switches, random ranges, and crossfades
+remain diagnosed on controller-enabled regions.
 
 ## Sequence counters
 

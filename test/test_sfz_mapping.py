@@ -1165,7 +1165,14 @@ def test_sfizz_controller_sequences_round_trip_with_their_start_rules(key: int) 
 
 
 @pytest.mark.parametrize(
-    'extra', ['amp_veltrack=-100', 'fil_veltrack=1200', 'sw_down=24']
+    'extra',
+    [
+        'amp_veltrack=-100',
+        'fil_veltrack=1200',
+        'sw_down=24',
+        'sw_lokey=24 sw_hikey=25 sw_down=24 sw_up=25',
+        'sw_lokey=24 sw_hikey=25 sw_last=24',
+    ],
 )
 def test_unqualified_mixed_controller_processing_keeps_a_located_diagnostic(
     extra: str,

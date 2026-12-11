@@ -1545,6 +1545,7 @@ def _slot(
             values,
             pitch_keycenter,
             velocity_modulation,
+            articulations,
             unimplemented,
             sfizz_changes=controller_trigger_response == 'sfizz_changes',
             allow_wheel_bend=pitch_bend_response == 'sfizz_symmetric',
@@ -4225,6 +4226,7 @@ def _control_trigger(
     values: dict[str, str],
     pitch_keycenter: int,
     velocity_modulation: modulation.Route | None,
+    articulations: selection.Articulations | None,
     unimplemented: list[UnimplementedFeature],
     *,
     sfizz_changes: bool,
@@ -4246,6 +4248,7 @@ def _control_trigger(
             )
             declarations.append(opcode)
     control_only = values.get('key') == '-1'
+    switches = {'sw_last', 'sw_down', 'sw_up'} & values.keys()
     reason = None
     if (
         PITCH_BEND_CC in ranges
@@ -4273,6 +4276,19 @@ def _control_trigger(
         )
     elif values.get('loop_mode') != 'one_shot':
         reason = 'SFZ controller trigger requires explicit one-shot playback'
+    elif switches and (
+        not sfizz_changes
+        or articulations is None
+        or len(switches) != 1
+        or (
+            'sw_last' in switches
+            and any(k.articulation is None for k in articulations.keys)
+        )
+    ):
+        reason = (
+            'SFZ controller triggers support one sticky or held switch with '
+            'sfizz_changes. Sticky ranges require an articulation on every switch key'
+        )
     elif control_only and (
         _integer(
             values.get('pitch_keytrack', '100'),
@@ -4294,7 +4310,12 @@ def _control_trigger(
             or n in ('lorand', 'hirand')
             or n.startswith('seq_')
             and not sfizz_changes
-            or n.startswith(('sw_', 'ampeg_vel2', 'xfin_', 'xfout_'))
+            or n.startswith('sw_')
+            and (
+                not sfizz_changes
+                or n not in switches | {'sw_lokey', 'sw_hikey', 'sw_default'}
+            )
+            or n.startswith(('ampeg_vel2', 'xfin_', 'xfout_'))
             or not control_only
             and (
                 'vel2' in n

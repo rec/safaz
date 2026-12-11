@@ -1063,9 +1063,14 @@ without a terminal hold remain open.
   repeated pressure values as start events. Mixed regions also round-trip
   custom note velocity curves and positive partial velocity tracking when
   the curve reaches unity at full velocity. The controller starts retain
-  unity gain in the pinned and portable renders. Other extended CCs,
+  unity gain in the pinned and portable renders. One sticky or held
+  switch can gate a controller-enabled region in a shared consumed switch
+  range. Sticky ranges require an articulation on each key. Pinned fixtures
+  cover the default latch state, switching away, press and release transitions,
+  and a held switch gating both a note and a CC start. Other extended CCs,
   stepped or smoothed pitch bending in a pitch-wheel-triggered region, non-one-shot
-  mixed regions, note velocity curves with non-unity endpoints, keyswitches,
+  mixed regions, note velocity curves with non-unity endpoints, combined
+  switch latches and previous-note conditions,
   random conditions, and crossfades on controller-enabled slots remain open.
   Timed chokes use the existing exponential release when the choke and
   note-release times match. The explicit portable fade covers other

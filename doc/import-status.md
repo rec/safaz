@@ -132,9 +132,10 @@ channel pressure (controller 129), including repeats that do not produce sound.
 The same profile supports pitch-wheel starts for nonnegative wheel values
 (controller 128) with pitch bending explicitly disabled or with an
 explicit unsmoothed bend range under `pitch_bend_response="sfizz_symmetric"`.
-Polyphonic pressure
-(controller 130) uses the region's key range and accepts repeated matching
+Polyphonic pressure (controller 130) uses the region's key range and accepts repeated matching
 values. It can share the region's sequence with notes and ordinary CCs.
+The profile also round-trips a single sticky or held switch gate on a
+controller-enabled region. Sticky gates use a fully assigned switch range.
 Static two-pole lowpass, highpass, bandpass, and notch filter responses now
 import with the explicit `sfizz_rbj` response choice, including a second
 filter in series and inherited defaults. The default diagnoses active filters

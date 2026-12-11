@@ -1764,6 +1764,7 @@ def _control_trigger_export(
     ]
     key = _pitch_key(trigger.pitch_hz)
     playback_settings = document.body.settings.playback
+    articulations = document.body.settings.articulations
     control_only = slot.trigger == enums.TriggerKind.control
     wheel_triggered = any(n == PITCH_BEND_CC for n, _, _ in bounds)
     routes = [
@@ -1800,8 +1801,16 @@ def _control_trigger_export(
         or slot.sequence is not None
         and not sfizz_changes
         or slot.random_range is not None
-        or slot.articulations
-        or slot.key_conditions
+        or (slot.articulations or slot.key_conditions)
+        and (
+            not sfizz_changes
+            or len(slot.articulations) + len(slot.key_conditions) != 1
+            or slot.articulations
+            and (
+                articulations is None
+                or any(k.articulation is None for k in articulations.keys)
+            )
+        )
         or slot.previous_key is not None
         or slot.crossfades
         or routes
@@ -1899,7 +1908,7 @@ def _keyswitch_opcodes(
         )
         if (
             (
-                slot.trigger == enums.TriggerKind.start
+                slot.trigger in (enums.TriggerKind.start, enums.TriggerKind.control)
                 or release_history
                 and len(slot.key_conditions) == 1
                 and not slot.articulations

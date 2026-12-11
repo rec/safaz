@@ -390,6 +390,69 @@ def test_pinned_polyphonic_pressure_and_cc_starts_share_one_sequence(
     _assert_controller_translation(sfz, events, probe, audio, starts)
 
 
+@pytest.mark.parametrize(
+    ('condition', 'switch_range', 'mapping', 'other_region', 'expected'),
+    [
+        (
+            'sw_last=24',
+            'sw_lokey=24 sw_hikey=25 sw_default=25',
+            'key=-1 pitch_keytrack=0',
+            '<region> key=72 sw_last=25',
+            [2304, 4352, 8448],
+        ),
+        ('sw_down=24', 'sw_lokey=24 sw_hikey=25', 'key=69', '', [2304, 3328, 8448]),
+        (
+            'sw_up=24',
+            'sw_lokey=24 sw_hikey=25',
+            'key=-1 pitch_keytrack=0',
+            '',
+            [256, 4352, 6400],
+        ),
+    ],
+)
+def test_pinned_controller_starts_obey_sticky_or_held_switches(
+    condition: str,
+    switch_range: str,
+    mapping: str,
+    other_region: str,
+    expected: list[int],
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Controller trigger qualification requires the pinned sfizz probe')
+    folder = reference_paths[3] / f'controller-switch-{condition}'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        f'<global> sample=sample.wav {switch_range} end=383 '
+        'loop_mode=one_shot pan=-100 amp_veltrack=0\n'
+        f'<region> {mapping} on_locc20=64 {condition}\n'
+        f'{other_region}\n'
+    )
+    events = folder / 'events.txt'
+    events.write_text(
+        '256 c 20 72\n'
+        '2048 n 24 127\n'
+        '2304 c 20 80\n'
+        '3328 n 69 127\n'
+        '4096 f 24 0\n'
+        '4352 c 20 88\n'
+        '6144 n 25 127\n'
+        '6400 c 20 96\n'
+        '8192 n 24 127\n'
+        '8448 c 20 104\n'
+    )
+    audio = _probe(sfz, events, probe, 256)
+    starts = np.flatnonzero(np.diff(audio[:, 0], prepend=0) > 8 * harness.PCM_ERROR)
+    assert starts.tolist() == expected
+    _assert_controller_translation(sfz, events, probe, audio, starts)
+
+
 def _assert_controller_translation(
     sfz: Path,
     events: Path,
@@ -440,6 +503,8 @@ def _assert_controller_translation(
             if kind == 'w'
             else PolyPressure(channel=1, note=int(key), pressure=int(value))
             if kind == 'k'
+            else NoteOff(channel=1, note=int(key), velocity=int(value))
+            if kind == 'f'
             else NoteOn(channel=1, note=int(key), velocity=int(value))
         )
         performance.extend(midi.feed(message, tick=int(tick), ordinal=ordinal))

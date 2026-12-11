@@ -524,7 +524,9 @@ def support_table() -> str:
         'pressure (130), or pitch wheel (128) with pitch bending disabled '
         'or an explicit unsmoothed bend range under `sfizz_symmetric`. '
         'Matching polyphonic pressure repeats can start the region. Custom '
-        'mixed-start velocity curves require unity at full velocity. Export '
+        'mixed-start velocity curves require unity at full velocity. Either '
+        'type of controller-enabled region can use one sticky or held switch '
+        'in a shared consumed range. Sticky ranges must assign every key. Export '
         'preserves exact 7-bit ranges under the matching profile.',
         '',
         'Live CC crossfades require a shared MIDI binding, explicit 7-bit '
