@@ -242,10 +242,10 @@ def test_sfizz_callback_key_pressure_moves_pitch_amplitude_and_pan_together(
     events = folder / 'events.txt'
     events.write_text(''.join(f'{t} {m} {k} {v}\n' for t, m, k, v in timeline))
     raw = folder / 'reference.f32'
-    subprocess.run([probe, str(sfz), str(events), str(raw)], check=True, timeout=120)
-    audio = np.fromfile(raw, dtype=np.float32).reshape(-1, 2)
-    soundfile.write(raw.with_suffix('.wav'), audio, rate, subtype='FLOAT')
-    for actual in _render_callback_pressure(sfz, events, timeline, probe, audio):
+    audio = _probe_callback_pressure(sfz, events, raw, probe, 256, preload=True)
+    for actual in _render_callback_pressure(
+        sfz, events, timeline, probe, audio, preload=True
+    ):
         np.testing.assert_allclose(actual[:1536], audio[:1536], rtol=0, atol=5e-4)
 
 
