@@ -1963,11 +1963,14 @@ def _slot(
         ):
             span = sfizz_repeat_span(sample_slice)
             reason = None
-            if (
+            if values.get('trigger', 'attack') != 'attack' or (
                 control_trigger is not None
-                or values.get('trigger', 'attack') != 'attack'
+                and controller_trigger_response != 'sfizz_changes'
             ):
-                reason = 'SFZ repeat seams require ordinary note-on regions'
+                reason = (
+                    'SFZ repeat seams require attack regions and sfizz_changes '
+                    'for controller starts'
+                )
             elif span <= 0:
                 reason = 'SFZ repeat seams require at least three source frames'
             elif (

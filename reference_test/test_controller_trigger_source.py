@@ -773,40 +773,54 @@ def test_pinned_controller_started_voices_follow_live_cc_crossfades(
 @pytest.mark.parametrize(
     ('loop_mode', 'loop_bounds', 'reverse_coordinates', 'tail_levels'),
     [
-        pytest.param('no_loop', '', 'source_frames', [0, 0, 0], id='unlooped'),
+        pytest.param('no_loop', '', 'source_frames', [0, 0, 0, 0], id='unlooped'),
+        pytest.param(
+            'no_loop',
+            'count=2 loop_mode=no_loop',
+            'source_frames',
+            [1, 1, 1, 0],
+            id='sample-repeats',
+        ),
+        pytest.param(
+            'no_loop',
+            'direction=reverse count=2 loop_mode=no_loop',
+            'sfizz_stream',
+            [1, 1, 1, 0],
+            id='reverse-sample-repeats',
+        ),
         pytest.param(
             'loop_continuous',
             'loop_start=32 loop_end=511',
             'source_frames',
-            [1, 1, 1],
+            [1, 1, 1, 1],
             id='continuous',
         ),
         pytest.param(
             'loop_sustain',
             'loop_start=32 loop_end=511',
             'source_frames',
-            [1, 1, 1],
+            [1, 1, 1, 1],
             id='sustain',
         ),
         pytest.param(
             'loop_continuous',
             'loop_start=32 loop_end=511 loop_count=2',
             'source_frames',
-            [1, 1, 0],
+            [1, 1, 0, 0],
             id='two-wraps',
         ),
         pytest.param(
             'loop_continuous',
             'direction=reverse loop_start=32 loop_end=511',
             'sfizz_stream',
-            [1, 1, 1],
+            [1, 1, 1, 1],
             id='reverse',
         ),
         pytest.param(
             'loop_sustain',
             'direction=reverse loop_start=32 loop_end=511 loop_count=2',
             'sfizz_stream',
-            [1, 1, 0],
+            [1, 1, 0, 0],
             id='reverse-sustain-two-wraps',
         ),
     ],
@@ -838,13 +852,19 @@ def test_pinned_mixed_region_releases_only_the_note_started_voice(
     audio = _probe(sfz, events, probe, 256)
     starts = np.flatnonzero(np.diff(audio[:, 0], prepend=0) > 8 * harness.PCM_ERROR)
     np.testing.assert_array_equal(starts, [512, 1024])
-    frames = [576, 1536, 4096, 8192, 9472, 9856, 11264]
+    frames = [576, 1536, 4096, 8192, 9472, 9856, 11264, 18000]
     level = audio[frames, 0]
     np.testing.assert_allclose(
         level / level[0], [1, 2, 1, 1, *tail_levels], atol=0.001, rtol=0
     )
     for played in _assert_controller_translation(
-        sfz, events, probe, audio, starts, reverse_coordinates=reverse_coordinates
+        sfz,
+        events,
+        probe,
+        audio,
+        starts,
+        reverse_coordinates=reverse_coordinates,
+        sample_count_response='sfizz_repeat',
     ):
         level = played[frames, 0]
         np.testing.assert_allclose(
@@ -906,6 +926,9 @@ def _assert_controller_translation(
     ] = 'diagnose',
     cc_crossfade_response: Literal['diagnose', 'sfizz_endpoints'] = 'diagnose',
     reverse_coordinates: Literal['source_frames', 'sfizz_stream'] = 'source_frames',
+    sample_count_response: Literal[
+        'portable_one_shot', 'sfizz_repeat'
+    ] = 'portable_one_shot',
     portable_starts: np.ndarray | None = None,
 ) -> list[np.ndarray]:
     variation_response = (
@@ -915,6 +938,7 @@ def _assert_controller_translation(
         sfz,
         controller_trigger_response='sfizz_changes',
         reverse_coordinates=reverse_coordinates,
+        sample_count_response=sample_count_response,
         pitch_bend_response=pitch_bend_response,
         cc_crossfade_response=cc_crossfade_response,
         variation_response=variation_response,
@@ -932,6 +956,7 @@ def _assert_controller_translation(
         midi_binding=imported.binding,
         controller_trigger_response='sfizz_changes',
         reverse_coordinates=reverse_coordinates,
+        sample_count_response=sample_count_response,
         cc_crossfade_response=cc_crossfade_response,
         variation_response=variation_response,
     )

@@ -72,9 +72,12 @@ Select `sample_count_response="sfizz_repeat"` on import and export for a
 directional restart span two frames shorter than the native slice length.
 Each restart preserves fractional overshoot. A later `no_loop` keeps an
 ordinary note release, with source repeats continuing while the voice sounds.
+With `controller_trigger_response="sfizz_changes"`, a controller start also
+repeats and plays out its final pass when the matching note is released.
 Use `sample_end_response="portable_hold"` to hold the final source frame on
-the last pass. The profile requires a fixed source offset and at least three
-source frames. Backward repeats require `reverse_coordinates="sfizz_stream"`.
+the last pass of an eligible note-only region. The repeat profile requires a
+fixed source offset and at least three source frames. Backward repeats
+require `reverse_coordinates="sfizz_stream"`.
 The cursor supports advances of at most one repeat span per output tick.
 
 `sample_window_response="portable_onset"` captures eligible `offset_onccN` and

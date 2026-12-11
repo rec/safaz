@@ -1084,6 +1084,10 @@ without a terminal hold remain open.
   any `loop_count` and plays out the source tail. Pinned fixtures cover
   forward and reflected reverse traversal under `sfizz_stream`, including
   a finite reverse sustain loop at 48 kHz and unity pitch.
+  The `sfizz_repeat` profile also preserves whole-sample repetitions on
+  mixed regions with a later `no_loop`. The two directional fixtures
+  verify that the controller voice still finishes its second pass after
+  the note voice releases.
   The `portable_seeded` variation profile imports and exports random
   gates on controller-enabled regions. The pinned fixture and enge
   share a draw across regions and count only CCs that pass the gate in

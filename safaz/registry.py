@@ -595,7 +595,8 @@ def support_table() -> str:
         'A later `no_loop` with multiple plays requires a diagnostic.',
         '',
         '`sample_count_response="sfizz_repeat"` preserves the restart seam for '
-        'eligible finite whole-sample repeats, including a later `no_loop`.',
+        'eligible finite whole-sample repeats, including a later `no_loop` '
+        'and controller starts with `controller_trigger_response="sfizz_changes"`.',
         '',
         '`sample_end_response="portable_hold"` round-trips a held final frame '
         'and fast release for eligible conventional one-shots, finite repeats, '

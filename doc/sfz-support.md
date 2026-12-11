@@ -66,7 +66,7 @@ With either pan CC profile, mono pan and all three independent stereo stages can
 
 `sample_count_response="sfizz_order"` respects the order of `count` and `loop_mode` and accepts `count=0` without additional plays. A later `no_loop` with multiple plays requires a diagnostic.
 
-`sample_count_response="sfizz_repeat"` preserves the restart seam for eligible finite whole-sample repeats, including a later `no_loop`.
+`sample_count_response="sfizz_repeat"` preserves the restart seam for eligible finite whole-sample repeats, including a later `no_loop` and controller starts with `controller_trigger_response="sfizz_changes"`.
 
 `sample_end_response="portable_hold"` round-trips a held final frame and fast release for eligible conventional one-shots, finite repeats, and controller-adjusted loop exits.
 
