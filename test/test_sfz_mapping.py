@@ -1201,6 +1201,24 @@ def test_pitch_wheel_trigger_requires_explicit_zero_bend() -> None:
     )
 
 
+def test_mixed_starts_require_unity_gain_at_full_velocity() -> None:
+    result = _compile(
+        '<region> sample=sample.wav key=60 loop_mode=one_shot '
+        'on_locc20=64 amp_veltrack=100 amp_velcurve_127=0.75',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+        controller_trigger_response='sfizz_changes',
+    )
+    assert result.instrument is None
+    assert any(
+        i.location.opcode == 'on_locc20' and 'unity velocity gain' in i.reason
+        for i in result.unimplemented
+    )
+
+
 def test_sfizz_channel_pressure_trigger_uses_the_midi_pressure_binding() -> None:
     contents = (
         '<region> sample=sample.wav key=-1 pitch_keytrack=0 '

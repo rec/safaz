@@ -1805,10 +1805,8 @@ def _control_trigger_export(
             or len(routes) != 1
             or not _amplitude_velocity_route(slot, routes[0])
             or len(routes[0].points) != 128
-            or any(
-                (p.input, p.amount) != (i / 127, 1 - (1 - (i / 127) ** 2))
-                for i, p in enumerate(routes[0].points)
-            )
+            or routes[0].points[-1].amount != 1
+            or any(p.input != i / 127 for i, p in enumerate(routes[0].points))
         )
     ):
         _issue(
@@ -5305,7 +5303,9 @@ def _modulation_opcodes(
     if not supported:
         return [*result, Opcode(name='amp_veltrack', value='0')]
     result.append(Opcode(name='amp_veltrack', value='100'))
-    if slot.control_trigger is not None:
+    if slot.control_trigger is not None and all(
+        p.amount == 1 - (1 - p.input**2) for p in supported[0].points
+    ):
         return result
     for point in supported[0].points:
         velocity = _velocity_number(point.input)

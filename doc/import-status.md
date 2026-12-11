@@ -125,9 +125,10 @@ round-trip with their explicit MIDI binding.
 `controller_trigger_response="sfizz_changes"` also imports and exports
 one-shot attack regions that respond to both played notes and controller
 messages. The note gets its own velocity gain and the controller start uses
-unity gain. Controller-enabled regions can share a sequence position between
-mapped notes, in-range CC messages, and MIDI channel pressure (controller
-129), including repeats that do not produce sound.
+unity gain. This includes custom velocity curves and partial tracking with
+unity gain at the maximum velocity. Controller-enabled regions can share a
+sequence position between mapped notes, in-range CC messages, and MIDI
+channel pressure (controller 129), including repeats that do not produce sound.
 The same profile supports pitch-wheel starts for nonnegative wheel values
 (controller 128) with pitch bending explicitly disabled. Polyphonic pressure
 (controller 130) uses the region's key range and accepts repeated matching

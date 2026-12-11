@@ -522,9 +522,9 @@ def support_table() -> str:
         'one-shots and region-local sequence positions shared by mapped notes '
         'and in-range CC messages, channel pressure (129), keyed polyphonic '
         'pressure (130), or pitch wheel (128) with pitch bending disabled. '
-        'Matching polyphonic pressure repeats can start the region. Export preserves '
-        'exact 7-bit ranges under '
-        'the matching profile.',
+        'Matching polyphonic pressure repeats can start the region. Custom '
+        'mixed-start velocity curves require unity at full velocity. Export '
+        'preserves exact 7-bit ranges under the matching profile.',
         '',
         'Live CC crossfades require a shared MIDI binding, explicit 7-bit '
         'endpoints, `xf_cccurve=gain`, and '

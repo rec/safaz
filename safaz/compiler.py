@@ -1537,12 +1537,14 @@ def _slot(
             pitch_keycenter = _key(value, opcode)
 
     control_only = has_control_trigger and values.get('key') == '-1'
+    velocity_modulation = _velocity_modulation(values)
     control_trigger = None
     if has_control_trigger:
         control_trigger = _control_trigger(
             region,
             values,
             pitch_keycenter,
+            velocity_modulation,
             unimplemented,
             sfizz_changes=controller_trigger_response == 'sfizz_changes',
         )
@@ -2226,7 +2228,7 @@ def _slot(
     slot_processing = processing.Processing.model_validate(processing_values)
     if processing_values:
         kwargs['processing'] = slot_processing
-    if result := _velocity_modulation(values):
+    if result := velocity_modulation:
         sources.append(
             modulation.Source(name='velocity', scope='voice', minimum=0, maximum=1)
         )
@@ -4221,6 +4223,7 @@ def _control_trigger(
     region: ParsedRegion,
     values: dict[str, str],
     pitch_keycenter: int,
+    velocity_modulation: modulation.Route | None,
     unimplemented: list[UnimplementedFeature],
     *,
     sfizz_changes: bool,
@@ -4287,7 +4290,7 @@ def _control_trigger(
             or n in ('lorand', 'hirand')
             or n.startswith('seq_')
             and not sfizz_changes
-            or n.startswith(('sw_', 'ampeg_vel2', 'amp_velcurve_', 'xfin_', 'xfout_'))
+            or n.startswith(('sw_', 'ampeg_vel2', 'xfin_', 'xfout_'))
             or not control_only
             and (
                 'vel2' in n
@@ -4299,8 +4302,6 @@ def _control_trigger(
             )
             for n in values
         )
-        or not control_only
-        and _number(values.get('amp_veltrack', '100'), 'amp_veltrack') not in (0, 100)
         or not control_only
         and _integer(
             values.get('pitch_keytrack', '100'),
@@ -4320,6 +4321,8 @@ def _control_trigger(
         reason = (
             'SFZ controller trigger has note-dependent or unverified selection behavior'
         )
+    elif velocity_modulation is not None and velocity_modulation.points[-1].amount != 1:
+        reason = 'SFZ mixed starts require unity velocity gain at maximum velocity'
     if (
         reason is None
         and not sfizz_changes

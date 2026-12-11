@@ -1056,10 +1056,13 @@ without a terminal hold remain open.
   the two range boundaries and repeated values. Extended CC 130 uses the
   polyphonic pressure binding. The fixture shares the sequence with notes
   and CCs, filters pressure by key and value, and qualifies identical
-  repeated pressure values as start events. Other extended CCs,
+  repeated pressure values as start events. Mixed regions also round-trip
+  custom note velocity curves and positive partial velocity tracking when
+  the curve reaches unity at full velocity. The controller starts retain
+  unity gain in the pinned and portable renders. Other extended CCs,
   active pitch bending in a pitch-wheel-triggered region, non-one-shot
-  mixed regions, custom velocity processing, keyswitches, random
-  conditions, and crossfades on controller-enabled slots remain open.
+  mixed regions, note velocity curves with non-unity endpoints, keyswitches,
+  random conditions, and crossfades on controller-enabled slots remain open.
   Timed chokes use the existing exponential release when the choke and
   note-release times match. The explicit portable fade covers other
   positive durations with a linear gain ramp. uFor now defines a retirement
