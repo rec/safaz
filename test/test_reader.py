@@ -1242,6 +1242,49 @@ def test_unresolved_inline_include_points_to_its_hash(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    'name', ['F#2p.wav', '#include.wav', 'Hit #2.wav', 'a#define.wav']
+)
+def test_sample_filename_with_literal_hash_round_trips(
+    tmp_path: Path, name: str
+) -> None:
+    original = tmp_path / 'original.sfz'
+    original.write_text(f'<region> sample={name}\n')
+    _write_wav(tmp_path / name)
+
+    result = read(original)
+    assert result.complete and result.instrument is not None
+    exported = exporter.write(result.instrument)
+    assert exported.complete
+    assert f'sample={name}\n' in exported.contents
+
+    output = tmp_path / 'exported.sfz'
+    output.write_text(exported.contents)
+    restored = read(output, preprocessor_response='sfizz_inline')
+    assert restored.complete and restored.instrument is not None
+    assert restored.instrument.assets == result.instrument.assets
+
+
+@pytest.mark.parametrize('name', ['Hit #include.wav', 'Hit #define.wav'])
+def test_export_rejects_hash_that_would_begin_an_inline_directive(
+    tmp_path: Path, name: str
+) -> None:
+    source = tmp_path / 'instrument.sfz'
+    source.write_text(f'<region> sample={name}\n')
+    _write_wav(tmp_path / name)
+    result = read(source)
+    assert result.complete and result.instrument is not None
+
+    exported = exporter.write(result.instrument)
+
+    assert not exported.complete
+    assert f'sample={name}\n' not in exported.contents
+    (issue,) = [
+        i for i in exported.unimplemented if 'unsafe in portable SFZ' in i.reason
+    ]
+    assert issue.value == f'"{name}"'
+
+
+@pytest.mark.parametrize(
     ('response', 'location'), [('line', 'exact.wav'), ('sfizz_inline', 'prefix1.wav')]
 )
 def test_macro_prefix_resolution_uses_the_selected_profile(

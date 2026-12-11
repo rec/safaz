@@ -108,6 +108,7 @@ from .modulators import (
     stopped_frequency_lfo,
     subwave_extent,
 )
+from .parser import DELIMITED_INLINE_DIRECTIVE
 from .polyphony import (
     MAX_NOTE_VOICES,
     PolyphonyOverflow,
@@ -5683,11 +5684,17 @@ def _number_text(value: object) -> str:
 
 
 def _safe_sample(value: str) -> bool:
-    return _safe_value(value) and not value.startswith('*')
+    return (
+        _safe_value(value, allow_hash=True)
+        and not value.startswith('*')
+        and DELIMITED_INLINE_DIRECTIVE.search(value, 1) is None
+    )
 
 
-def _safe_value(value: str) -> bool:
-    return not any(token in value for token in ('\n', '\r', '//', '/*', '<', '=', '#'))
+def _safe_value(value: str, *, allow_hash: bool = False) -> bool:
+    return (allow_hash or '#' not in value) and not any(
+        token in value for token in ('\n', '\r', '//', '/*', '<', '=')
+    )
 
 
 def _issue(
