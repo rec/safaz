@@ -185,8 +185,20 @@ def write(
     generated_source_response: GeneratedSourceResponse = 'diagnose',
     sample_window_response: SampleWindowResponse = 'diagnose',
     loop_point_response: LoopPointResponse = 'diagnose',
+    initial_cc7_gain_db: float = 0,
+    fast_note_pool_slots: Collection[str] = (),
 ) -> SfzExportResult:
     """Serialize a native instrument without reading or writing sample assets."""
+    if initial_cc7_gain_db:
+        body = instrument.body
+        settings = body.settings
+        processing_settings = settings.processing.model_copy(
+            update={'volume_db': settings.processing.volume_db - initial_cc7_gain_db}
+        )
+        settings = settings.model_copy(update={'processing': processing_settings})
+        instrument = instrument.model_copy(
+            update={'body': body.model_copy(update={'settings': settings})}
+        )
     if output_response not in ('diagnose', 'stereo_pairs', 'sfizz_static_buses'):
         raise ValueError(f'Unknown SFZ output response: {output_response}')
     if polyphony_overflow not in ('diagnose', 'oldest_immediate', 'oldest_release'):
@@ -381,9 +393,9 @@ def write(
         instrument, polyphony_overflow, timed_choke_response, issues
     )
     groups, victims = _choke_groups(instrument, limits, timed_choke_response, issues)
-    note_pool_opcodes = _note_pool_opcodes(instrument, note_polyphony_response, issues)
-    if note_pool_opcodes:
-        global_lines.append('off_mode=normal')
+    note_pool_opcodes = _note_pool_opcodes(
+        instrument, note_polyphony_response, fast_note_pool_slots, issues
+    )
     articulations = instrument.body.settings.articulations
     switches = _keyswitch_map(
         articulations, sfizz_changes=controller_trigger_response == 'sfizz_changes'
@@ -2134,6 +2146,7 @@ def _polyphony_limits(
 def _note_pool_opcodes(
     document: SampleInstrumentScore,
     response: Literal['diagnose', 'portable_release'],
+    fast_slots: Collection[str],
     issues: list[UnimplementedFeature],
 ) -> dict[str, list[Opcode]]:
     pools = document.body.note_voice_pools
@@ -2167,6 +2180,9 @@ def _note_pool_opcodes(
             result[name] = [
                 Opcode(name='group', value=str(index + 1)),
                 Opcode(name='note_polyphony', value=str(pool.maximum_voices)),
+                Opcode(
+                    name='off_mode', value='fast' if name in fast_slots else 'normal'
+                ),
                 Opcode(
                     name='note_selfmask',
                     value='off'

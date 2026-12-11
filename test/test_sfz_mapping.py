@@ -1668,6 +1668,60 @@ def test_note_polyphony_round_trips_shared_numeric_groups(
     assert restored.instrument.body.note_voice_pools == [pool]
 
 
+def test_note_polyphony_export_preserves_each_authored_cutoff_mode() -> None:
+    compiled = _compile(
+        '<master> note_polyphony=1 '
+        '<region> sample=sample.wav key=34 ampeg_release=3 '
+        '<region> sample=sample.wav key=35 off_mode=normal ampeg_release=3',
+        note_polyphony_response='portable_release',
+    )
+    assert compiled.complete and compiled.instrument is not None
+    assert compiled.fast_note_pool_slots == ['region-1']
+    exported = exporter.write(
+        compiled.instrument,
+        note_polyphony_response='portable_release',
+        fast_note_pool_slots=compiled.fast_note_pool_slots,
+    )
+    assert exported.complete
+    restored = _compile(exported.contents, note_polyphony_response='portable_release')
+    assert restored.complete
+    assert restored.fast_note_pool_slots == compiled.fast_note_pool_slots
+    assert [
+        next(o.value for o in r.opcodes if o.opcode == 'off_mode')
+        for r in parser.parse(exported.contents).regions
+    ] == ['fast', 'normal']
+
+
+@pytest.mark.parametrize(
+    ('source', 'gain_db'),
+    [
+        ('<region> sample=sample.wav volume=3', -4.152148165342576),
+        ('<control> set_cc7=127 <region> sample=sample.wav volume=3', 0),
+        ('<region> sample=sample.wav volume=3 locc7=10', 0),
+    ],
+)
+def test_sfizz_default_cc7_gain_is_applied_once(source: str, gain_db: float) -> None:
+    request = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+    compiled = _compile(source, midi_binding=request, sfizz_default_cc7_gain=True)
+    assert compiled.complete and compiled.instrument is not None
+    assert compiled.initial_cc7_gain_db == pytest.approx(gain_db)
+    assert compiled.instrument.body.settings.processing.volume_db == pytest.approx(
+        gain_db
+    )
+    assert compiled.instrument.body.slots[0].processing.volume_db == 3
+    exported = exporter.write(
+        compiled.instrument,
+        midi_binding=compiled.binding,
+        initial_cc7_gain_db=compiled.initial_cc7_gain_db,
+    )
+    assert exported.complete
+    assert 'volume=3\n' in exported.contents
+
+
 @pytest.mark.parametrize(
     ('source', 'reason'),
     [
@@ -1810,6 +1864,7 @@ def _compile(
         'portable_message', 'sfizz_changes'
     ] = 'portable_message',
     sostenuto_response: Literal['diagnose', 'sfizz_default'] = 'diagnose',
+    sfizz_default_cc7_gain: bool = False,
 ) -> SfzCompileResult:
     return compiler.compile_instrument(
         parser.parse(text),
@@ -1832,6 +1887,7 @@ def _compile(
         polyphony_overflow=polyphony_overflow,
         note_polyphony_response=note_polyphony_response,
         midi_binding=midi_binding,
+        sfizz_default_cc7_gain=sfizz_default_cc7_gain,
         variation_response=variation_response,
         cc_crossfade_response=cc_crossfade_response,
         controller_trigger_response=controller_trigger_response,

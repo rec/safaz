@@ -47,6 +47,10 @@ class SfzCompileResult(base.Model):
     effect_routing: list[SfzEffectRouting] = Field(
         default_factory=list, exclude_if=lambda v: not v
     )
+    initial_cc7_gain_db: float = Field(default=0, exclude_if=lambda v: not v)
+    fast_note_pool_slots: list[str] = Field(
+        default_factory=list, exclude_if=lambda v: not v
+    )
     unimplemented: list[UnimplementedFeature] = Field(default_factory=list)
 
     @property

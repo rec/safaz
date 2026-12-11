@@ -178,6 +178,12 @@ audited cosine/sine gains and +3/+6 dB compensation once at rendering. Static
 channel routes remain the canonical maps, not baked copies of the pan gain.
 Export diagnoses `pan_law="native"` rather than silently changing its law.
 
+For patches without an authored CC7 use or custom curves,
+`sfizz_default_cc7_gain=True` on `read` or `compile_instrument` applies
+sfizz's startup volume at CC7=100 as instrument gain. It is a static level
+correction. Pass `result.initial_cc7_gain_db` to `write` as
+`initial_cc7_gain_db` so the SFZ player applies its own startup gain once.
+
 With `output_response="stereo_pairs"`, supply an ordered list of distinct
 `output_channels` containing two to 32 names in stereo pairs. Region `output`
 is a zero-based pair index and defaults to zero. Mono and stereo regions route
@@ -1606,7 +1612,11 @@ layers. `note_selfmask` defaults to `on`, which protects louder voices and
 selects the quietest eligible victim. `off` selects the oldest voice. Victims
 and their sibling layers enter their authored release.
 
-Export assigns numeric groups to the pools and writes `off_mode=normal`.
+Export assigns numeric groups to the pools. Pass `result.fast_note_pool_slots`
+as `fast_note_pool_slots` to `write` to preserve regions whose SFZ cutoff was
+explicitly fast or used the SFZ default. Other pooled regions export with
+`off_mode=normal`. The native portable profile plays the authored envelope
+release in both cases.
 Simultaneous pooled layers, mixed limits within a group, non-note triggers
 inside a pool, group polyphony, chokes, and explicit custom off modes
 retain diagnostics. The reference tests compare surviving audio after the

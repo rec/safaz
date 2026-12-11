@@ -4,7 +4,7 @@ import re
 from collections.abc import Collection
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
-from math import isfinite, prod
+from math import isfinite, log10, prod
 from pathlib import PurePosixPath
 from struct import pack, unpack
 from typing import Literal
@@ -250,6 +250,7 @@ def compile_instrument(
     filter_pressure_response: Literal['diagnose', 'portable_step'] = 'diagnose',
     direct_key_pressure_response: DirectKeyPressureResponse = 'diagnose',
     eq_cc_response: Literal['diagnose', 'portable_ramp', 'sfizz_callback'] = 'diagnose',
+    sfizz_default_cc7_gain: bool = False,
     midi_binding: SfzMidiBindingRequest | None = None,
 ) -> SfzCompileResult:
     """Build a native document from parsed text and caller-supplied asset facts."""
@@ -438,6 +439,17 @@ def compile_instrument(
         source.regions, sostenuto, unimplemented
     )
     controller_defaults = _controller_defaults(source.control_opcodes, unimplemented)
+    initial_cc7_gain_db = 0.0
+    if (
+        sfizz_default_cc7_gain
+        and 7 not in controller_defaults
+        and not source.curves
+        and not any(
+            re.search(r'cc0*7$', o.opcode) for r in source.regions for o in r.opcodes
+        )
+    ):
+        # sfizz installs its implicit squared CC7 gain only when CC7 is unused.
+        initial_cc7_gain_db = 40 * log10(100 / 127)
     articulations = _keyswitches(
         source.regions,
         unimplemented,
@@ -672,7 +684,7 @@ def compile_instrument(
     slots, voice_pools = _polyphony_pools(
         slots, slot_regions, unimplemented, polyphony_overflow
     )
-    note_voice_pools = _note_voice_pools(
+    note_voice_pools, fast_note_pool_slots = _note_voice_pools(
         slots, slot_regions, unimplemented, note_polyphony_response
     )
     effect_buses, effect_routing = (
@@ -789,6 +801,7 @@ def compile_instrument(
                     release_velocity_from_latest_key=release_velocity_response
                     == 'sfizz_latest_key',
                     settings=SampleSettings(
+                        processing=processing.Processing(volume_db=initial_cc7_gain_db),
                         controls={
                             'sustain': controls.ControlDeclaration(
                                 default=control_defaults.get(64, 0)
@@ -854,6 +867,8 @@ def compile_instrument(
         instrument=document,
         binding=binding if document is not None else None,
         effect_routing=effect_routing,
+        initial_cc7_gain_db=initial_cc7_gain_db,
+        fast_note_pool_slots=fast_note_pool_slots,
         unimplemented=unimplemented,
     )
 
@@ -1192,7 +1207,7 @@ def _note_voice_pools(
     regions: list[ParsedRegion],
     unimplemented: list[UnimplementedFeature],
     response: Literal['diagnose', 'portable_release'],
-) -> list[selection.NoteVoicePool]:
+) -> tuple[list[selection.NoteVoicePool], list[str]]:
     groups: dict[str, list[tuple[Slot, dict[str, ParsedOpcode]]]] = {}
     for slot, region in zip(slots, regions, strict=True):
         declarations = {d.opcode: d for d in region.opcodes}
@@ -1200,9 +1215,11 @@ def _note_voice_pools(
         name = _group(group.value if group is not None else None) or 'sfz-group-0'
         groups.setdefault(name, []).append((slot, declarations))
     pools: list[selection.NoteVoicePool] = []
+    fast_slots: list[str] = []
     pool_opcodes: list[ParsedOpcode] = []
     incompatible = any(s.voice_pool is not None or s.chokes for s in slots) or any(
-        'off_time' in d or ('off_mode' in d and d['off_mode'].value != 'normal')
+        'off_time' in d
+        or ('off_mode' in d and d['off_mode'].value not in ('fast', 'normal'))
         for members in groups.values()
         for _, d in members
     )
@@ -1265,6 +1282,11 @@ def _note_voice_pools(
                             else enums.NoteVoiceVictim.oldest,
                         )
                     )
+                    fast_slots.extend(
+                        s.name
+                        for s, d in members
+                        if 'off_mode' not in d or d['off_mode'].value == 'fast'
+                    )
                     pool_opcodes.extend(opcodes)
         if reason is not None:
             for opcode in opcodes:
@@ -1277,8 +1299,8 @@ def _note_voice_pools(
                 opcode,
                 'SFZ note pools need at most one pooled region per onset',
             )
-        return []
-    return pools
+        return [], []
+    return pools, fast_slots
 
 
 def _shared_pedal_settings(
