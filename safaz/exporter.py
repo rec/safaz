@@ -1932,6 +1932,7 @@ def _keyswitch_opcodes(
             if switches is not None and latch.articulation is not None
             else None
         )
+        coincident = sticky_key is None and list(press.values()) == [True]
         if (
             articulations is not None
             and switches is not None
@@ -1945,7 +1946,7 @@ def _keyswitch_opcodes(
             )
             and latch.initially_enabled
             == (sticky_key is not None and latch.articulation == articulations.default)
-            and len(press) + (sticky_key is not None) >= 2
+            and (len(press) + (sticky_key is not None) >= 2 or coincident)
             and len(set(press.values())) == len(press)
             and press.keys() <= keys
             and release == {k: not v for k, v in press.items()}
@@ -1956,6 +1957,9 @@ def _keyswitch_opcodes(
                 Opcode(name='sw_down' if v else 'sw_up', value=str(k))
                 for k, v in sorted(press.items())
             )
+            if coincident:
+                # Export both opcodes to retain an edge latch on re-import.
+                result.append(Opcode(name='sw_up', value=str(next(iter(press)))))
         else:
             _issue(
                 issues,

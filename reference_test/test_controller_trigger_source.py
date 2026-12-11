@@ -668,6 +668,8 @@ def test_pinned_controller_starts_obey_keyswitch_gates(
         ),
         pytest.param('sw_last=24 sw_up=26', [4352, 5888, 7424], id='sticky-up'),
         pytest.param('sw_down=26 sw_up=24', [2304, 3328, 5888, 11520], id='both-held'),
+        pytest.param('sw_down=26 sw_up=26', [2304, 3328, 11520], id='same-held-key'),
+        pytest.param('sw_last=24 sw_up=24', [5888], id='sticky-and-up-same-key'),
     ],
 )
 def test_pinned_combined_switches_replace_the_same_region_latch(

@@ -1712,13 +1712,6 @@ def _slot(
     if combined_latch and articulations is not None:
         down = _key(values['sw_down'], 'sw_down') if 'sw_down' in values else None
         up = _key(values['sw_up'], 'sw_up') if 'sw_up' in values else None
-        if down is not None and down == up:
-            _add_unimplemented(
-                unimplemented,
-                declarations['sw_up'],
-                'Combined SFZ switches require distinct held-down and held-up keys',
-            )
-            return None
         if sticky is not None and any(
             k.articulation is None for k in articulations.keys
         ):
@@ -1731,6 +1724,7 @@ def _slot(
             return None
         press = {up: False} if up is not None else {}
         if down is not None:
+            # sfizz dispatches held-down assignments after held-up assignments.
             press[down] = True
         edges = sorted(press.items())
         kwargs['key_latch'] = selection.KeyLatch(

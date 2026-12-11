@@ -1070,7 +1070,8 @@ without a terminal hold remain open.
   range. Combined conditions use a single region latch. Sticky ranges
   require an articulation on each key. Pinned fixtures
   cover the default latch state, switching away, press and release transitions,
-  and a held switch gating both a note and a CC start. A previous-note gate
+  and a held switch gating both a note and a CC start. Held-down assignments
+  take precedence when a key doubles as a held-up switch. A previous-note gate
   also round-trips for controller starts. The pinned fixture verifies that
   an unmatched note-on updates the gate and a later note replaces it.
   The `sfizz_endpoints` CC crossfade profile now also covers controller-enabled
@@ -1093,7 +1094,7 @@ without a terminal hold remain open.
   controller starts from MIDI note events. Controls above 130 report a
   located diagnostic. Triggering them from explicit host automation
   needs an input contract. Finite or non-forward controller loops,
-  combined release switches, coincident held-down and held-up keys, fade
+  combined release switches, fade
   bounds outside the note mapping, reversed
   outgoing key fades, and omitted or degenerate velocity fade bounds remain
   open.
