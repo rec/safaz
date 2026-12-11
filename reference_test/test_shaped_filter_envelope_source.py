@@ -37,7 +37,9 @@ def test_sfizz_shaped_filter_envelope_matches_settled_cutoff_and_resonance(
     }
     for name, text in variants.items():
         sfz = folder / f'{name}.sfz'
-        sfz.write_text('<control> set_cc7=127\n' + text + 'ampeg_release=0.5\n')
+        sfz.write_text(
+            '<control> set_cc7=127 hint_ram_based=1\n' + text + 'ampeg_release=0.5\n'
+        )
         raw = sfz.with_suffix('.f32')
         subprocess.run(
             [probe, str(sfz), str(events), str(raw)], check=True, timeout=120
