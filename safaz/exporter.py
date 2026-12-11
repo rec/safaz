@@ -24,6 +24,7 @@ from ufor.samples.onset import OnsetGrid
 from ufor.samples.source import (
     BandLimitedSource,
     NoiseSource,
+    OscillatorPairSource,
     PitchedGeneratedSource,
     SineSource,
     UnisonSource,
@@ -769,6 +770,8 @@ def _region(
     oscillator_phase: float | None = None
     oscillator_multi: int | None = None
     oscillator_detune: float | None = None
+    oscillator_depth: float | None = None
+    oscillator_mode: int | None = None
     if isinstance(slot, GeneratedSampleSlot):
         if slot.random_phase and generated_source_response not in (
             'portable_band_limited',
@@ -783,7 +786,7 @@ def _region(
             )
             return None
         if isinstance(
-            slot.source, (BandLimitedSource, UnisonSource)
+            slot.source, (BandLimitedSource, UnisonSource, OscillatorPairSource)
         ) and generated_source_response not in (
             'portable_band_limited',
             'portable_noise',
@@ -845,6 +848,34 @@ def _region(
                         f'{path}.source.voices',
                         slot.source.voices,
                         'Unison voices do not match the SFZ detune and stereo gains',
+                    )
+                    return None
+            elif isinstance(slot.source, OscillatorPairSource):
+                if slot.source.stereo and slot.source.mode == 'ring':
+                    _issue(
+                        issues,
+                        f'{path}.source.stereo',
+                        True,
+                        'SFZ ring modulation has mono source routing',
+                    )
+                    return None
+                oscillator_multi = 3 if slot.source.stereo else 2
+                oscillator_mode = 2 if slot.source.mode == 'frequency' else 0
+                oscillator_detune = slot.source.modulator_detune_cents
+                oscillator_depth = next(
+                    (
+                        d
+                        for d in nearby_values(100 * slot.source.depth)
+                        if 0 <= d <= 10000 and d / 100 == slot.source.depth
+                    ),
+                    None,
+                )
+                if oscillator_depth is None:
+                    _issue(
+                        issues,
+                        f'{path}.source.depth',
+                        slot.source.depth,
+                        'Oscillator pair depth has no exact SFZ percent round trip',
                     )
                     return None
         elif isinstance(slot.source, NoiseSource):
@@ -985,6 +1016,12 @@ def _region(
     if oscillator_detune is not None:
         opcodes.append(
             Opcode(name='oscillator_detune', value=_number_text(oscillator_detune))
+        )
+    if oscillator_mode is not None:
+        opcodes.append(Opcode(name='oscillator_mode', value=str(oscillator_mode)))
+    if oscillator_depth is not None:
+        opcodes.append(
+            Opcode(name='oscillator_mod_depth', value=_number_text(oscillator_depth))
         )
     if pair:
         opcodes.append(Opcode(name='output', value=str(pair)))

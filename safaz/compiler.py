@@ -42,6 +42,7 @@ from ufor.samples.onset import OnsetGrid
 from ufor.samples.source import (
     BandLimitedSource,
     GeneratedSource,
+    OscillatorPairSource,
     PitchedGeneratedSource,
     SilenceSource,
     SineSource,
@@ -1551,6 +1552,7 @@ def _slot(
             'oscillator_phase',
             'oscillator_multi',
             'oscillator_detune',
+            'oscillator_mod_depth',
             'oscillator_mode',
         ):
             if (opcode := declarations.get(name)) is not None:
@@ -2909,34 +2911,38 @@ def _generated_source(
         )
         return None
     periodic_wave = 'sine' if sample == '*sine' else waveform
-    if (mode := declarations.get('oscillator_mode')) is not None and (
+    mode = _integer(
+        values.get('oscillator_mode', '0'), 'oscillator_mode', minimum=0, maximum=2
+    )
+    if (
         periodic_wave is None
-        or _integer(mode.value, 'oscillator_mode', minimum=0, maximum=2) != 0
+        and (opcode := declarations.get('oscillator_mode')) is not None
+    ):
+        _add_unimplemented(issues, opcode, 'Oscillator modes require a periodic source')
+    count = _integer(
+        values.get('oscillator_multi', '1'), 'oscillator_multi', minimum=1, maximum=9
+    )
+    pair = periodic_wave is not None and (mode != 0 or count == 2)
+    unison = periodic_wave is not None and not pair and count >= 3
+    if (pair or unison) and response not in ('portable_band_limited', 'portable_noise'):
+        _add_unimplemented(
+            issues,
+            declarations['oscillator_mode' if mode else 'oscillator_multi'],
+            'Multiple periodic oscillators require a portable generator profile',
+        )
+        return None
+    if noise is not None:
+        noise = noise.model_copy(update={'stereo': count >= 3})
+    elif (
+        periodic_wave is None
+        and (multi := declarations.get('oscillator_multi')) is not None
     ):
         _add_unimplemented(
-            issues, mode, 'Portable periodic oscillators require oscillator_mode=0'
+            issues, multi, 'Multiple oscillators require a periodic source'
         )
-    count = 1
-    unison = False
-    if (multi := declarations.get('oscillator_multi')) is not None:
-        count = _integer(multi.value, 'oscillator_multi', minimum=1, maximum=9)
-        if noise is not None:
-            noise = noise.model_copy(update={'stereo': count >= 3})
-        elif periodic_wave is not None and (
-            count == 1
-            or (count >= 3 and response in ('portable_band_limited', 'portable_noise'))
-        ):
-            unison = count >= 3
-        else:
-            _add_unimplemented(
-                issues,
-                multi,
-                'Oscillator unison requires three through nine periodic voices '
-                'and a portable generator profile',
-            )
     detune = 0.0
     if (opcode := declarations.get('oscillator_detune')) is not None:
-        if unison:
+        if unison or pair:
             detune = _number(opcode.value, 'oscillator_detune')
             if not -12000 <= detune <= 12000:
                 _add_unimplemented(
@@ -2947,8 +2953,27 @@ def _generated_source(
                 return None
         else:
             _add_unimplemented(
-                issues, opcode, 'Oscillator detune requires portable unison'
+                issues,
+                opcode,
+                'Oscillator detune requires multiple periodic oscillators',
             )
+    depth = 0.0
+    if (opcode := declarations.get('oscillator_mod_depth')) is not None:
+        if not pair:
+            _add_unimplemented(
+                issues,
+                opcode,
+                'Oscillator modulation depth requires an oscillator pair',
+            )
+        else:
+            depth = _number(opcode.value, 'oscillator_mod_depth') / 100
+            if not 0 <= depth <= 100:
+                _add_unimplemented(
+                    issues,
+                    opcode,
+                    'Oscillator modulation depth must be 0 to 10000 percent',
+                )
+                return None
     phase_cycles = 0.0
     random_phase = False
     if (phase := declarations.get('oscillator_phase')) is not None:
@@ -2999,10 +3024,19 @@ def _generated_source(
                 issues, opcode, 'Generated SFZ sources have no file bounds or traversal'
             )
         return None
-    if unison and periodic_wave is not None:
+    if (pair or unison) and periodic_wave is not None:
         phase = phase_cycles % 1
         if periodic_wave == 'sine' and not random_phase:
             phase = shift_sine_phase(phase)
+        if pair:
+            return OscillatorPairSource(
+                waveform=periodic_wave,
+                phase_cycles=phase,
+                mode='frequency' if mode else 'ring',
+                modulator_detune_cents=detune,
+                depth=depth,
+                stereo=count >= 3,
+            ), random_phase
         return UnisonSource(
             waveform=periodic_wave,
             phase_cycles=phase,

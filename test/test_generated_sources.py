@@ -13,6 +13,7 @@ from ufor.samples.instrument import (
 from ufor.samples.source import (
     BandLimitedSource,
     NoiseSource,
+    OscillatorPairSource,
     SilenceSource,
     SineSource,
     UnisonSource,
@@ -308,14 +309,39 @@ def test_noise_generators_round_trip_without_file_assets(
     assert restored.instrument.body.slots == [slot]
 
 
-def test_oscillator_multi_diagnoses_two_operator_modulation(tmp_path: Path) -> None:
+def test_fixed_phase_profile_diagnoses_two_operator_modulation(tmp_path: Path) -> None:
     sfz = tmp_path / 'unison.sfz'
     sfz.write_text('<region> sample=*sine key=69 oscillator_multi=2\n')
-    result = read(sfz, generated_source_response='portable_noise')
+    result = read(sfz, generated_source_response='sfizz_fixed_phase')
     (issue,) = result.unimplemented
     assert isinstance(issue.location, SfzLocation)
     assert issue.location.opcode == 'oscillator_multi'
     assert issue.location.line == 1
+
+
+def test_fm_triangle_round_trips_stereo_and_seeded_phase(tmp_path: Path) -> None:
+    sfz = tmp_path / 'fm.sfz'
+    sfz.write_text(
+        '<region> sample=*tri key=69 oscillator_mode=1 oscillator_multi=5 '
+        'oscillator_detune=200 oscillator_mod_depth=125 oscillator_phase=-1\n'
+    )
+    result = read(sfz, generated_source_response='portable_band_limited')
+    assert result.complete and result.instrument is not None, result.unimplemented
+    (slot,) = result.instrument.body.slots
+    assert isinstance(slot, GeneratedSampleSlot) and slot.random_phase
+    assert isinstance(slot.source, OscillatorPairSource)
+    assert slot.source.mode == 'frequency' and slot.source.stereo
+    assert slot.source.modulator_detune_cents == 200 and slot.source.depth == 1.25
+    exported = write(
+        result.instrument, generated_source_response='portable_band_limited'
+    )
+    assert exported.complete, exported.unimplemented
+    assert 'oscillator_mode=2\n' in exported.contents
+    assert 'oscillator_multi=3\n' in exported.contents
+    sfz.write_text(exported.contents)
+    restored = read(sfz, generated_source_response='portable_band_limited')
+    assert restored.complete and restored.instrument is not None, restored.unimplemented
+    assert restored.instrument.body.slots == [slot]
 
 
 @pytest.mark.parametrize(

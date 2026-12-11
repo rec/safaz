@@ -404,8 +404,18 @@ components. Their relative detune and stereo placement stay fixed.
 `oscillator_detune_curveccN`, `oscillator_detune_stepccN`, and
 `oscillator_detune_smoothccN` use the selected pitch CC response.
 An independent `pitch_onccN` contribution can use the same controller.
-Two-operator modulation, oscillator quality and generated source file
-bounds remain diagnosed.
+
+The portable profiles import ring modulation from `oscillator_mode=0`
+with `oscillator_multi=2`. They import both modes `1` and `2` as
+frequency modulation, following the pinned player, and export FM as mode
+`2`. Both oscillators share the fixed or seeded onset phase.
+`oscillator_detune` sets the modulator's offset in cents and
+`oscillator_mod_depth` sets its depth in percent, with a default of zero.
+An FM region with `oscillator_multi` of at least three has two identical
+source channels for stereo processing and exports a count of three.
+The portable band limit for each oscillator uses the magnitude of its
+instantaneous frequency. CC modulation of the pair's depth or modulator
+detune, oscillator quality and generated source file bounds remain diagnosed.
 `generated_source_response="portable_noise"` also maps note-on
 `sample=*noise` to uniform noise with a peak of one and `sample=*gnoise`
 to the mean of four uniforms with a peak of `sqrt(3)/2`. Export uses these

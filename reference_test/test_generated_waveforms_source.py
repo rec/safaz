@@ -503,8 +503,55 @@ def test_pinned_two_oscillator_modes_follow_sampled_modulation(
         f'oscillator_phase={phase} oscillator_detune=1200 '
         + (f'oscillator_mod_depth={depth}' if depth is not None else ''),
     )
+    imported = read(
+        folder / 'sine.sfz',
+        generated_source_response='portable_band_limited',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+    )
+    assert imported.complete and imported.instrument is not None, imported.unimplemented
+    exported = write(
+        imported.instrument,
+        generated_source_response='portable_band_limited',
+        midi_binding=imported.binding,
+    )
+    assert exported.complete, exported.unimplemented
+    exported_path = folder / 'exported.sfz'
+    exported_path.write_text(exported.contents)
+    raw = folder / 'exported.f32'
+    subprocess.run(
+        [probe, str(exported_path), str(folder / 'events.txt'), str(raw)],
+        check=True,
+        timeout=120,
+    )
+    np.testing.assert_array_equal(
+        np.fromfile(raw, dtype=np.float32).reshape(-1, 2), audio
+    )
+    prepared = prepare(imported.instrument, {})
+    actions = prepare_trace(
+        prepared,
+        [
+            Trigger(
+                tick=onset,
+                ordinal=0,
+                part='main',
+                trigger_id='note',
+                key=69,
+                pitch_hz=440,
+            )
+        ],
+        seed=1,
+    ).actions
+    portable = (
+        OfflineSampler(prepared, 'native').advance(actions, 0, rate)
+        * harness.MASTER_GAIN
+    )
+    soundfile.write(folder / 'portable.wav', portable, rate, subtype='FLOAT')
     if depth is None:
-        assert not np.any(audio)
+        assert not np.any(audio) and not np.any(portable)
         return
     # Both oscillators start on the same negative-going sine table. The
     # modulator runs an octave above the carrier for a +1200-cent detune.
@@ -522,6 +569,12 @@ def test_pinned_two_oscillator_modes_follow_sampled_modulation(
     assert gain > 0.01
     np.testing.assert_allclose(
         rendered[window], expected[window] * gain, rtol=0, atol=2 * harness.PCM_ERROR
+    )
+    np.testing.assert_allclose(
+        portable[onset:, 0][window],
+        expected[window] * gain,
+        rtol=0,
+        atol=2 * harness.PCM_ERROR,
     )
     if mode == 1:
         fm_folder = folder / 'mode-2'
@@ -564,6 +617,42 @@ def test_pinned_fm_keeps_stereo_routing_when_the_authored_count_exceeds_two(
             )
         else:
             assert np.max(np.abs(audio[:, 0])) < harness.FLOAT_ERROR
+
+
+@pytest.mark.parametrize('mode', [0, 2], ids=['ring', 'fm'])
+def test_pinned_oscillator_pair_ccs_scale_depth_and_tune_only_the_modulator(
+    mode: int,
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Two-oscillator synthesis requires the pinned sfizz probe')
+    folder = reference_paths[3] / f'generated-pair-controller-{mode}'
+    folder.mkdir()
+    common = (
+        f'volume=-24 oscillator_mode={mode} oscillator_multi=2 oscillator_phase=0.125 '
+    )
+    reference = _render(
+        probe,
+        folder,
+        'sine',
+        69,
+        common + 'oscillator_mod_depth=15 oscillator_detune=1200',
+    )
+    controlled = folder / 'controlled'
+    controlled.mkdir()
+    audio = _render(
+        probe,
+        controlled,
+        'sine',
+        69,
+        common + 'oscillator_mod_depth=60 oscillator_mod_depth_oncc1=50 '
+        'oscillator_mod_depth_oncc2=50 oscillator_detune_oncc3=1200',
+        midi='0 c 1 127\n0 c 2 127\n0 c 3 127\n256 n 69 127\n',
+    )
+    assert np.max(np.abs(reference)) > 0.001
+    np.testing.assert_array_equal(audio, reference)
 
 
 def test_pinned_generated_saw_drops_its_fourth_harmonic_at_one_table_boundary(

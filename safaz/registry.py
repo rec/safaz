@@ -277,6 +277,8 @@ def support_table() -> str:
         'a stereo periodic stack with shared onset phase. '
         '`oscillator_detune_onccN` adds common pitch modulation across the '
         'stack with the selected pitch CC response. '
+        'Two-operator ring and frequency modulation accept static '
+        '`oscillator_detune` and `oscillator_mod_depth`. '
         '`generated_source_response="portable_noise"` adds `*noise` and '
         '`*gnoise` with seeded per-voice streams. `oscillator_multi` from 3 '
         'through 9 selects independent stereo streams for these generators. '
@@ -733,6 +735,7 @@ PARSABLE_OPCODES = {
     'offset',
     'offset_random',
     'oscillator_detune',
+    'oscillator_mod_depth',
     'oscillator_mode',
     'oscillator_multi',
     'oscillator_phase',
@@ -818,6 +821,7 @@ AMBIGUOUS_OPCODES = {
     'note_selfmask',
     'off_time',
     'oscillator_detune',
+    'oscillator_mod_depth',
     'oscillator_mode',
     'oscillator_multi',
     'oscillator_phase',
