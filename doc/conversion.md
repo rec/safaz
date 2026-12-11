@@ -1522,14 +1522,15 @@ started by ordinary CC or pressure. Those voices follow the wheel while
 they sound.
 `amp_veltrack` and custom `amp_velcurve_N` points can shape the note gain.
 Export preserves the resulting 7-bit curve independently of controller gain.
-With `sfizz_changes`, mixed and controller-only regions can use one
-`sw_last`, `sw_down`, or `sw_up` gate per region in the shared consumed
-switch range. For sticky gates, every key in the range must select an
-articulation because pinned sfizz leaves the latch unchanged on unassigned
-keys. A controller start can also test `sw_previous`. It reads the
+With `sfizz_changes`, mixed and controller-only regions can use
+`sw_last`, `sw_down`, and `sw_up` gates in the shared consumed switch
+range. Together they update one latch per region and part. A physical key
+edge wins over a sticky switch on the same event. Combined held-down and
+held-up switches require distinct keys. For sticky gates, every key in the
+range must select an articulation because pinned sfizz leaves the latch
+unchanged on unassigned keys. A controller start can also test `sw_previous`. It reads the
 latest note-on in the part, even if the note did not start a voice, and
-note-off does not clear the history. Combined sticky and held switches
-remain diagnosed on controller-enabled regions. A mixed region can have
+note-off does not clear the history. A mixed region can have
 key and velocity fade bounds inside its note mapping. Key fades default
 omitted incoming bounds to 0 and outgoing bounds to 127. An incoming key
 step starts at its lower bound and exports as a one-key interval. A

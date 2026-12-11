@@ -1166,17 +1166,18 @@ def test_sfizz_controller_sequences_round_trip_with_their_start_rules(key: int) 
 
 
 @pytest.mark.parametrize(
-    'extra',
+    ('extra', 'opcode'),
     [
-        'fil_veltrack=1200',
-        'sw_down=24',
-        'sw_lokey=24 sw_hikey=25 sw_down=24 sw_up=25',
-        'sw_lokey=24 sw_hikey=25 sw_last=24',
-        'lorand=0.25',
+        ('fil_veltrack=1200', 'on_locc21'),
+        ('sw_down=24', 'on_locc21'),
+        ('sw_lokey=24 sw_hikey=25 sw_down=24 sw_up=24', 'sw_up'),
+        ('sw_lokey=24 sw_hikey=25 sw_last=24', 'on_locc21'),
+        ('lorand=0.25', 'on_locc21'),
     ],
 )
 def test_unqualified_mixed_controller_processing_keeps_a_located_diagnostic(
     extra: str,
+    opcode: str,
 ) -> None:
     compiled = _compile(
         '<region> sample=sample.wav key=60 loop_mode=one_shot on_locc21=64 ' + extra,
@@ -1188,7 +1189,7 @@ def test_unqualified_mixed_controller_processing_keeps_a_located_diagnostic(
         controller_trigger_response='sfizz_changes',
     )
     assert compiled.instrument is None
-    assert any(i.location.opcode == 'on_locc21' for i in compiled.unimplemented)
+    assert any(i.location.opcode == opcode for i in compiled.unimplemented)
 
 
 def test_pitch_wheel_trigger_requires_explicit_zero_bend() -> None:

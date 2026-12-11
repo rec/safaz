@@ -1065,9 +1065,10 @@ without a terminal hold remain open.
   repeated pressure values as start events. Mixed regions also round-trip
   custom note velocity curves and partial velocity tracking, including
   curves whose full-velocity gain differs from unity. Controller starts
-  retain unity gain in the pinned and portable renders. One sticky or held
-  switch can gate a controller-enabled region in a shared consumed switch
-  range. Sticky ranges require an articulation on each key. Pinned fixtures
+  retain unity gain in the pinned and portable renders. Sticky and held
+  switches can gate a controller-enabled region in a shared consumed switch
+  range. Combined conditions use a single region latch. Sticky ranges
+  require an articulation on each key. Pinned fixtures
   cover the default latch state, switching away, press and release transitions,
   and a held switch gating both a note and a CC start. A previous-note gate
   also round-trips for controller starts. The pinned fixture verifies that
@@ -1092,7 +1093,8 @@ without a terminal hold remain open.
   controller starts from MIDI note events. Controls above 130 report a
   located diagnostic. Triggering them from explicit host automation
   needs an input contract. Finite or non-forward controller loops,
-  combined switch latches, fade bounds outside the note mapping, reversed
+  combined release switches, coincident held-down and held-up keys, fade
+  bounds outside the note mapping, reversed
   outgoing key fades, and omitted or degenerate velocity fade bounds remain
   open.
   Timed chokes use the existing exponential release when the choke and

@@ -1675,8 +1675,6 @@ def _slot(
         if control_only:
             kwargs['trigger'] = enums.TriggerKind.control
         kwargs['control_trigger'] = control_trigger
-    if articulations is not None and 'sw_last' in values:
-        kwargs['articulations'] = [f'sfz-switch-{_key(values["sw_last"], "sw_last")}']
     release_trigger = values.get('trigger') in ('release', 'release_key')
     release_history = values.get('trigger') in release_history_triggers
     if (release_dead := declarations.get('rt_dead')) is not None:
@@ -1701,6 +1699,48 @@ def _slot(
                 unimplemented, release_dead, 'SFZ rt_dead expects on or off'
             )
     held_switch_count = len({'sw_down', 'sw_up', 'sw_last'} & values.keys())
+    combined_latch = (
+        control_trigger is not None
+        and held_switch_count > 1
+        and articulations is not None
+    )
+    sticky = (
+        f'sfz-switch-{_key(values["sw_last"], "sw_last")}'
+        if 'sw_last' in values
+        else None
+    )
+    if combined_latch and articulations is not None:
+        down = _key(values['sw_down'], 'sw_down') if 'sw_down' in values else None
+        up = _key(values['sw_up'], 'sw_up') if 'sw_up' in values else None
+        if down is not None and down == up:
+            _add_unimplemented(
+                unimplemented,
+                declarations['sw_up'],
+                'Combined SFZ switches require distinct held-down and held-up keys',
+            )
+            return None
+        if sticky is not None and any(
+            k.articulation is None for k in articulations.keys
+        ):
+            _add_unimplemented(
+                unimplemented,
+                declarations['sw_last'],
+                'Combined sticky and held switches require a sticky assignment '
+                'on each switch key',
+            )
+            return None
+        press = {up: False} if up is not None else {}
+        if down is not None:
+            press[down] = True
+        edges = sorted(press.items())
+        kwargs['key_latch'] = selection.KeyLatch(
+            initially_enabled=sticky is not None and sticky == articulations.default,
+            articulation=sticky,
+            press=[selection.KeyLatchEdge(key=k, enabled=v) for k, v in edges],
+            release=[selection.KeyLatchEdge(key=k, enabled=not v) for k, v in edges],
+        )
+    elif articulations is not None and sticky is not None:
+        kwargs['articulations'] = [sticky]
     key_conditions = []
     for name in ('sw_down', 'sw_up', 'sw_previous'):
         if name not in values:
@@ -1721,8 +1761,10 @@ def _slot(
                 declarations[name],
                 'Pinned sfizz shares one latch across release switch conditions',
             )
-        elif articulations is not None and any(
-            s.key == key for s in articulations.keys
+        elif (
+            not combined_latch
+            and articulations is not None
+            and any(s.key == key for s in articulations.keys)
         ):
             key_conditions.append(
                 selection.KeyCondition(key=key, pressed=name == 'sw_down')
@@ -4328,14 +4370,13 @@ def _control_trigger(
     elif switches and (
         not sfizz_changes
         or articulations is None
-        or len(switches) != 1
         or (
             'sw_last' in switches
             and any(k.articulation is None for k in articulations.keys)
         )
     ):
         reason = (
-            'SFZ controller triggers support one sticky or held switch with '
+            'SFZ controller switches require a shared consumed range with '
             'sfizz_changes. Sticky ranges require an articulation on every switch key'
         )
     elif ('lorand' in values or 'hirand' in values) and not (

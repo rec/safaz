@@ -1921,6 +1921,48 @@ def _keyswitch_opcodes(
 ) -> list[Opcode]:
     path = f'body.slots[{index}]'
     result: list[Opcode] = []
+    if (latch := slot.key_latch) is not None:
+        press = {e.key: e.enabled for e in latch.press}
+        release = {e.key: e.enabled for e in latch.release}
+        keys = (
+            {k.key for k in articulations.keys} if articulations is not None else set()
+        )
+        sticky_key = (
+            switches.get(latch.articulation)
+            if switches is not None and latch.articulation is not None
+            else None
+        )
+        if (
+            articulations is not None
+            and switches is not None
+            and slot.control_trigger is not None
+            and not slot.articulations
+            and not slot.key_conditions
+            and (
+                latch.articulation is None
+                or sticky_key is not None
+                and len(keys) == len(switches)
+            )
+            and latch.initially_enabled
+            == (sticky_key is not None and latch.articulation == articulations.default)
+            and len(press) + (sticky_key is not None) >= 2
+            and len(set(press.values())) == len(press)
+            and press.keys() <= keys
+            and release == {k: not v for k, v in press.items()}
+        ):
+            if sticky_key is not None:
+                result.append(Opcode(name='sw_last', value=str(sticky_key)))
+            result.extend(
+                Opcode(name='sw_down' if v else 'sw_up', value=str(k))
+                for k, v in sorted(press.items())
+            )
+        else:
+            _issue(
+                issues,
+                f'{path}.key_latch',
+                latch,
+                'SFZ needs combined key switch edges in a shared consumed range',
+            )
     if slot.articulations:
         if (
             switches is not None

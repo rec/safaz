@@ -660,6 +660,63 @@ def test_pinned_controller_starts_obey_keyswitch_gates(
     _assert_controller_translation(sfz, events, probe, audio, starts)
 
 
+@pytest.mark.parametrize(
+    ('switches', 'expected'),
+    [
+        pytest.param(
+            'sw_last=24 sw_down=26', [2304, 3328, 7424, 11520], id='sticky-down'
+        ),
+        pytest.param('sw_last=24 sw_up=26', [4352, 5888, 7424], id='sticky-up'),
+        pytest.param('sw_down=26 sw_up=24', [2304, 3328, 5888, 11520], id='both-held'),
+    ],
+)
+def test_pinned_combined_switches_replace_the_same_region_latch(
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+    switches: str,
+    expected: list[int],
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Combined switches require the pinned sfizz probe')
+    folder = reference_paths[3] / f'controller-switch-latch-{request.node.callspec.id}'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<global> sample=sample.wav sw_lokey=24 sw_hikey=26 sw_default=25 '
+        'end=383 loop_mode=one_shot pan=-100 amp_veltrack=0\n'
+        f'<region> key=69 on_locc20=64 {switches}\n'
+        '<region> key=72 sw_last=25\n'
+        '<region> key=73 sw_last=26\n'
+        '<region> key=74 sw_last=24\n'
+    )
+    events = folder / 'events.txt'
+    events.write_text(
+        '256 c 20 72\n'
+        '2048 n 26 127\n'
+        '2304 c 20 80\n'
+        '3328 n 69 127\n'
+        '3840 n 24 127\n'
+        '4096 f 26 0\n'
+        '4352 c 20 88\n'
+        '5632 f 24 0\n'
+        '5888 c 20 92\n'
+        '7168 n 24 127\n'
+        '7424 c 20 96\n'
+        '9216 n 25 127\n'
+        '9472 c 20 104\n'
+        '11264 n 26 127\n'
+        '11520 c 20 112\n'
+    )
+    audio = _probe(sfz, events, probe, 256)
+    starts = np.flatnonzero(np.diff(audio[:, 0], prepend=0) > 8 * harness.PCM_ERROR)
+    np.testing.assert_array_equal(starts, expected)
+    _assert_controller_translation(sfz, events, probe, audio, starts)
+
+
 def test_pinned_controller_started_voices_follow_live_cc_crossfades(
     reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
 ) -> None:
