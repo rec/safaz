@@ -1531,11 +1531,13 @@ range must select an articulation because pinned sfizz leaves the latch
 unchanged on unassigned keys. A controller start can also test `sw_previous`. It reads the
 latest note-on in the part, even if the note did not start a voice, and
 note-off does not clear the history. A mixed region can have
-key and velocity fade bounds inside its note mapping. Key fades default
+key and velocity fade bounds outside its note mapping. Key fades default
 omitted incoming bounds to 0 and outgoing bounds to 127. An incoming key
 step starts at its lower bound and exports as a one-key interval. A
-degenerate outgoing key fade has unity gain. Velocity fades require both
-bounds. The linear `gain` curve or the default square-root `power` curve
+degenerate outgoing fade has unity gain. Incoming velocity fades default
+omitted bounds to zero and step at the lower bound when the bounds coincide
+or are reversed. Outgoing velocity fades require an explicit upper bound.
+The linear `gain` curve or the default square-root `power` curve
 applies only at note onset. The `sfizz_endpoints` CC crossfade profile
 applies the same live gain to note and controller starts. The fade changes
 gain while the voice sounds and does not change trigger eligibility.

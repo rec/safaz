@@ -255,39 +255,59 @@ def test_pinned_mixed_controller_note_crossfades_apply_only_to_notes(
 
 
 @pytest.mark.parametrize(
-    ('fade', 'note_levels'),
+    ('fade', 'input_kind', 'note_levels'),
     [
-        pytest.param('xfin_lokey=64', [0, 1, 1], id='implicit-incoming-step'),
+        pytest.param('xfin_lokey=64', 'key', [0, 1, 1], id='implicit-key-step'),
         pytest.param(
-            'xfin_lokey=64 xfin_hikey=64', [0, 1, 1], id='explicit-incoming-step'
+            'xfin_lokey=64 xfin_hikey=64', 'key', [0, 1, 1], id='explicit-key-step'
         ),
-        pytest.param('xfin_hikey=80', [63 / 80, 64 / 80, 1], id='implicit-low'),
-        pytest.param('xfout_lokey=64', [1, 1, 47 / 63], id='implicit-high'),
-        pytest.param('xfout_lokey=64 xfout_hikey=64', [1, 1, 1], id='outgoing-unity'),
+        pytest.param(
+            'xfin_hikey=80', 'key', [63 / 80, 64 / 80, 1], id='implicit-key-low'
+        ),
+        pytest.param('xfout_lokey=64', 'key', [1, 1, 47 / 63], id='implicit-key-high'),
+        pytest.param(
+            'xfout_lokey=64 xfout_hikey=64', 'key', [1, 1, 1], id='unity-key-out'
+        ),
+        pytest.param('xfin_lovel=64', 'vel', [0, 1, 1], id='implicit-velocity-step'),
+        pytest.param(
+            'xfin_lovel=64 xfin_hivel=64', 'vel', [0, 1, 1], id='explicit-velocity-step'
+        ),
+        pytest.param(
+            'xfin_hivel=80', 'vel', [63 / 80, 64 / 80, 1], id='implicit-velocity-low'
+        ),
+        pytest.param(
+            'xfout_lovel=64 xfout_hivel=64', 'vel', [1, 1, 1], id='unity-velocity-out'
+        ),
     ],
 )
-def test_pinned_mixed_key_fade_defaults_and_steps(
+def test_pinned_mixed_note_fade_defaults_and_steps(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
     fade: str,
+    input_kind: str,
     note_levels: list[float],
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
         pytest.skip('Mixed crossfades require the pinned sfizz probe')
-    folder = reference_paths[3] / f'controller-key-fade-{request.node.callspec.id}'
+    folder = reference_paths[3] / f'controller-note-fade-{request.node.callspec.id}'
     folder.mkdir()
     rate = harness.RATE
     soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
         '<control> set_cc7=127\n'
-        '<region> sample=sample.wav lokey=0 hikey=127 pitch_keycenter=69 '
+        '<region> sample=sample.wav lokey=62 hikey=127 pitch_keycenter=69 '
         'pitch_keytrack=0 end=383 loop_mode=one_shot pan=-100 amp_veltrack=0 '
-        f'on_locc20=64 xf_keycurve=gain {fade}\n'
+        f'on_locc20=64 xf_{input_kind}curve=gain {fade}\n'
     )
     events = folder / 'events.txt'
-    events.write_text('2048 n 63 96\n4096 n 64 96\n6144 n 80 96\n8192 c 20 96\n')
+    notes = (
+        '2048 n 63 96\n4096 n 64 96\n6144 n 80 96\n'
+        if input_kind == 'key'
+        else '2048 n 69 63\n4096 n 69 64\n6144 n 69 80\n'
+    )
+    events.write_text(notes + '8192 c 20 96\n')
     audio = _probe(sfz, events, probe, 256)
     starts = np.flatnonzero(np.diff(audio[:, 0], prepend=0) > 8 * harness.PCM_ERROR)
     frames = np.asarray([2048, 4096, 6144, 8192])

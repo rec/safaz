@@ -4981,11 +4981,15 @@ def _crossfades(
                     raise ValueError(
                         f'{low_opcode} and {high_opcode} are required together'
                     )
-                if source == enums.CrossfadeInput.velocity:
+                if (
+                    source == enums.CrossfadeInput.velocity
+                    and direction == enums.FadeDirection.fade_out
+                    and high is None
+                ):
                     _add_unimplemented(
                         unimplemented,
                         declarations[authored_opcode],
-                        'Mixed SFZ velocity fades require both explicit endpoints',
+                        'Mixed outgoing velocity fades need an explicit upper endpoint',
                     )
                     return None
                 default = '0' if direction == enums.FadeDirection.fade_in else '127'
@@ -5002,27 +5006,21 @@ def _crossfades(
                 else _velocity(high, high_opcode)
             )
             if mixed_mapping is not None:
-                minimum, maximum = (
-                    (mixed_mapping.lowest_key, mixed_mapping.highest_key)
-                    if source == enums.CrossfadeInput.key
-                    else (
-                        mixed_mapping.minimum_velocity,
-                        mixed_mapping.maximum_velocity,
-                    )
-                )
-                if source == enums.CrossfadeInput.key:
-                    if start == end and direction == enums.FadeDirection.fade_out:
+                if direction == enums.FadeDirection.fade_in and start >= end:
+                    if source == enums.CrossfadeInput.velocity:
+                        end = start
+                    elif start <= mixed_mapping.lowest_key:
                         continue
-                    if start >= end and direction == enums.FadeDirection.fade_in:
-                        if start <= minimum:
-                            continue
+                    else:
                         # The last silent key and first audible key are adjacent.
                         start, end = start - 1, start
-                if not minimum <= start < end <= maximum:
+                elif direction == enums.FadeDirection.fade_out and start >= end:
+                    if start == end or source == enums.CrossfadeInput.velocity:
+                        continue
                     _add_unimplemented(
                         unimplemented,
                         declarations[authored_opcode],
-                        'Mixed note fades need increasing bounds within the mapping',
+                        'Mixed SFZ outgoing key fades need increasing bounds',
                     )
                     return None
             result.append(

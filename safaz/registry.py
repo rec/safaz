@@ -530,7 +530,7 @@ def support_table() -> str:
         'Either type of controller-enabled region can use sticky and held switches '
         'in one latch and a shared consumed range, and can test the previous note-on. '
         'Sticky ranges must assign every key. Live CC fades use '
-        '`cc_crossfade_response="sfizz_endpoints"`. Key and paired velocity fades '
+        '`cc_crossfade_response="sfizz_endpoints"`. Key and velocity fades '
         'shape only note starts in mixed regions. Seeded random gates use '
         '`variation_response="portable_seeded"`. Export '
         'preserves exact 7-bit ranges under the matching profile.',

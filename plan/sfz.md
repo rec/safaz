@@ -1085,19 +1085,17 @@ without a terminal hold remain open.
   gates on controller-enabled regions. The pinned fixture and enge
   share a draw across regions and count only CCs that pass the gate in
   the region sequence. Each player supplies its own draw values.
-  Mixed regions support key and velocity crossfade bounds within their
-  note mappings. Pinned key fixtures verify omitted bounds, incoming
-  steps, and degenerate outgoing unity. Note starts use the selected
+  Mixed regions support key and velocity crossfade bounds outside their
+  note mappings. Pinned fixtures verify key defaults, incoming velocity
+  defaults, incoming steps, and degenerate outgoing unity. Note starts use the selected
   linear or square-root curve. Controller starts retain unity onset gain.
   Pinned sfizz updates
   note-derived CCs 131 through 137, 140, and 141 without dispatching
   controller starts from MIDI note events. Controls above 130 report a
   located diagnostic. Triggering them from explicit host automation
   needs an input contract. Finite or non-forward controller loops,
-  combined release switches, fade
-  bounds outside the note mapping, reversed
-  outgoing key fades, and omitted or degenerate velocity fade bounds remain
-  open.
+  combined release switches, reversed outgoing key fades, and an omitted
+  outgoing velocity upper bound remain open.
   Timed chokes use the existing exponential release when the choke and
   note-release times match. The explicit portable fade covers other
   positive durations with a linear gain ramp. uFor now defines a retirement
