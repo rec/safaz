@@ -1465,8 +1465,12 @@ overlapping presses with separate velocity layers.
 
 `on_loccN`/`on_hiccN` and their `start_loccN`/`start_hiccN` aliases use
 inclusive ranges on 7-bit CCs. The `sfizz_changes` profile also accepts 129
-for MIDI channel pressure. It binds that input separately and applies the
-same range, changed-value, and sequence rules. The default `portable_message` profile
+for MIDI channel pressure and 128 for the nonnegative half of the MIDI pitch
+wheel. The pitch-wheel trigger requires explicit `bend_up=0` and
+`bend_down=0` with omitted bend smoothing and step opcodes. Its upper limit
+includes the 14-bit wheel positions below the next 7-bit step. Both inputs use
+their dedicated MIDI bindings and the same range, changed-value, and sequence
+rules. The default `portable_message` profile
 imports one triggering CC per region with both endpoints explicitly assigned.
 The `sfizz_changes` profile accepts several triggering CCs per region and
 defaults an omitted lower or upper endpoint to 0 or 127. Either range can

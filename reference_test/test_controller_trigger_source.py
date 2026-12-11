@@ -13,7 +13,7 @@ from enge.sample_instrument import (
     prepare,
     prepare_trace,
 )
-from middy.messages import ChannelPressure, ControlChange, NoteOff, NoteOn
+from middy.messages import ChannelPressure, ControlChange, NoteOff, NoteOn, PitchBend
 from ufor.interface import ScoreReference
 
 from safaz.exporter import write
@@ -261,6 +261,41 @@ def test_pinned_channel_pressure_and_cc_triggers_share_a_sequence(
     _assert_controller_translation(sfz, events, probe, audio, starts)
 
 
+def test_pinned_pitch_wheel_can_start_a_one_shot_with_bend_disabled(
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Pitch-wheel starts require the pinned sfizz probe')
+    folder = reference_paths[3] / 'controller-trigger-pitch-wheel'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<region> sample=sample.wav key=-1 pitch_keytrack=0 end=383 '
+        'loop_mode=one_shot pan=-100 amp_veltrack=0 '
+        'bend_up=0 bend_down=0 on_locc128=64 on_hicc128=110\n'
+    )
+    events = folder / 'events.txt'
+    events.write_text(
+        '256 w -8192 0\n'
+        '768 w 4127 0\n'
+        '1280 w 4128 0\n'
+        '1792 w 4128 0\n'
+        '2304 w 7159 0\n'
+        '2816 w 7160 0\n'
+        '3328 w 8191 0\n'
+        '3840 w 4128 0\n'
+    )
+    audio = _probe(sfz, events, probe, 256)
+    starts = np.flatnonzero(np.diff(audio[:, 0], prepend=0) > 8 * harness.PCM_ERROR)
+    assert starts.tolist() == [1280, 2304, 3840]
+    _assert_controller_translation(sfz, events, probe, audio, starts)
+
+
 def _assert_controller_translation(
     sfz: Path,
     events: Path,
@@ -304,6 +339,8 @@ def _assert_controller_translation(
             if kind == 'c'
             else ChannelPressure(channel=1, pressure=int(key))
             if kind == 'p'
+            else PitchBend(channel=1, value=int(key))
+            if kind == 'w'
             else NoteOn(channel=1, note=int(key), velocity=int(value))
         )
         performance.extend(midi.feed(message, tick=int(tick), ordinal=ordinal))

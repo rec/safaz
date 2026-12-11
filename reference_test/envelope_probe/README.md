@@ -98,6 +98,7 @@ For transport events, the probe accepts `frame T bpm 0` for tempo,
 `frame B bar beat` for host position, and `frame S playing 0` for playback
 state (`0` or `1`). Host position accepts a fractional beat within the bar.
 Rebuild the probe from this checkout to run these fixtures.
+Use `frame w value 0` for a signed MIDI pitch-wheel value.
 
 With the same clean checkout and CMake configuration above, build the
 `midi_pressure_probe` target and set `--sfizz-pressure-probe` to its

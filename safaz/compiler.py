@@ -115,6 +115,7 @@ from .modulators import (
     numbered_signal_minimum,
     numbered_source_extent,
     numbered_spatial_route,
+    pitch_wheel_trigger_maximum,
     ratio_parameter,
     selected_wave,
     stepped_bend_points,
@@ -152,6 +153,7 @@ from .registry import (
     NUMBERED_EQ_FIELDS,
     OPCODE_ALIASES,
     PEDAL_RESERVED_CCS,
+    PITCH_BEND_CC,
     POLYPHONIC_PRESSURE_CC,
     SAMPLE_WINDOW_CC,
     lfo_parameter_control,
@@ -436,6 +438,9 @@ def compile_instrument(
     )
     controller_defaults = _controller_defaults(source.control_opcodes, unimplemented)
     articulations = _keyswitches(source.regions, unimplemented)
+    extended_triggers = {CHANNEL_PRESSURE_CC}
+    if controller_trigger_response == 'sfizz_changes':
+        extended_triggers.add(PITCH_BEND_CC)
     controller_numbers = {
         int(match.group(2))
         for region in source.regions
@@ -446,7 +451,7 @@ def compile_instrument(
             or CONTROLLER_CROSSFADE.fullmatch(opcode.opcode)
         )
         and not (
-            int(match[2]) == CHANNEL_PRESSURE_CC
+            int(match[2]) in extended_triggers
             and CONTROLLER_TRIGGER.fullmatch(opcode.opcode)
         )
     }
@@ -678,7 +683,15 @@ def compile_instrument(
         else ([], [])
     )
     document = None
-    has_bend = any(b.name == 'pitch-bend' for s in slots for b in s.bindings)
+    trigger_controls = {
+        r.control
+        for s in slots
+        if s.control_trigger is not None
+        for r in s.control_trigger.ranges
+    }
+    has_bend = 'pitch-bend' in trigger_controls or any(
+        b.name == 'pitch-bend' for s in slots for b in s.bindings
+    )
     has_pressure = (
         any(
             c.control == 'channel-pressure' for s in slots for c in s.control_conditions
@@ -688,12 +701,7 @@ def compile_instrument(
             for s in slots
             for b in s.bindings
         )
-        or any(
-            r.control == 'channel-pressure'
-            for s in slots
-            if s.control_trigger is not None
-            for r in s.control_trigger.ranges
-        )
+        or 'channel-pressure' in trigger_controls
     )
     has_key_pressure_modulation = any(
         isinstance(b, processing.ControlBinding) and b.control == 'key-pressure'
@@ -2654,13 +2662,18 @@ def _slot(
                 routes.extend(definition.routes)
                 bindings.extend(control_bindings)
             routes.append(carrier)
-    if bend := _pitch_bend(
-        values,
-        declarations,
-        midi_available,
-        control_trigger is not None,
-        pitch_bend_response,
-        unimplemented,
+    wheel_triggered = control_trigger is not None and any(
+        r.control == 'pitch-bend' for r in control_trigger.ranges
+    )
+    if not wheel_triggered and (
+        bend := _pitch_bend(
+            values,
+            declarations,
+            midi_available,
+            control_trigger is not None,
+            pitch_bend_response,
+            unimplemented,
+        )
     ):
         route, smoothing = bend
         sources.append(
@@ -4229,7 +4242,14 @@ def _control_trigger(
             declarations.append(opcode)
     control_only = values.get('key') == '-1'
     reason = None
-    if CHANNEL_PRESSURE_CC in ranges and not sfizz_changes:
+    if PITCH_BEND_CC in ranges and (
+        _number(values.get('bend_up', '200'), 'bend_up') != 0
+        or _number(values.get('bend_down', '-200'), 'bend_down') != 0
+        or 'bend_step' in values
+        or 'bend_smooth' in values
+    ):
+        reason = 'SFZ pitch-wheel triggers require disabled pitch bending'
+    elif CHANNEL_PRESSURE_CC in ranges and not sfizz_changes:
         reason = 'SFZ channel pressure triggers require the sfizz_changes profile'
     elif len(ranges) != 1 and not sfizz_changes:
         reason = 'Multiple SFZ triggering controllers require the sfizz_changes profile'
@@ -4309,17 +4329,20 @@ def _control_trigger(
         for opcode in declarations:
             _add_unimplemented(unimplemented, opcode, reason)
         return None
+    mapped_controls = {
+        64: 'sustain',
+        PITCH_BEND_CC: 'pitch-bend',
+        CHANNEL_PRESSURE_CC: 'channel-pressure',
+    }
     primary, *additional = (
         selection.ControlCondition(
-            control=(
-                'channel-pressure'
-                if n == CHANNEL_PRESSURE_CC
-                else 'sustain'
-                if n == 64
-                else f'cc-{n}'
-            ),
+            control=mapped_controls.get(n, f'cc-{n}'),
             minimum_value=r.get('lo', 0) / 127,
-            maximum_value=r.get('hi', 127) / 127,
+            maximum_value=(
+                pitch_wheel_trigger_maximum(r.get('hi', 127))
+                if n == PITCH_BEND_CC
+                else r.get('hi', 127) / 127
+            ),
         )
         for n, r in ranges.items()
     )

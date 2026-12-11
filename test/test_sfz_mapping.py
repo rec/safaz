@@ -1183,6 +1183,24 @@ def test_unqualified_mixed_controller_processing_keeps_a_located_diagnostic(
     assert any(i.location.opcode == 'on_locc21' for i in compiled.unimplemented)
 
 
+def test_pitch_wheel_trigger_requires_explicit_zero_bend() -> None:
+    result = _compile(
+        '<region> sample=sample.wav key=-1 pitch_keytrack=0 '
+        'loop_mode=one_shot amp_veltrack=0 on_locc128=64',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+        controller_trigger_response='sfizz_changes',
+    )
+    assert result.instrument is None
+    assert any(
+        i.location.opcode == 'on_locc128' and 'disabled pitch bending' in i.reason
+        for i in result.unimplemented
+    )
+
+
 def test_sfizz_channel_pressure_trigger_uses_the_midi_pressure_binding() -> None:
     contents = (
         '<region> sample=sample.wav key=-1 pitch_keytrack=0 '

@@ -9,6 +9,7 @@ from enum import StrEnum, auto
 from typing import Literal
 
 LfoControlInput = int | Literal['chanaft', 'polyaft']
+PITCH_BEND_CC = 128
 CHANNEL_PRESSURE_CC = 129
 POLYPHONIC_PRESSURE_CC = 130
 PEDAL_RESERVED_CCS = frozenset({7, 10, 11})
@@ -519,7 +520,8 @@ def support_table() -> str:
         'profile accepts several triggering CCs, omitted endpoints, and '
         'changed values only. It also supports mixed note and controller '
         'one-shots and region-local sequence positions shared by mapped notes '
-        'and in-range CC messages or channel pressure (129). Export preserves '
+        'and in-range CC messages, channel pressure (129), or pitch wheel '
+        '(128) with pitch bending disabled. Export preserves '
         'exact 7-bit ranges under '
         'the matching profile.',
         '',

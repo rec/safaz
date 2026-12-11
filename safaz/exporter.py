@@ -98,6 +98,7 @@ from .modulators import (
     numbered_signal_minimum,
     numbered_source_extent,
     numbered_spatial_route,
+    pitch_wheel_trigger_maximum,
     ratio_parameter,
     route_depth_control,
     route_depth_range_scale,
@@ -118,6 +119,7 @@ from .registry import (
     FLEX_DEPTH_CC,
     FLEX_ENVELOPE,
     PEDAL_RESERVED_CCS,
+    PITCH_BEND_CC,
     POLYPHONIC_PRESSURE_CC,
     PRESSURE_CCS,
     LfoControlInput,
@@ -760,6 +762,7 @@ def _region(
         controllers,
         path,
         issues,
+        bend_control=bend_control,
         pressure_control=pressure_control,
         sfizz_changes=controller_trigger_response == 'sfizz_changes',
     )
@@ -1709,7 +1712,13 @@ def _controller_range(
     condition: selection.ControlCondition, controllers: dict[str, int]
 ) -> tuple[int, int, int] | None:
     number = controllers.get(condition.control)
-    bounds = _condition_range(condition.minimum_value, condition.maximum_value)
+    maximum = condition.maximum_value
+    if number == PITCH_BEND_CC:
+        high = math.floor(maximum * 127)
+        if maximum != pitch_wheel_trigger_maximum(high):
+            return None
+        maximum = high / 127
+    bounds = _condition_range(condition.minimum_value, maximum)
     return (number, *bounds) if number is not None and bounds is not None else None
 
 
@@ -1732,6 +1741,7 @@ def _control_trigger_export(
     path: str,
     issues: list[UnimplementedFeature],
     *,
+    bend_control: str | None,
     pressure_control: str | None,
     sfizz_changes: bool,
 ) -> list[Opcode]:
@@ -1740,6 +1750,8 @@ def _control_trigger_export(
         return []
     if sfizz_changes and pressure_control is not None:
         controllers = controllers | {pressure_control: CHANNEL_PRESSURE_CC}
+    if sfizz_changes and bend_control is not None:
+        controllers = controllers | {bend_control: PITCH_BEND_CC}
     bounds = [
         b
         for r in trigger.ranges
@@ -1809,6 +1821,10 @@ def _control_trigger_export(
         )
     if control_only or not slot.mapping.pitch_tracking:
         opcodes.append(Opcode(name='pitch_keycenter', value=str(key)))
+    if any(n == PITCH_BEND_CC for n, _, _ in bounds):
+        opcodes.extend(
+            [Opcode(name='bend_up', value='0'), Opcode(name='bend_down', value='0')]
+        )
     for number, low, high in bounds:
         opcodes.extend(
             [

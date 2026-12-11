@@ -128,6 +128,8 @@ messages. The note gets its own velocity gain and the controller start uses
 unity gain. Controller-enabled regions can share a sequence position between
 mapped notes, in-range CC messages, and MIDI channel pressure (controller
 129), including repeats that do not produce sound.
+The same profile supports pitch-wheel starts for nonnegative wheel values
+(controller 128) with pitch bending explicitly disabled.
 Static two-pole lowpass, highpass, bandpass, and notch filter responses now
 import with the explicit `sfizz_rbj` response choice, including a second
 filter in series and inherited defaults. The default diagnoses active filters

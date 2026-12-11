@@ -1050,10 +1050,13 @@ without a terminal hold remain open.
   start frames and relative levels in both enge offline engines and native
   live playback. Extended CC 129 binds MIDI channel pressure. It can share
   the region sequence with ordinary CCs. The pinned fixture verifies range
-  boundaries, repeated pressure, and identical re-export audio. Other
-  extended CCs, non-one-shot mixed regions, custom velocity processing,
-  keyswitches, random conditions, and crossfades on controller-enabled
-  slots remain open.
+  boundaries, repeated pressure, and identical re-export audio. Extended
+  CC 128 binds the nonnegative portion of the MIDI pitch wheel with pitch
+  bending disabled. The pinned fixture and three playback paths agree on
+  the two range boundaries and repeated values. Other extended CCs,
+  active pitch bending in a pitch-wheel-triggered region, non-one-shot
+  mixed regions, custom velocity processing, keyswitches, random
+  conditions, and crossfades on controller-enabled slots remain open.
   Timed chokes use the existing exponential release when the choke and
   note-release times match. The explicit portable fade covers other
   positive durations with a linear gain ramp. uFor now defines a retirement

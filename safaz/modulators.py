@@ -1649,6 +1649,11 @@ def export_callback_cc_curve(
     return export_controller_curve(curves, levels)
 
 
+def pitch_wheel_trigger_maximum(high: int) -> float:
+    """Return the last wheel position before sfizz's next 7-bit CC value."""
+    return min(8191, ((high + 1) * 8191 - 1) // 127) / 8191
+
+
 def stepped_bend_points(up: float, down: float, step: float) -> list[modulation.Point]:
     grid = Fraction(repr(step))
     return [
