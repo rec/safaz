@@ -2200,7 +2200,7 @@ def _slot(
         hold_sample_end
         and sample_slice is not None
         and flex_amplitude is None
-        and control_trigger is None
+        and (control_trigger is None or controller_trigger_response == 'sfizz_changes')
         and values.get('trigger') in (None, 'attack')
         and can_hold_sample_end(slot_playback.mode, slot_playback, sample_slice)
     ):

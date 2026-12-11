@@ -1131,8 +1131,12 @@ def _region(
         FAST_RELEASE_TIME_CONSTANT
         if hold_sample_end
         and sample_slice is not None
-        and slot.trigger == enums.TriggerKind.start
-        and slot.control_trigger is None
+        and (
+            slot.trigger == enums.TriggerKind.start
+            and slot.control_trigger is None
+            or controller_trigger_response == 'sfizz_changes'
+            and slot.control_trigger is not None
+        )
         and (slot.playback.direction or document.body.settings.playback.direction)
         != enums.Direction.mirror
         and any(o.name == 'ampeg_release' for o in envelopes)

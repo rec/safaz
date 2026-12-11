@@ -913,6 +913,71 @@ def test_pinned_mixed_region_releases_only_the_note_started_voice(
         )
 
 
+@pytest.mark.parametrize(
+    ('direction', 'reverse_coordinates'),
+    [('forward', 'source_frames'), ('reverse', 'sfizz_stream')],
+)
+@pytest.mark.parametrize(
+    ('mapping', 'plays', 'expected'),
+    [
+        pytest.param('key=69', 1, [512, 4096], id='mixed'),
+        pytest.param('key=69', 2, [512, 4096], id='mixed-repeats'),
+        pytest.param('key=-1 pitch_keytrack=0', 1, [4096], id='controller-only'),
+    ],
+)
+def test_pinned_controller_enabled_one_shots_hold_the_terminal_frame(
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+    direction: str,
+    reverse_coordinates: Literal['source_frames', 'sfizz_stream'],
+    mapping: str,
+    plays: int,
+    expected: list[int],
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Sample-end qualification requires the pinned sfizz probe')
+    folder = reference_paths[3] / f'controller-terminal-hold-{request.node.callspec.id}'
+    folder.mkdir()
+    rate = harness.RATE
+    source = np.full(rate, 0.125)
+    source[383] = 0.09375
+    soundfile.write(
+        folder / 'sample.wav',
+        source if direction == 'forward' else source[::-1],
+        rate,
+        subtype='PCM_16',
+    )
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        f'<region> sample=sample.wav {mapping} loop_mode=one_shot end=383 '
+        f'direction={direction} count={plays} pan=-100 amp_veltrack=0 on_locc20=64\n'
+    )
+    events = folder / 'events.txt'
+    events.write_text('512 n 69 127\n4096 c 20 80\n')
+    audio = _probe(sfz, events, probe, 256)
+    starts = np.flatnonzero(np.diff(audio[:, 0], prepend=0) > 8 * harness.PCM_ERROR)
+    np.testing.assert_array_equal(starts, expected)
+    renders = _assert_controller_translation(
+        sfz,
+        events,
+        probe,
+        audio,
+        starts,
+        reverse_coordinates=reverse_coordinates,
+        sample_count_response='sfizz_repeat',
+        sample_end_response='portable_hold',
+    )
+    tail_frame = 432 + (plays - 1) * 382
+    for played in [audio, *renders]:
+        level, tail, later = (
+            played[starts + i, 0] for i in (64, tail_frame, tail_frame + 32)
+        )
+        np.testing.assert_allclose(tail / level, 0.75 * np.exp(-50 / 32), atol=0.01)
+        np.testing.assert_allclose(later / tail, np.exp(-1), rtol=0, atol=0.005)
+
+
 def test_controller_random_gate_counts_only_messages_that_pass_the_draw(
     reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
 ) -> None:
@@ -970,6 +1035,9 @@ def _assert_controller_translation(
     sample_count_response: Literal[
         'portable_one_shot', 'sfizz_repeat'
     ] = 'portable_one_shot',
+    sample_end_response: Literal[
+        'source_exhaustion', 'portable_hold'
+    ] = 'source_exhaustion',
     portable_starts: np.ndarray | None = None,
 ) -> list[np.ndarray]:
     variation_response = (
@@ -980,6 +1048,7 @@ def _assert_controller_translation(
         controller_trigger_response='sfizz_changes',
         reverse_coordinates=reverse_coordinates,
         sample_count_response=sample_count_response,
+        sample_end_response=sample_end_response,
         pitch_bend_response=pitch_bend_response,
         cc_crossfade_response=cc_crossfade_response,
         variation_response=variation_response,
@@ -998,6 +1067,7 @@ def _assert_controller_translation(
         controller_trigger_response='sfizz_changes',
         reverse_coordinates=reverse_coordinates,
         sample_count_response=sample_count_response,
+        sample_end_response=sample_end_response,
         cc_crossfade_response=cc_crossfade_response,
         variation_response=variation_response,
     )

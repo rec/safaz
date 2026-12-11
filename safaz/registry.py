@@ -603,6 +603,7 @@ def support_table() -> str:
         '',
         '`sample_end_response="portable_hold"` round-trips a held final frame '
         'and fast release for eligible conventional one-shots, finite repeats, '
+        'controller starts under `sfizz_changes`, '
         'and controller-adjusted loop exits.',
         '',
         '`sample_window_response="portable_onset"` imports and exports '

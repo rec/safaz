@@ -486,6 +486,9 @@ without a terminal hold remain open.
   frame and applies the captured amplitude release in NumPy, native offline
   and native live playback. Forward and reverse reference fixtures cover
   both source rates, explicit end and physical EOF, and snapshot replay.
+  The same profile holds the final frame on controller-only and mixed
+  one-shots. Pinned 48 kHz fixtures cover both directions and the last
+  pass of mixed whole-sample repetitions, including native live playback.
   Note-off ordering around the final hold in non-one-shot regions remains open.
 - **Finite repetitions.** At 48 kHz with no transposition, positive `count`
   agrees with pinned sfizz on the number of whole-sample plays. Forward
