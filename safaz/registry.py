@@ -532,6 +532,8 @@ def support_table() -> str:
         'mixed-start velocity curves shape note gain independently of controller gain. '
         'Either type of controller-enabled region can use sticky and held switches '
         'in one latch and a shared consumed range, and can test the previous note-on. '
+        '`sw_lolast` and `sw_hilast` select an inclusive sticky interval. '
+        'Combined edge latches require a single sticky key. '
         'Unassigned keys in sticky ranges preserve the selected articulation. '
         'Live CC fades use '
         '`cc_crossfade_response="sfizz_endpoints"`. Key and velocity fades '
@@ -785,11 +787,13 @@ PARSABLE_OPCODES = {
     'sustain_sw',
     'sw_default',
     'sw_hikey',
+    'sw_hilast',
     'sw_last',
     'sw_down',
     'sw_up',
     'sw_previous',
     'sw_lokey',
+    'sw_lolast',
     'seq_length',
     'seq_position',
     'transpose',

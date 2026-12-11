@@ -985,13 +985,29 @@ def _controller_defaults(
     return defaults
 
 
+def _sticky_keys(opcodes: list[ParsedOpcode]) -> tuple[range, list[ParsedOpcode]]:
+    bounds = [o for o in opcodes if o.opcode in ('sw_lolast', 'sw_hilast')]
+    if bounds:
+        low = high = _key(bounds[0].value, bounds[0].opcode)
+        for opcode in bounds:
+            if opcode.opcode == 'sw_lolast':
+                low = _key(opcode.value, opcode.opcode)
+            else:
+                high = _key(opcode.value, opcode.opcode)
+        return range(low, high + 1), bounds
+    for opcode in reversed(opcodes):
+        if opcode.opcode == 'sw_last':
+            key = _key(opcode.value, opcode.opcode)
+            return range(key, key + 1), [opcode]
+    return range(0), []
+
+
 def _keyswitches(
     regions: list[ParsedRegion],
     unimplemented: list[UnimplementedFeature],
     *,
     sfizz_changes: bool,
 ) -> selection.Articulations | None:
-    keys: set[int] = set()
     sticky_keys: set[int] = set()
     ranges: set[tuple[int, int]] = set()
     defaults: set[int] = set()
@@ -1005,15 +1021,12 @@ def _keyswitches(
             defaults.add(_key(values['sw_default'], 'sw_default'))
             opcode = declarations['sw_default']
             default_declarations[(opcode.line, opcode.column)] = opcode
-        names = [n for n in ('sw_last', 'sw_down', 'sw_up') if n in values]
-        if not names:
+        selected_keys, selected_opcodes = _sticky_keys(region.opcodes)
+        held = [declarations[n] for n in ('sw_down', 'sw_up') if n in declarations]
+        if not selected_opcodes and not held:
             continue
-        for name in names:
-            key = _key(values[name], name)
-            keys.add(key)
-            if name == 'sw_last':
-                sticky_keys.add(key)
-            opcode = declarations[name]
+        sticky_keys.update(selected_keys)
+        for opcode in [*selected_opcodes, *held]:
             switches[(opcode.line, opcode.column)] = opcode
         if 'sw_lokey' not in values or 'sw_hikey' not in values:
             missing_range = True
@@ -1024,7 +1037,7 @@ def _keyswitches(
                 _key(values['sw_hikey'], 'sw_hikey'),
             )
         )
-    if not keys:
+    if not switches:
         return None
     if defaults and not sticky_keys:
         for opcode in default_declarations.values():
@@ -1052,7 +1065,7 @@ def _keyswitches(
         raise ValueError('SFZ keyswitch keys and default must lie within the range')
     for opcode in switches.values():
         if (
-            opcode.opcode != 'sw_last'
+            opcode.opcode in ('sw_down', 'sw_up')
             and not low <= _key(opcode.value, opcode.opcode) <= high
         ):
             _add_unimplemented(
@@ -1709,25 +1722,36 @@ def _slot(
             _add_unimplemented(
                 unimplemented, release_dead, 'SFZ rt_dead expects on or off'
             )
-    held_switch_count = len({'sw_down', 'sw_up', 'sw_last'} & values.keys())
+    sticky_keys, sticky_opcodes = _sticky_keys(region.opcodes)
+    if sticky_opcodes and not sticky_keys:
+        _add_unimplemented(
+            unimplemented,
+            sticky_opcodes[-1],
+            'SFZ sticky keyswitch bounds are reversed',
+        )
+        return None
+    switch_count = len({'sw_down', 'sw_up'} & values.keys()) + bool(sticky_keys)
     combined_latch = (
         (control_trigger is not None or release_history)
-        and held_switch_count > 1
+        and switch_count > 1
         and articulations is not None
     )
-    sticky = (
-        f'sfz-switch-{_key(values["sw_last"], "sw_last")}'
-        if 'sw_last' in values
-        else None
-    )
+    sticky = [f'sfz-switch-{k}' for k in sticky_keys]
     if combined_latch and articulations is not None:
-        if sticky is not None and any(
+        if len(sticky) > 1:
+            _add_unimplemented(
+                unimplemented,
+                sticky_opcodes[-1],
+                'Combined SFZ switches require a single sticky key',
+            )
+            return None
+        if sticky and any(
             k.articulation is None and not k.preserve_selection
             for k in articulations.keys
         ):
             _add_unimplemented(
                 unimplemented,
-                declarations['sw_last'],
+                sticky_opcodes[-1],
                 'Combined switches on a sparse range require '
                 'controller_trigger_response="sfizz_changes"',
             )
@@ -1740,13 +1764,13 @@ def _slot(
             press[down] = True
         edges = sorted(press.items())
         kwargs['key_latch'] = selection.KeyLatch(
-            initially_enabled=sticky is not None and sticky == articulations.default,
-            articulation=sticky,
+            initially_enabled=articulations.default in sticky,
+            articulation=sticky[0] if sticky else None,
             press=[selection.KeyLatchEdge(key=k, enabled=v) for k, v in edges],
             release=[selection.KeyLatchEdge(key=k, enabled=not v) for k, v in edges],
         )
-    elif articulations is not None and sticky is not None:
-        kwargs['articulations'] = [sticky]
+    elif articulations is not None and sticky:
+        kwargs['articulations'] = sticky
     key_conditions = []
     for name in ('sw_down', 'sw_up', 'sw_previous'):
         if name not in values:
@@ -4333,7 +4357,7 @@ def _control_trigger(
             )
             declarations.append(opcode)
     control_only = values.get('key') == '-1'
-    switches = {'sw_last', 'sw_down', 'sw_up'} & values.keys()
+    switches = {'sw_last', 'sw_lolast', 'sw_hilast', 'sw_down', 'sw_up'} & values.keys()
     reason = None
     if (
         PITCH_BEND_CC in ranges

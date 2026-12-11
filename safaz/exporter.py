@@ -518,9 +518,19 @@ def write(
             if polyphony_overflow == 'oldest_release':
                 opcodes.append(Opcode(name='off_mode', value='normal'))
         opcodes.extend(note_pool_opcodes.get(slot.name, []))
-        emitted_switches.update(int(o.value) for o in conditions if o.name == 'sw_last')
+        sticky_bounds = {
+            o.name: int(o.value)
+            for o in conditions
+            if o.name in ('sw_last', 'sw_lolast', 'sw_hilast')
+        }
+        if 'sw_last' in sticky_bounds:
+            emitted_switches.add(sticky_bounds['sw_last'])
+        elif sticky_bounds:
+            emitted_switches.update(
+                range(sticky_bounds['sw_lolast'], sticky_bounds['sw_hilast'] + 1)
+            )
         has_switch_condition |= any(
-            o.name in ('sw_last', 'sw_down', 'sw_up') for o in conditions
+            o.name in ('sw_last', 'sw_lolast', 'sw_down', 'sw_up') for o in conditions
         )
         opcodes.extend(conditions)
         opcodes.extend(fades)
@@ -1841,7 +1851,8 @@ def _control_trigger_export(
         or (slot.articulations or slot.key_conditions)
         and (
             not sfizz_changes
-            or len(slot.articulations) + len(slot.key_conditions) != 1
+            or len(slot.key_conditions) > 1
+            or bool(slot.articulations) == bool(slot.key_conditions)
             or slot.articulations
             and (
                 articulations is None
@@ -1991,20 +2002,26 @@ def _keyswitch_opcodes(
                 'SFZ needs combined key switch edges in a shared consumed range',
             )
     if slot.articulations:
-        if (
-            switches is not None
-            and len(slot.articulations) == 1
-            and slot.articulations[0] in switches
-        ):
-            result.append(
-                Opcode(name='sw_last', value=str(switches[slot.articulations[0]]))
+        keys = (
+            sorted(switches[a] for a in slot.articulations)
+            if switches is not None and all(a in switches for a in slot.articulations)
+            else []
+        )
+        if len(keys) == 1:
+            result.append(Opcode(name='sw_last', value=str(keys[0])))
+        elif keys and keys == list(range(keys[0], keys[-1] + 1)):
+            result.extend(
+                [
+                    Opcode(name='sw_lolast', value=str(keys[0])),
+                    Opcode(name='sw_hilast', value=str(keys[-1])),
+                ]
             )
         else:
             _issue(
                 issues,
                 f'{path}.articulations',
                 slot.articulations,
-                'SFZ requires one sticky keyswitch per region',
+                'SFZ requires one continuous sticky keyswitch range per region',
             )
     if slot.key_conditions:
         keys = (

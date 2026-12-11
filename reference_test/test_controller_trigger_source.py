@@ -707,6 +707,58 @@ def test_pinned_controller_starts_obey_keyswitch_gates(
 
 
 @pytest.mark.parametrize(
+    ('authored', 'expected'),
+    [
+        pytest.param(
+            'sw_lolast=24 sw_hilast=25 sw_last=26',
+            [256, 2560, 3840, 5632, 7168],
+            id='range-wins-over-last',
+        ),
+        pytest.param('sw_lolast=24', [256, 5632, 7168], id='only-lower-bound'),
+        pytest.param('sw_hilast=24', [256, 5632, 7168], id='only-upper-bound'),
+    ],
+)
+def test_pinned_sticky_key_ranges_gate_note_and_controller_starts(
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+    authored: str,
+    expected: list[int],
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Sticky ranges require the pinned sfizz probe')
+    folder = reference_paths[3] / f'controller-sticky-range-{request.node.callspec.id}'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<global> sample=sample.wav sw_lokey=24 sw_hikey=27 sw_default=24 '
+        'end=383 loop_mode=one_shot pan=-100 amp_veltrack=0\n'
+        f'<region> key=69 on_locc20=64 {authored}\n'
+        '<region> key=74 sw_last=26\n'
+    )
+    events = folder / 'events.txt'
+    events.write_text(
+        '256 c 20 72\n'
+        '1024 n 26 127\n'
+        '1536 c 20 80\n'
+        '2048 n 25 127\n'
+        '2560 c 20 88\n'
+        '3328 n 27 127\n'
+        '3840 c 20 96\n'
+        '5120 n 24 127\n'
+        '5632 c 20 104\n'
+        '7168 n 69 127\n'
+    )
+    audio = _probe(sfz, events, probe, 256)
+    starts = np.flatnonzero(np.diff(audio[:, 0], prepend=0) > 8 * harness.PCM_ERROR)
+    np.testing.assert_array_equal(starts, expected)
+    _assert_controller_translation(sfz, events, probe, audio, starts)
+
+
+@pytest.mark.parametrize(
     ('switches', 'sparse', 'expected'),
     [
         pytest.param(

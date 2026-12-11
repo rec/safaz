@@ -1539,7 +1539,11 @@ assignment preserves the current articulation. Press and release edges on
 that key still update a held switch. A controller start can also test
 `sw_previous`. It reads the
 latest note-on in the part, even if the note did not start a voice, and
-note-off does not clear the history. A mixed region can have
+note-off does not clear the history. `sw_lolast` and `sw_hilast` select
+every sticky key in an inclusive interval and take precedence over `sw_last`.
+A single endpoint initializes both bounds. Use the same shared switch range
+for every region. Controller and release regions that combine sticky and
+held switches require a single sticky key. A mixed region can have
 key and velocity fade bounds outside its note mapping. Key fades default
 omitted incoming bounds to 0 and outgoing bounds to 127. An incoming key
 step starts at its lower bound and exports as a one-key interval. A reversed

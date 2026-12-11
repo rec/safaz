@@ -1078,6 +1078,10 @@ without a terminal hold remain open.
   take precedence when a key doubles as a held-up switch. A previous-note gate
   also round-trips for controller starts. The pinned fixture verifies that
   an unmatched note-on updates the gate and a later note replaces it.
+  Sticky intervals use inclusive `sw_lolast` and `sw_hilast` bounds.
+  Pinned fixtures cover either endpoint alone, precedence over `sw_last`,
+  and selection of note and controller starts. Combining a multi-key
+  sticky interval with held edges still needs a portable latch contract.
   The `sfizz_endpoints` CC crossfade profile now also covers controller-enabled
   slots. The pinned fixture and enge verify that an already playing
   controller voice reaches the same held gain as a later start.
