@@ -4940,17 +4940,22 @@ def _crossfades(
             low, high = values.get(low_opcode), values.get(high_opcode)
             if low is None and high is None:
                 continue
+            authored_opcode = high_opcode if low is None else low_opcode
             if low is None or high is None:
-                if mixed_mapping is not None:
+                if mixed_mapping is None:
+                    raise ValueError(
+                        f'{low_opcode} and {high_opcode} are required together'
+                    )
+                if source == enums.CrossfadeInput.velocity:
                     _add_unimplemented(
                         unimplemented,
-                        declarations[high_opcode if low is None else low_opcode],
-                        'Mixed SFZ note fades require both explicit endpoints',
+                        declarations[authored_opcode],
+                        'Mixed SFZ velocity fades require both explicit endpoints',
                     )
                     return None
-                raise ValueError(
-                    f'{low_opcode} and {high_opcode} are required together'
-                )
+                default = '0' if direction == enums.FadeDirection.fade_in else '127'
+                low = default if low is None else low
+                high = default if high is None else high
             start = (
                 _key(low, low_opcode)
                 if source == enums.CrossfadeInput.key
@@ -4970,10 +4975,18 @@ def _crossfades(
                         mixed_mapping.maximum_velocity,
                     )
                 )
+                if source == enums.CrossfadeInput.key:
+                    if start == end and direction == enums.FadeDirection.fade_out:
+                        continue
+                    if start >= end and direction == enums.FadeDirection.fade_in:
+                        if start <= minimum:
+                            continue
+                        # The last silent key and first audible key are adjacent.
+                        start, end = start - 1, start
                 if not minimum <= start < end <= maximum:
                     _add_unimplemented(
                         unimplemented,
-                        declarations[low_opcode],
+                        declarations[authored_opcode],
                         'Mixed note fades need increasing bounds within the mapping',
                     )
                     return None

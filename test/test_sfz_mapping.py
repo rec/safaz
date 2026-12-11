@@ -1265,8 +1265,8 @@ def test_mixed_starts_preserve_nonunity_full_note_velocity_gain() -> None:
 @pytest.mark.parametrize(
     ('fade', 'opcode'),
     [
-        ('xfin_lokey=64', 'xfin_lokey'),
-        ('xfout_lovel=64 xfout_hivel=64', 'xfout_lovel'),
+        ('xfin_hikey=64', 'xfin_hikey'),
+        ('xfin_lovel=64 xfin_hivel=64', 'xfin_lovel'),
     ],
 )
 def test_unqualified_mixed_note_fades_report_the_authored_bound(

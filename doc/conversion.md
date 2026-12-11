@@ -1530,9 +1530,12 @@ keys. A controller start can also test `sw_previous`. It reads the
 latest note-on in the part, even if the note did not start a voice, and
 note-off does not clear the history. Combined sticky and held switches
 remain diagnosed on controller-enabled regions. A mixed region can have
-paired key and velocity fade bounds inside its note mapping. The linear
-`gain` curve or the default square-root `power` curve applies only at
-note onset. The `sfizz_endpoints` CC crossfade profile
+key and velocity fade bounds inside its note mapping. Key fades default
+omitted incoming bounds to 0 and outgoing bounds to 127. An incoming key
+step starts at its lower bound and exports as a one-key interval. A
+degenerate outgoing key fade has unity gain. Velocity fades require both
+bounds. The linear `gain` curve or the default square-root `power` curve
+applies only at note onset. The `sfizz_endpoints` CC crossfade profile
 applies the same live gain to note and controller starts. The fade changes
 gain while the voice sounds and does not change trigger eligibility.
 Triggers above extended CC 130 have no MIDI binding. Pinned sfizz does
