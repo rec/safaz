@@ -1561,6 +1561,10 @@ def _slot(
             last_pitch_keycenter = position
             pitch_keycenter = _key(value, opcode)
 
+    authored_loop_mode = values.get('loop_mode')
+    playback_mode = (
+        'one_shot' if last_playback_mode_opcode == 'count' else authored_loop_mode
+    )
     control_only = has_control_trigger and values.get('key') == '-1'
     velocity_modulation = _velocity_modulation(values)
     control_trigger = None
@@ -1571,6 +1575,11 @@ def _slot(
             pitch_keycenter,
             articulations,
             unimplemented,
+            playback_mode=(
+                playback_mode
+                if controller_trigger_response == 'sfizz_changes'
+                else authored_loop_mode
+            ),
             sfizz_changes=controller_trigger_response == 'sfizz_changes',
             allow_wheel_bend=pitch_bend_response != 'diagnose',
             allow_cc_fades=cc_crossfade_response == 'sfizz_endpoints',
@@ -1937,7 +1946,8 @@ def _slot(
             metadata,
             unimplemented,
             sfizz_reverse_coordinates,
-            last_playback_mode_opcode,
+            playback_mode,
+            sample_count_response != 'portable_one_shot',
             sample_count_response == 'sfizz_repeat',
         )
         start_frame = result.pop('start_frame', 0)
@@ -3505,7 +3515,8 @@ def _playback(
     metadata: AudioMetadata,
     unimplemented: list[UnimplementedFeature],
     sfizz_reverse_coordinates: bool,
-    sfizz_mode_opcode: str | None,
+    mode: str | None,
+    sfizz_count_order: bool,
     sfizz_repeat: bool,
 ) -> dict[str, object]:
     result: dict[str, object] = {}
@@ -3525,17 +3536,14 @@ def _playback(
             else enums.Direction.backward
         )
 
-    mode = values.get('loop_mode')
     if 'count' in values:
         count = _integer(
             values['count'],
             'count',
             minimum=0,
-            maximum=2**32 if sfizz_mode_opcode is None else 2**32 - 1,
+            maximum=2**32 - 1 if sfizz_count_order else 2**32,
         )
-        if sfizz_mode_opcode is not None:
-            if sfizz_mode_opcode == 'count':
-                mode = 'one_shot'
+        if sfizz_count_order:
             if count and (
                 mode == 'one_shot' or sfizz_repeat and count > 1 and mode == 'no_loop'
             ):
@@ -3654,9 +3662,7 @@ def _playback(
                 else None
             ),
         )
-    elif 'loop_count' in values and not (
-        sfizz_mode_opcode is not None and 'count' in values
-    ):
+    elif 'loop_count' in values and not (sfizz_count_order and 'count' in values):
         _add_unimplemented(
             unimplemented,
             declarations['loop_count'],
@@ -4334,6 +4340,7 @@ def _control_trigger(
     articulations: selection.Articulations | None,
     unimplemented: list[UnimplementedFeature],
     *,
+    playback_mode: str | None,
     sfizz_changes: bool,
     allow_wheel_bend: bool,
     allow_cc_fades: bool,
@@ -4383,9 +4390,9 @@ def _control_trigger(
         reason = (
             'SFZ controller trigger requires explicit key=-1 to disable note selection'
         )
-    elif values.get('loop_mode') != 'one_shot' and not (
+    elif playback_mode != 'one_shot' and not (
         sfizz_changes
-        and values.get('loop_mode') in ('no_loop', 'loop_continuous', 'loop_sustain')
+        and playback_mode in ('no_loop', 'loop_continuous', 'loop_sustain')
     ):
         reason = (
             'SFZ controller trigger requires explicit one-shot playback '

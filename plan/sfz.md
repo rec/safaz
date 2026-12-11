@@ -497,7 +497,11 @@ without a terminal hold remain open.
   whole-sample repeat period differs. For the tested explicit bounds, sfizz advances
   by `end - offset - 1` source frames per repeat. `sfizz_repeat` maps that
   restart span for fixed bounds, honors `count` and `loop_mode` order, and
-  keeps repeats through the ordinary release of a later `no_loop`. Both
+  keeps repeats through the ordinary release of a later `no_loop`.
+  With `sfizz_changes`, a trailing `count` also selects one-shot playback
+  on controller-enabled regions, including when `loop_mode` is omitted.
+  Pinned sfizz and all three enge paths verify this with mixed note and
+  controller starts in both directions. Both
   enge offline backends and pinned sfizz qualify in-stream interpolation before
   the seam, fractional overshoot, and the separate final hold in both traversal
   directions. The comparison aligns the source clock after sfizz's held render

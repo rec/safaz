@@ -970,11 +970,20 @@ def test_pinned_mixed_region_releases_only_the_note_started_voice(
     [('forward', 'source_frames'), ('reverse', 'sfizz_stream')],
 )
 @pytest.mark.parametrize(
-    ('mapping', 'plays', 'expected'),
+    ('mapping', 'playback', 'plays', 'expected'),
     [
-        pytest.param('key=69', 1, [512, 4096], id='mixed'),
-        pytest.param('key=69', 2, [512, 4096], id='mixed-repeats'),
-        pytest.param('key=-1 pitch_keytrack=0', 1, [4096], id='controller-only'),
+        pytest.param('key=69', 'loop_mode=one_shot', 1, [512, 4096], id='mixed'),
+        pytest.param(
+            'key=69', 'loop_mode=one_shot count=2', 2, [512, 4096], id='mixed-repeats'
+        ),
+        pytest.param('key=69', 'count=2', 2, [512, 4096], id='mixed-count-only'),
+        pytest.param(
+            'key=-1 pitch_keytrack=0',
+            'loop_mode=one_shot',
+            1,
+            [4096],
+            id='controller-only',
+        ),
     ],
 )
 def test_pinned_controller_enabled_one_shots_hold_the_terminal_frame(
@@ -983,6 +992,7 @@ def test_pinned_controller_enabled_one_shots_hold_the_terminal_frame(
     direction: str,
     reverse_coordinates: Literal['source_frames', 'sfizz_stream'],
     mapping: str,
+    playback: str,
     plays: int,
     expected: list[int],
 ) -> None:
@@ -1003,8 +1013,8 @@ def test_pinned_controller_enabled_one_shots_hold_the_terminal_frame(
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
         '<control> set_cc7=127\n'
-        f'<region> sample=sample.wav {mapping} loop_mode=one_shot end=383 '
-        f'direction={direction} count={plays} pan=-100 amp_veltrack=0 on_locc20=64\n'
+        f'<region> sample=sample.wav {mapping} {playback} end=383 '
+        f'direction={direction} pan=-100 amp_veltrack=0 on_locc20=64\n'
     )
     events = folder / 'events.txt'
     events.write_text('512 n 69 127\n4096 c 20 80\n')
