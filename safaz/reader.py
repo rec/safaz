@@ -1,8 +1,8 @@
 """Read SFZ files and seal their local sample assets."""
 
-from contextlib import ExitStack
+from contextlib import AbstractContextManager, ExitStack
 from functools import cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import BinaryIO, Literal
 
 from reccy.runtime.asset_sets import (
@@ -47,6 +47,7 @@ def read(
     output_rate: int = 48_000,
     output_channels: list[str] | None = None,
     *,
+    library_root: Path | None = None,
     resolve_includes: bool = False,
     preprocessor_response: PreprocessorResponse = 'line',
     output_response: OutputResponse = 'diagnose',
@@ -113,11 +114,15 @@ def read(
     midi_binding: SfzMidiBindingRequest | None = None,
 ) -> SfzCompileResult:
     """Seal local assets and import with explicit stereo/48 kHz output defaults."""
-    root = path.parent.resolve()
+    patch_directory = path.parent.resolve()
+    root, entry = _library_entry(path, patch_directory, library_root)
+    sample_base = entry.parent if library_root is not None else None
 
     @cache
     def load(reference: str) -> str:
-        return _included_file(root, reference).read_text(encoding='utf-8-sig')
+        return _included_file(patch_directory, reference).read_text(
+            encoding='utf-8-sig'
+        )
 
     source = parse(
         path.read_text(encoding='utf-8-sig'),
@@ -125,14 +130,9 @@ def read(
         include_loader=load if resolve_includes else None,
         preprocessor_response=preprocessor_response,
     )
-    requests = {}
-    for reference in sample_paths(source):
-        sample = root.joinpath(reference).resolve()
-        if not sample.is_relative_to(root):
-            raise ValueError(
-                f'SFZ sample escapes the instrument directory: {reference}'
-            )
-        requests[reference] = open_sample(sample)
+    requests = _sample_requests(
+        root, sample_paths(source, sample_base=sample_base), library_root is not None
+    )
     try:
         with prepare_assets(requests) as prepared:
             assets = {n: inspect_audio(s, n) for n, s in prepared.streams.items()}
@@ -143,6 +143,7 @@ def read(
         name=path.stem,
         title=path.stem,
         assets=assets,
+        sample_base=sample_base,
         output_timebase=Timebase(name='output', rate=Rate(numerator=output_rate)),
         output_channels=output_channels
         if output_channels is not None
@@ -196,19 +197,24 @@ def package(
     path: Path,
     destination: Path,
     *,
+    library_root: Path | None = None,
     resolve_includes: bool = False,
     preprocessor_response: PreprocessorResponse = 'line',
 ) -> PackageManifest:
     """Publish a verified local SFZ and its samples without changing their bytes."""
+    patch_directory = path.parent.resolve()
+    root, entry = _library_entry(path, patch_directory, library_root)
+    sample_base = entry.parent if library_root is not None else None
     with ExitStack() as stack:
         document = stack.enter_context(open_sample(path))
         includes: dict[str, BinaryIO] = {}
-        root = path.parent.resolve()
 
         @cache
         def load(reference: str) -> str:
-            stream = stack.enter_context(open_sample(_included_file(root, reference)))
-            includes[reference] = stream
+            stream = stack.enter_context(
+                open_sample(_included_file(patch_directory, reference))
+            )
+            includes[str(entry.parent / reference)] = stream
             return stream.read().decode('utf-8-sig')
 
         source = parse(
@@ -217,33 +223,53 @@ def package(
             include_loader=load if resolve_includes else None,
             preprocessor_response=preprocessor_response,
         )
-        references = sample_paths(source)
-        if {path.name, *includes} & set(references):
+        references = sample_paths(source, sample_base=sample_base)
+        if {str(entry), *includes} & set(references):
             raise ValueError('SFZ source conflicts with a sample path')
-        requests = {}
-        for reference in references:
-            sample = root.joinpath(reference).resolve()
-            if not sample.is_relative_to(root):
-                raise ValueError(
-                    f'SFZ sample escapes the instrument directory: {reference}'
-                )
-            requests[reference] = open_sample(sample)
+        requests = _sample_requests(root, references, library_root is not None)
         with prepare_assets(requests) as prepared:
             for name, stream in prepared.streams.items():
                 inspect_audio(stream, name)
             manifest = PackageManifest(
                 files={
-                    path.name: stream_identity(document),
+                    str(entry): stream_identity(document),
                     **{n: stream_identity(s) for n, s in includes.items()},
                     **prepared.identities,
                 }
             )
             export_package(
                 destination,
-                {path.name: document, **includes, **prepared.streams},
+                {str(entry): document, **includes, **prepared.streams},
                 manifest,
             )
             return manifest
+
+
+def _library_entry(
+    path: Path, patch_directory: Path, library_root: Path | None
+) -> tuple[Path, PurePosixPath]:
+    if library_root is None:
+        return patch_directory, PurePosixPath(path.name)
+    root = library_root.resolve(strict=True)
+    if not patch_directory.is_relative_to(root) or not path.resolve().is_relative_to(
+        root
+    ):
+        raise ValueError('SFZ patch must be inside the library root')
+    entry = (patch_directory / path.name).relative_to(root)
+    return root, PurePosixPath(entry.as_posix())
+
+
+def _sample_requests(
+    root: Path, references: list[str], library_relative: bool
+) -> dict[str, AbstractContextManager[BinaryIO]]:
+    requests: dict[str, AbstractContextManager[BinaryIO]] = {}
+    for reference in references:
+        sample = root.joinpath(reference).resolve()
+        if not sample.is_relative_to(root):
+            boundary = 'library root' if library_relative else 'instrument directory'
+            raise ValueError(f'SFZ sample escapes the {boundary}: {reference}')
+        requests[reference] = open_sample(sample)
+    return requests
 
 
 def _included_file(root: Path, reference: str) -> Path:

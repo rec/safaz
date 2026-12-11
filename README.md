@@ -50,6 +50,13 @@ Both slash and backslash sample separators are accepted and stored as portable
 relative paths using slashes. Match filename case exactly so instruments also
 work on case-sensitive filesystems.
 
+For libraries with patches in `Programs/` and samples in a sibling `Samples/`
+directory, pass `library_root=Path('library')` to `read` or `package`. Sample
+paths resolve from the patch directory and stay inside the supplied root,
+including after symlink resolution. Imported asset paths and exported SFZ
+sample references are relative to the library root. Packaging keeps the
+original patch and sample layout.
+
 SoundFile wheels bundle libsndfile for the supported Linux, Windows, and macOS
 platforms. Source installations need a system libsndfile installation; see
 the [SoundFile installation instructions](https://python-soundfile.readthedocs.io/en/latest/#installation).

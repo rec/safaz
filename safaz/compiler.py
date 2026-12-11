@@ -129,6 +129,7 @@ from .parser import (
     _locate_feature,
     _sfz_issue_position,
     sample_paths,
+    sample_reference,
 )
 from .polyphony import (
     MAX_NOTE_VOICES,
@@ -190,6 +191,7 @@ def compile_instrument(
     assets: dict[str, AudioMetadata],
     output_timebase: Timebase,
     output_channels: list[str],
+    sample_base: PurePosixPath | None = None,
     output_response: OutputResponse = 'diagnose',
     sequence_counter: Literal['reject', 'all_note_ons'] = 'reject',
     polyphony_overflow: PolyphonyOverflow = 'diagnose',
@@ -399,7 +401,7 @@ def compile_instrument(
         )
     if eq_cc_response not in ('diagnose', 'portable_ramp', 'sfizz_callback'):
         raise ValueError(f'Unknown SFZ EQ CC response: {eq_cc_response}')
-    paths = sample_paths(source)
+    paths = sample_paths(source, sample_base=sample_base)
     if missing := [p for p in paths if p not in assets]:
         raise ValueError(f'Missing audio metadata for SFZ samples: {missing}')
     asset_ids = {p: f'asset-{i}' for i, p in enumerate(paths, 1)}
@@ -609,6 +611,7 @@ def compile_instrument(
                 output_channels,
                 output_response != 'diagnose',
                 region,
+                sample_base,
                 unimplemented,
                 sequence_counter,
                 timed_choke_response,
@@ -1508,6 +1511,7 @@ def _slot(
     output_channels: list[str],
     route_stereo_pairs: bool,
     region: ParsedRegion,
+    sample_base: PurePosixPath | None,
     unimplemented: list[UnimplementedFeature],
     sequence_counter: Literal['reject', 'all_note_ons'],
     timed_choke_response: TimedChokeResponse,
@@ -1680,10 +1684,12 @@ def _slot(
         pitch_tracking=bool(tracking),
     )
 
-    sample_path = PurePosixPath(
-        region.default_path.replace('\\', '/')
-    ) / sample.replace('\\', '/')
-    metadata = asset_metadata[str(sample_path)] if generated is None else None
+    sample_path = (
+        sample_reference(region, sample, sample_base=sample_base)
+        if generated is None
+        else None
+    )
+    metadata = asset_metadata[sample_path] if sample_path is not None else None
     source_channels = metadata.channels if metadata is not None else 1
     if generated is not None:
         source_channels = len(generated_input_channels(generated))
@@ -1959,6 +1965,7 @@ def _slot(
             if delay is not None:
                 result['start_delay_seconds'] = delay
     else:
+        assert sample_path is not None
         result = _playback(
             index,
             values,
@@ -1997,7 +2004,7 @@ def _slot(
         sample_slice = playback.Slice.model_validate(
             dict(
                 name=f'slice-{index}',
-                asset=asset_ids[str(sample_path)],
+                asset=asset_ids[sample_path],
                 start_frame=start_frame,
                 end_frame=end_frame,
                 loop=result.pop('loop', None),

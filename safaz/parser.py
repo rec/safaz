@@ -3,7 +3,7 @@
 import json
 import re
 from collections.abc import Callable, Iterator
-from pathlib import PurePosixPath
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import Literal
 
 from pydantic import ValidationError
@@ -76,7 +76,9 @@ def parse(
     )
 
 
-def sample_paths(source: SfzSource) -> list[str]:
+def sample_paths(
+    source: SfzSource, *, sample_base: PurePosixPath | None = None
+) -> list[str]:
     """Return unique portable file references for the caller to inspect and seal."""
     result: list[str] = []
     for index, region in enumerate(source.regions, 1):
@@ -85,14 +87,34 @@ def sample_paths(source: SfzSource) -> list[str]:
             raise ValueError(f'Region {index}: sample is required')
         if samples[-1].startswith('*'):
             continue
-        path = str(
-            PurePosixPath(region.default_path.replace('\\', '/'))
-            / samples[-1].replace('\\', '/')
-        )
-        RelativeFileLocation(path=path)
+        path = sample_reference(region, samples[-1], sample_base=sample_base)
         if path not in result:
             result.append(path)
     return result
+
+
+def sample_reference(
+    region: ParsedRegion, sample: str, *, sample_base: PurePosixPath | None
+) -> str:
+    """Form the portable asset path from an authored default path and sample."""
+    directory = PurePosixPath(region.default_path.replace('\\', '/'))
+    filename = PurePosixPath(sample.replace('\\', '/'))
+    path = directory / filename
+    if sample_base is not None:
+        if any(
+            p.is_absolute() or PureWindowsPath(p).drive for p in (directory, filename)
+        ):
+            raise ValueError(f'SFZ sample path must be relative: {path}')
+        parts: list[str] = []
+        for part in (sample_base / path).parts:
+            if part == '..':
+                if not parts:
+                    raise ValueError(f'SFZ sample escapes the library root: {path}')
+                parts.pop()
+            else:
+                parts.append(part)
+        path = PurePosixPath(*parts)
+    return RelativeFileLocation(path=str(path)).path
 
 
 def _metadata(

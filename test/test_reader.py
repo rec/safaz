@@ -507,7 +507,10 @@ def test_read_sfz_imports_accepted_static_filter_after_amplitude(
     )
 
 
-def test_sfz_import_rejects_symlinks_outside_its_directory(tmp_path: Path) -> None:
+@pytest.mark.parametrize('library_relative', [False, True])
+def test_sfz_import_rejects_symlinks_outside_its_boundary(
+    tmp_path: Path, library_relative: bool
+) -> None:
     folder = tmp_path / 'instrument'
     folder.mkdir()
     _write_wav(tmp_path / 'outside.wav')
@@ -519,8 +522,75 @@ def test_sfz_import_rejects_symlinks_outside_its_directory(tmp_path: Path) -> No
         pytest.skip('Windows requires Developer Mode or symlink privileges')
     path = folder / 'source.sfz'
     path.write_text('<region> sample=linked.wav')
-    with pytest.raises(ValueError, match='escapes the instrument directory'):
-        read(path)
+    root = folder if library_relative else None
+    boundary = 'library root' if library_relative else 'instrument directory'
+    with pytest.raises(ValueError, match=f'escapes the {boundary}'):
+        read(path, library_root=root)
+
+
+def test_library_root_supports_sibling_samples_and_preserves_package_layout(
+    tmp_path: Path,
+) -> None:
+    from reccy.runtime.asset_sets import verify_package
+
+    from safaz.reader import package
+
+    library = tmp_path / 'library'
+    programs = library / 'Programs'
+    programs.mkdir(parents=True)
+    patch = programs / 'cello.sfz'
+    patch.write_text(
+        '#include "bowed.sfzh"\n<region> sample=../Samples/bow.wav key=61\n'
+    )
+    include = programs / 'bowed.sfzh'
+    include.write_text(
+        '<control> default_path=..\\Samples\\\n<region> sample=bow.wav key=60\n'
+        '<control> default_path=\n'
+    )
+    sample = library / 'Samples/bow.wav'
+    _write_wav(sample)
+
+    result = read(patch, library_root=library, resolve_includes=True)
+    assert result.complete and result.instrument is not None
+    assert [a.location for a in result.instrument.assets] == [
+        RelativeFileLocation(path='Samples/bow.wav')
+    ]
+    assert len(result.instrument.body.slots) == 2
+    exported = exporter.write(result.instrument)
+    assert exported.complete and 'sample=Samples/bow.wav\n' in exported.contents
+
+    destination = tmp_path / 'packed'
+    manifest = package(patch, destination, library_root=library, resolve_includes=True)
+    verify_package(destination, manifest)
+    assert set(manifest.files) == {
+        'Programs/cello.sfz',
+        'Programs/bowed.sfzh',
+        'Samples/bow.wav',
+    }
+    assert (destination / 'Programs/cello.sfz').read_bytes() == patch.read_bytes()
+    restored = read(
+        destination / 'Programs/cello.sfz',
+        library_root=destination,
+        resolve_includes=True,
+    )
+    assert restored == result
+
+
+@pytest.mark.parametrize(
+    'reference', ['../../outside.wav', '/outside.wav', 'C:\\outside.wav']
+)
+def test_library_root_rejects_samples_outside_its_boundary(
+    tmp_path: Path, reference: str
+) -> None:
+    root = tmp_path / 'library'
+    folder = root / 'Programs'
+    folder.mkdir(parents=True)
+    patch = folder / 'instrument.sfz'
+    patch.write_text(f'<region> sample={reference}')
+    _write_wav(tmp_path / 'outside.wav')
+
+    with pytest.raises(ValueError, match='escapes the library root|must be relative'):
+        read(patch, library_root=root)
 
 
 @pytest.mark.parametrize('separator', ['/', '\\'])
