@@ -366,9 +366,10 @@ not be treated as complete. The historical `recs` metadata comment namespace
 remains understood. Its version-2 metadata uses the native name/title fields.
 
 `safaz.reader.read(path)` is the application adapter. It checks resolved path
-containment, reads/decodes metadata, inspects embedded WAV loops, hashes the
-existing file, and passes those facts to the compiler. Its explicit file-reader default
-is 48 kHz stereo output; callers may select another supported output layout/rate.
+containment, reads/decodes metadata, inspects embedded RIFF `smpl` loops in WAV
+and native FLAC files, hashes the existing file, and passes those facts to the
+compiler. Its explicit file-reader default is 48 kHz stereo output; callers may
+select another supported output layout/rate.
 It does not generate audio. `safaz.reader` and `safaz.assets` own file acquisition
 and asset inspection.
 

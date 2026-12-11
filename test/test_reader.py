@@ -6,6 +6,7 @@ from math import sqrt
 from pathlib import Path
 
 import pytest
+import soundfile
 from pytest_regressions.file_regression import FileRegressionFixture
 from ufor import modulation
 from ufor.approach import ExponentialApproach
@@ -397,6 +398,40 @@ def test_read_sfz_preserves_embedded_wav_loop_direction(
     assert result.instrument is not None
     assert result.instrument.body.slices[0].loop is not None
     assert result.instrument.body.slices[0].loop.direction == direction
+
+
+@pytest.mark.parametrize('metadata', ['embedded', 'absent', 'truncated'])
+def test_read_sfz_inspects_flac_loop_metadata(tmp_path: Path, metadata: str) -> None:
+    sample = tmp_path / 'sample.flac'
+    with soundfile.SoundFile(
+        sample, 'w', samplerate=48_000, channels=1, subtype='PCM_16'
+    ) as fp:
+        fp.buffer_write(bytes(96_000), dtype='int16')
+    if metadata != 'absent':
+        data = sample.read_bytes()
+        stream_info_end = 8 + int.from_bytes(data[5:8], 'big')
+        payload = b'riff' + _smpl_chunk(100, 199, 0)
+        if metadata == 'truncated':
+            payload = payload[:-1]
+        block = b'\x02' + len(payload).to_bytes(3, 'big') + payload
+        sample.write_bytes(data[:stream_info_end] + block + data[stream_info_end:])
+    path = tmp_path / 'loop.sfz'
+    mode = '' if metadata == 'absent' else ' loop_mode=loop_continuous'
+    path.write_text(f'<region> sample=sample.flac{mode}')
+
+    if metadata == 'truncated':
+        with pytest.raises(ValueError, match='Truncated FLAC RIFF smpl chunk'):
+            read(path)
+        return
+
+    result = read(path)
+    assert result.complete and result.instrument is not None
+    loop = result.instrument.body.slices[0].loop
+    if metadata == 'absent':
+        assert loop is None
+    else:
+        assert loop is not None
+        assert (loop.start_frame, loop.end_frame) == (100, 200)
 
 
 def test_read_sfz_rejects_missing_asset(tmp_path: Path) -> None:
@@ -1136,14 +1171,15 @@ def _write_wav(
     if loop is None:
         return
 
-    start, end = loop
-    data = path.read_bytes()
+    data = path.read_bytes() + _smpl_chunk(*loop, loop_type)
+    path.write_bytes(data[:4] + struct.pack('<I', len(data) - 8) + data[8:])
+
+
+def _smpl_chunk(start: int, end: int, loop_type: int) -> bytes:
     smpl = struct.pack(
         '<15I', 0, 0, 20_833, 60, 0, 0, 0, 1, 0, 0, loop_type, start, end, 0, 0
     )
-    chunk = b'smpl' + struct.pack('<I', len(smpl)) + smpl
-    data += chunk
-    path.write_bytes(data[:4] + struct.pack('<I', len(data) - 8) + data[8:])
+    return b'smpl' + struct.pack('<I', len(smpl)) + smpl
 
 
 def test_read_sfz_imports_explicitly_accepted_filter_lfo(tmp_path: Path) -> None:
