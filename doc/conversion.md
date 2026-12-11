@@ -1511,6 +1511,9 @@ the played note and velocity. The controller start has no note identity
 and uses the region's pitch center and unity velocity gain. Mixed starts
 support disabled velocity gain or a velocity curve with unity gain at
 maximum velocity, and either fixed pitch or ordinary 100-cent tracking.
+An explicit bend range under either bend profile also applies to voices
+started by ordinary CC or pressure. Those voices follow the wheel while
+they sound.
 Positive partial `amp_veltrack` and custom `amp_velcurve_N` points can
 shape the note gain. Export preserves the resulting 7-bit curve.
 With `sfizz_changes`, mixed and controller-only regions can use one

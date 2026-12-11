@@ -523,6 +523,7 @@ def support_table() -> str:
         'and in-range CC messages, channel pressure (129), keyed polyphonic '
         'pressure (130), or pitch wheel (128) with pitch bending disabled '
         'or an explicit bend range under `sfizz_symmetric` or `portable_ramp`. '
+        'An explicit range can also bend voices started by other controllers. '
         'Matching polyphonic pressure repeats can start the region. Custom '
         'mixed-start velocity curves require unity at full velocity. Either '
         'type of controller-enabled region can use one sticky or held switch '

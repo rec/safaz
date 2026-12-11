@@ -1061,6 +1061,8 @@ without a terminal hold remain open.
   smoothing on wheel-started voices. Pinned fixtures match the discrete
   held pitch levels and the raw trigger frame. enge verifies its portable
   linear bend while pinned sfizz smooths the resolved cents.
+  An ordinary CC start can use an independent bend route. The pinned
+  fixture verifies the held bend at onset and subsequent wheel movement.
   Extended CC 130 uses the
   polyphonic pressure binding. The fixture shares the sequence with notes
   and CCs, filters pressure by key and value, and qualifies identical

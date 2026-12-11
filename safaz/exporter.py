@@ -1770,7 +1770,8 @@ def _control_trigger_export(
     routes = [
         r
         for r in slot.modulation.routes
-        if not wheel_triggered or _pitch_bend_export(slot, r, bend_control) is None
+        if not (wheel_triggered or sfizz_changes)
+        or _pitch_bend_export(slot, r, bend_control) is None
     ]
     if (
         len(bounds) != len(trigger.ranges)
@@ -4506,8 +4507,6 @@ def _pitch_bend_export(
         control is None
         or slot.control_trigger is None
         and slot.trigger != enums.TriggerKind.start
-        or slot.control_trigger is not None
-        and not any(r.control == control for r in slot.control_trigger.ranges)
         or route.target
         != modulation.Target(name='processing', parameter='tuning_cents')
         or route.operation != modulation.Operation.add

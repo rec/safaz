@@ -2674,7 +2674,9 @@ def _slot(
             values,
             declarations,
             midi_available,
-            control_trigger is not None and not wheel_triggered,
+            control_trigger is not None
+            and not wheel_triggered
+            and controller_trigger_response != 'sfizz_changes',
             pitch_bend_response,
             unimplemented,
         )
