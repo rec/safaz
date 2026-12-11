@@ -1952,18 +1952,19 @@ def _keyswitch_opcodes(
 ) -> list[Opcode]:
     path = f'body.slots[{index}]'
     result: list[Opcode] = []
+    sticky = slot.articulations
     if (latch := slot.key_latch) is not None:
         press = {e.key: e.enabled for e in latch.press}
         release = {e.key: e.enabled for e in latch.release}
         keys = (
             {k.key for k in articulations.keys} if articulations is not None else set()
         )
-        sticky_key = (
-            switches.get(latch.articulation)
-            if switches is not None and latch.articulation is not None
-            else None
+        mapped_keys = (
+            sorted(switches[a] for a in latch.articulations if a in switches)
+            if switches is not None
+            else []
         )
-        coincident = sticky_key is None and list(press.values()) == [True]
+        coincident = not latch.articulations and list(press.values()) == [True]
         if (
             articulations is not None
             and switches is not None
@@ -1971,22 +1972,22 @@ def _keyswitch_opcodes(
             and not slot.articulations
             and not slot.key_conditions
             and (
-                latch.articulation is None
-                or sticky_key is not None
+                not latch.articulations
+                or len(mapped_keys) == len(latch.articulations)
+                and mapped_keys == list(range(mapped_keys[0], mapped_keys[-1] + 1))
                 and all(
                     k.articulation is not None or k.preserve_selection
                     for k in articulations.keys
                 )
             )
             and latch.initially_enabled
-            == (sticky_key is not None and latch.articulation == articulations.default)
-            and (len(press) + (sticky_key is not None) >= 2 or coincident)
+            == (articulations.default in latch.articulations)
+            and (len(press) + bool(latch.articulations) >= 2 or coincident)
             and len(set(press.values())) == len(press)
             and press.keys() <= keys
             and release == {k: not v for k, v in press.items()}
         ):
-            if sticky_key is not None:
-                result.append(Opcode(name='sw_last', value=str(sticky_key)))
+            sticky = latch.articulations
             result.extend(
                 Opcode(name='sw_down' if v else 'sw_up', value=str(k))
                 for k, v in sorted(press.items())
@@ -2001,10 +2002,10 @@ def _keyswitch_opcodes(
                 latch,
                 'SFZ needs combined key switch edges in a shared consumed range',
             )
-    if slot.articulations:
+    if sticky:
         keys = (
-            sorted(switches[a] for a in slot.articulations)
-            if switches is not None and all(a in switches for a in slot.articulations)
+            sorted(switches[a] for a in sticky)
+            if switches is not None and all(a in switches for a in sticky)
             else []
         )
         if len(keys) == 1:

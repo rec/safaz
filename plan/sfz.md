@@ -1084,8 +1084,10 @@ without a terminal hold remain open.
   an unmatched note-on updates the gate and a later note replaces it.
   Sticky intervals use inclusive `sw_lolast` and `sw_hilast` bounds.
   Pinned fixtures cover either endpoint alone, precedence over `sw_last`,
-  and selection of note and controller starts. Combining a multi-key
-  sticky interval with held edges still needs a portable latch contract.
+  and selection of note and controller starts. A latch can follow all the
+  sticky keys in an interval and still honor a held edge on the same key.
+  Pinned fixtures cover the default inside an interval, an unassigned
+  keyswitch, and held edge precedence for note and controller starts.
   The `sfizz_endpoints` CC crossfade profile now also covers controller-enabled
   slots. The pinned fixture and enge verify that an already playing
   controller voice reaches the same held gain as a later start.
@@ -1118,9 +1120,9 @@ without a terminal hold remain open.
   sample traversal remain open.
   Physical and pedal-delayed logical releases now capture combined sticky
   and held switches in a single latch at physical note-off. The pinned
-  fixtures qualify a held key enabling the release while another
-  articulation is selected. Choke-generated release edges with combined
-  switches still need qualification.
+  fixtures qualify a held key enabling the release while an articulation
+  outside the sticky key or interval is selected. Choke-generated release
+  edges with combined switches still need qualification.
   Timed chokes use the existing exponential release when the choke and
   note-release times match. The explicit portable fade covers other
   positive durations with a linear gain ramp. uFor now defines a retirement

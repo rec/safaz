@@ -778,6 +778,24 @@ def test_pinned_sticky_key_ranges_gate_note_and_controller_starts(
             'sw_down=26 sw_up=26', False, [2304, 3328, 11520], id='same-held-key'
         ),
         pytest.param('sw_last=24 sw_up=24', False, [5888], id='sticky-and-up-same-key'),
+        pytest.param(
+            'sw_lolast=24 sw_hilast=25 sw_down=26',
+            False,
+            [256, 2304, 3328, 7424, 9472, 11520],
+            id='sticky-range-and-down',
+        ),
+        pytest.param(
+            'sw_lolast=24 sw_hilast=25 sw_down=26',
+            True,
+            [256, 2304, 3328, 7424, 8448, 9472, 11520],
+            id='sticky-range-and-down-with-unassigned-keys',
+        ),
+        pytest.param(
+            'sw_lolast=24 sw_hilast=25 sw_up=24',
+            False,
+            [256, 5888, 9472],
+            id='sticky-range-and-up-same-key',
+        ),
     ],
 )
 def test_pinned_combined_switches_replace_the_same_region_latch(

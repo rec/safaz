@@ -17,42 +17,53 @@ from safaz.reader import read
 
 
 @pytest.mark.parametrize(
-    ('trigger', 'with_attack', 'held', 'combined'),
+    ('trigger', 'with_attack', 'held', 'switch_key', 'sticky'),
     [
-        pytest.param('release_key', True, True, False, id='physical-down'),
-        pytest.param('release_key', True, False, False, id='physical-up'),
-        pytest.param('release', True, True, False, id='logical-down'),
-        pytest.param('release', True, False, False, id='logical-up'),
-        pytest.param('release_key', False, True, False, id='attack-free-down'),
-        pytest.param('release_key', False, False, False, id='attack-free-up'),
-        pytest.param('release_key', True, True, True, id='physical-sticky-down'),
-        pytest.param('release', True, True, True, id='logical-sticky-down'),
+        pytest.param('release_key', True, True, 24, '', id='physical-down'),
+        pytest.param('release_key', True, False, 24, '', id='physical-up'),
+        pytest.param('release', True, True, 24, '', id='logical-down'),
+        pytest.param('release', True, False, 24, '', id='logical-up'),
+        pytest.param('release_key', False, True, 24, '', id='attack-free-down'),
+        pytest.param('release_key', False, False, 24, '', id='attack-free-up'),
+        pytest.param(
+            'release_key', True, True, 25, 'sw_last=24', id='physical-sticky-down'
+        ),
+        pytest.param('release', True, True, 25, 'sw_last=24', id='logical-sticky-down'),
+        pytest.param(
+            'release_key',
+            True,
+            True,
+            26,
+            'sw_lolast=24 sw_hilast=25',
+            id='physical-range',
+        ),
+        pytest.param(
+            'release', True, True, 26, 'sw_lolast=24 sw_hilast=25', id='logical-range'
+        ),
     ],
 )
 def test_release_checks_physical_note_off_state(
     held: bool,
     trigger: str,
     with_attack: bool,
-    combined: bool,
+    switch_key: int,
+    sticky: str,
     reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
 ) -> None:
     _, executable, _, output = reference_paths
     rate = harness.RATE
     switch = 'sw_down' if held else 'sw_up'
-    folder = (
-        output
-        / f'{trigger}-{switch}-{"with-attack" if with_attack else "tail-only"}'
-        / ('combined' if combined else 'held')
-    )
+    folder = output / f'release-switch-{request.node.callspec.id}'
     harness.create_inputs(
         harness.Case(name='unity', notes=[harness.Note(tick=100)], end_tick=2500),
         folder,
     )
     sfz = folder / 'instrument.sfz'
     attack_keys = 'lokey=60 hikey=63' if with_attack else 'key=59'
-    switch_key = 25 if combined else 24
-    sticky = ' sw_last=24' if combined else ''
-    other_switch = '<region> sample=a.wav key=59 sw_last=25 loop_mode=no_loop\n'
+    other_switch = (
+        f'<region> sample=a.wav key=59 sw_last={switch_key} loop_mode=no_loop\n'
+    )
     # Keep the attack active through pedal-up with preloaded frames.
     sfz.write_text(
         '<control> set_cc7=127\n'
@@ -60,8 +71,8 @@ def test_release_checks_physical_note_off_state(
         f'<region> sample=a.wav {attack_keys} '
         'loop_mode=loop_continuous loop_start=0 loop_end=3999\n'
         f'<region> sample=b.wav lokey=60 hikey=63 trigger={trigger} '
-        f'{switch}={switch_key}{sticky} sw_previous={switch_key} locc1=64 '
-        'loop_mode=one_shot\n' + (other_switch if combined else '')
+        f'{switch}={switch_key} {sticky} sw_previous={switch_key} locc1=64 '
+        'loop_mode=one_shot\n' + (other_switch if sticky else '')
     )
     attack = np.zeros((rate, 2))
     tail = attack.copy()
@@ -98,7 +109,7 @@ def test_release_checks_physical_note_off_state(
     path = folder / 'performance.mid'
     performance.save(path)
     reference = harness.render_reference(executable, folder, 256)
-    if combined:
+    if sticky:
         start = (pedal_up_tick if trigger == 'release' else release_ticks[0]) * 25
         assert np.min(reference[start + 64 : start + 512, 0]) > 100 * harness.PCM_ERROR
     logical_profile = 'sfizz_note_off' if trigger == 'release' else 'diagnose'
@@ -115,7 +126,7 @@ def test_release_checks_physical_note_off_state(
     assert compiled.complete and compiled.instrument is not None, compiled.unimplemented
     assert compiled.binding is not None
     document = compiled.instrument
-    if combined:
+    if sticky:
         exported = write(
             document,
             midi_binding=compiled.binding,
@@ -172,7 +183,7 @@ def test_release_checks_physical_note_off_state(
                 rtol=0,
                 atol=2 * harness.PCM_ERROR,
             )
-    if combined:
+    if sticky:
         sampler = sample_instrument.PersistentSampler(prepared)
         engine = NativeLiveEngine({'sampler': sampler}, rate)
         live = np.empty((2 * rate, 2))

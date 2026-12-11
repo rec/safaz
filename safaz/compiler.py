@@ -1747,13 +1747,6 @@ def _slot(
     )
     sticky = [f'sfz-switch-{k}' for k in sticky_keys]
     if combined_latch and articulations is not None:
-        if len(sticky) > 1:
-            _add_unimplemented(
-                unimplemented,
-                sticky_opcodes[-1],
-                'Combined SFZ switches require a single sticky key',
-            )
-            return None
         if sticky and any(
             k.articulation is None and not k.preserve_selection
             for k in articulations.keys
@@ -1774,7 +1767,7 @@ def _slot(
         edges = sorted(press.items())
         kwargs['key_latch'] = selection.KeyLatch(
             initially_enabled=articulations.default in sticky,
-            articulation=sticky[0] if sticky else None,
+            articulations=sticky,
             press=[selection.KeyLatchEdge(key=k, enabled=v) for k, v in edges],
             release=[selection.KeyLatchEdge(key=k, enabled=not v) for k, v in edges],
         )
