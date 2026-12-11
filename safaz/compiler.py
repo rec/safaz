@@ -4313,7 +4313,8 @@ def _control_trigger(
             or n.startswith('sw_')
             and (
                 not sfizz_changes
-                or n not in switches | {'sw_lokey', 'sw_hikey', 'sw_default'}
+                or n
+                not in switches | {'sw_previous', 'sw_lokey', 'sw_hikey', 'sw_default'}
             )
             or n.startswith(('ampeg_vel2', 'xfin_', 'xfout_'))
             or not control_only

@@ -1067,10 +1067,12 @@ without a terminal hold remain open.
   switch can gate a controller-enabled region in a shared consumed switch
   range. Sticky ranges require an articulation on each key. Pinned fixtures
   cover the default latch state, switching away, press and release transitions,
-  and a held switch gating both a note and a CC start. Other extended CCs,
+  and a held switch gating both a note and a CC start. A previous-note gate
+  also round-trips for controller starts. The pinned fixture verifies that
+  an unmatched note-on updates the gate and a later note replaces it. Other extended CCs,
   stepped or smoothed pitch bending in a pitch-wheel-triggered region, non-one-shot
   mixed regions, note velocity curves with non-unity endpoints, combined
-  switch latches and previous-note conditions,
+  switch latches,
   random conditions, and crossfades on controller-enabled slots remain open.
   Timed chokes use the existing exponential release when the choke and
   note-release times match. The explicit portable fade covers other

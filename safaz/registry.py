@@ -526,7 +526,8 @@ def support_table() -> str:
         'Matching polyphonic pressure repeats can start the region. Custom '
         'mixed-start velocity curves require unity at full velocity. Either '
         'type of controller-enabled region can use one sticky or held switch '
-        'in a shared consumed range. Sticky ranges must assign every key. Export '
+        'in a shared consumed range, and can test the previous note-on. '
+        'Sticky ranges must assign every key. Export '
         'preserves exact 7-bit ranges under the matching profile.',
         '',
         'Live CC crossfades require a shared MIDI binding, explicit 7-bit '

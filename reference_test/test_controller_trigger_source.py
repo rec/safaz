@@ -408,9 +408,16 @@ def test_pinned_polyphonic_pressure_and_cc_starts_share_one_sequence(
             '',
             [256, 4352, 6400],
         ),
+        (
+            'sw_previous=69',
+            '',
+            'key=-1 pitch_keytrack=0',
+            '',
+            [4352],
+        ),
     ],
 )
-def test_pinned_controller_starts_obey_sticky_or_held_switches(
+def test_pinned_controller_starts_obey_keyswitch_gates(
     condition: str,
     switch_range: str,
     mapping: str,

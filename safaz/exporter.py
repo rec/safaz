@@ -1812,6 +1812,7 @@ def _control_trigger_export(
             )
         )
         or slot.previous_key is not None
+        and not sfizz_changes
         or slot.crossfades
         or routes
         and (
@@ -1931,7 +1932,10 @@ def _keyswitch_opcodes(
                 'and at most one condition of each kind',
             )
     if slot.previous_key is not None:
-        if slot.trigger == enums.TriggerKind.start or release_history:
+        if (
+            slot.trigger in (enums.TriggerKind.start, enums.TriggerKind.control)
+            or release_history
+        ):
             result.append(Opcode(name='sw_previous', value=str(slot.previous_key)))
         else:
             _issue(
