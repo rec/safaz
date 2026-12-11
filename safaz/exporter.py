@@ -4522,10 +4522,6 @@ def _pitch_bend_export(
     milliseconds = 1000 * binding.smoothing
     if milliseconds.denominator != 1 or not 0 <= milliseconds <= 65535:
         return None
-    if slot.control_trigger is not None and (
-        milliseconds or route.interpolation != modulation.Interpolation.linear
-    ):
-        return None
     if route.interpolation == modulation.Interpolation.step:
         stepped = stepped_bend_values(route.points)
         if stepped is None:

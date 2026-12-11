@@ -522,7 +522,7 @@ def support_table() -> str:
         'one-shots and region-local sequence positions shared by mapped notes '
         'and in-range CC messages, channel pressure (129), keyed polyphonic '
         'pressure (130), or pitch wheel (128) with pitch bending disabled '
-        'or an explicit unsmoothed bend range under `sfizz_symmetric`. '
+        'or an explicit bend range under `sfizz_symmetric` or `portable_ramp`. '
         'Matching polyphonic pressure repeats can start the region. Custom '
         'mixed-start velocity curves require unity at full velocity. Either '
         'type of controller-enabled region can use one sticky or held switch '

@@ -1057,6 +1057,10 @@ without a terminal hold remain open.
   `pitch_bend_response="sfizz_symmetric"` preserves an explicit unsmoothed
   bend range. The pinned ramp fixture and all three playback paths qualify
   initial pitch and continued bending after the wheel leaves the trigger range.
+  The `portable_ramp` profile also imports and exports steps and
+  smoothing on wheel-started voices. Pinned fixtures match the discrete
+  held pitch levels and the raw trigger frame. enge verifies its portable
+  linear bend while pinned sfizz smooths the resolved cents.
   Extended CC 130 uses the
   polyphonic pressure binding. The fixture shares the sequence with notes
   and CCs, filters pressure by key and value, and qualifies identical
@@ -1070,8 +1074,7 @@ without a terminal hold remain open.
   and a held switch gating both a note and a CC start. A previous-note gate
   also round-trips for controller starts. The pinned fixture verifies that
   an unmatched note-on updates the gate and a later note replaces it. Other extended CCs,
-  stepped or smoothed pitch bending in a pitch-wheel-triggered region, non-one-shot
-  mixed regions, note velocity curves with non-unity endpoints, combined
+  non-one-shot mixed regions, note velocity curves with non-unity endpoints, combined
   switch latches,
   random conditions, and crossfades on controller-enabled slots remain open.
   Timed chokes use the existing exponential release when the choke and

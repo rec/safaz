@@ -1470,7 +1470,9 @@ wheel. The pitch-wheel trigger accepts explicit `bend_up=0` and
 `bend_down=0` with omitted bend smoothing and step opcodes. With
 `pitch_bend_response="sfizz_symmetric"` and an explicit bend range, a
 wheel-started voice follows unsmoothed pitch bend through playback. The
-trigger reads the incoming wheel position and its upper limit includes the
+same region can use `pitch_bend_response="portable_ramp"` for stepped or
+smoothed bend. Smoothing affects the pitch of sounding voices. The
+trigger reads the raw incoming wheel position and its upper limit includes the
 14-bit positions below the next 7-bit step. Both inputs use
 their dedicated MIDI bindings and the same range, changed-value, and sequence
 rules. Controller 130 uses the polyphonic pressure binding and requires a

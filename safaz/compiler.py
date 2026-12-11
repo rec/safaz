@@ -1548,7 +1548,7 @@ def _slot(
             articulations,
             unimplemented,
             sfizz_changes=controller_trigger_response == 'sfizz_changes',
-            allow_wheel_bend=pitch_bend_response == 'sfizz_symmetric',
+            allow_wheel_bend=pitch_bend_response != 'diagnose',
         )
         if control_trigger is None:
             return None
@@ -4257,7 +4257,7 @@ def _control_trigger(
     ):
         reason = (
             'SFZ pitch-wheel triggers require disabled pitch bending or an explicit '
-            'bend range with pitch_bend_response="sfizz_symmetric"'
+            'bend range with the sfizz_symmetric or portable_ramp pitch bend profile'
         )
     elif not sfizz_changes and ranges.keys() & {
         CHANNEL_PRESSURE_CC,

@@ -316,14 +316,22 @@ def test_pinned_pitch_wheel_can_start_a_one_shot_with_bend_disabled(
     _assert_controller_translation(sfz, events, probe, audio, starts)
 
 
+@pytest.mark.parametrize(
+    ('bend_step', 'full_cents', 'partial_cents'),
+    [('', 1200, 1200 * 6144 / 8191), ('bend_step=137.25', 1098, 823.5)],
+    ids=['continuous', 'stepped'],
+)
 def test_pinned_pitch_wheel_start_tracks_bend_after_onset(
+    bend_step: str,
+    full_cents: float,
+    partial_cents: float,
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
         pytest.skip('Pitch-wheel starts require the pinned sfizz probe')
-    folder = reference_paths[3] / 'controller-trigger-active-bend'
+    folder = reference_paths[3] / f'controller-trigger-active-bend-{full_cents}'
     folder.mkdir()
     rate = harness.RATE
     ramp = (4096 + np.minimum(np.arange(rate) * 4, 6144)) / 32768
@@ -333,7 +341,7 @@ def test_pinned_pitch_wheel_start_tracks_bend_after_onset(
         '<control> set_cc7=127\n'
         '<region> sample=sample.wav key=-1 pitch_keytrack=0 end=1023 '
         'loop_mode=one_shot pan=-100 amp_veltrack=0 '
-        'bend_up=1200 bend_down=-300 on_locc128=64\n'
+        f'bend_up=1200 bend_down=-300 on_locc128=64 {bend_step}\n'
     )
     events = folder / 'events.txt'
     events.write_text('256 w 4096 0\n1280 w 8191 0\n1536 w 0 0\n2304 w 6144 0\n')
@@ -341,14 +349,63 @@ def test_pinned_pitch_wheel_start_tracks_bend_after_onset(
     starts = np.flatnonzero(np.diff(audio[:, 0], prepend=0) > 8 * harness.PCM_ERROR)
     assert starts.tolist() == [1280, 2304]
     rendered = _assert_controller_translation(
-        sfz, events, probe, audio, starts, pitch_bend_response='sfizz_symmetric'
+        sfz,
+        events,
+        probe,
+        audio,
+        starts,
+        pitch_bend_response='portable_ramp' if bend_step else 'sfizz_symmetric',
     )
-    windows = np.array([1280, 1536, 2304])
+    windows = np.array([1280, 1536, 2560])
     for played in [audio, *rendered]:
         rise = played[windows + 96, 0] - played[windows + 32, 0]
         np.testing.assert_allclose(
-            rise / rise[1], [2, 1, 2 ** (6144 / 8191)], rtol=0, atol=0.005
+            rise / rise[1],
+            [2 ** (full_cents / 1200), 1, 2 ** (partial_cents / 1200)],
+            rtol=0,
+            atol=0.005,
         )
+
+
+def test_smoothed_wheel_starts_at_the_raw_trigger_boundary(
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Pitch-wheel starts require the pinned sfizz probe')
+    folder = reference_paths[3] / 'controller-trigger-smoothed-bend'
+    folder.mkdir()
+    rate = harness.RATE
+    ramp = (4096 + np.minimum(np.arange(rate) * 2, 10000)) / 32768
+    soundfile.write(folder / 'sample.wav', ramp, rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<region> sample=sample.wav key=-1 pitch_keytrack=0 end=4095 '
+        'loop_mode=one_shot pan=-100 amp_veltrack=0 '
+        'bend_up=1200 bend_down=-300 bend_smooth=5 on_locc128=64\n'
+    )
+    events = folder / 'events.txt'
+    events.write_text('1280 w 8191 0\n2048 w 0 0\n')
+    audio = _probe(sfz, events, probe, 256)
+    starts = np.flatnonzero(np.diff(audio[:, 0], prepend=0) > 8 * harness.PCM_ERROR)
+    np.testing.assert_array_equal(starts, [1280])
+    rendered = _assert_controller_translation(
+        sfz, events, probe, audio, starts, pitch_bend_response='portable_ramp'
+    )
+
+    starts = np.array([1328, 1728, 2168, 2608])
+    ends = starts + 32
+    for played in [audio, *rendered]:
+        rise = played[ends, 0] - played[starts, 0]
+        assert rise[1] / rise[-1] == pytest.approx(2, abs=0.015)
+    ticks = starts + np.arange(32)[:, None] - 1280
+    wheel = np.where(ticks < 768, ticks / 240, 1 - (ticks - 768) / 240)
+    expected = np.mean(2 ** np.clip(wheel, 0, 1), axis=0)
+    for played in rendered:
+        rise = played[ends, 0] - played[starts, 0]
+        np.testing.assert_allclose(rise / rise[-1], expected, rtol=0, atol=0.005)
 
 
 def test_pinned_polyphonic_pressure_and_cc_starts_share_one_sequence(
@@ -467,7 +524,9 @@ def _assert_controller_translation(
     audio: np.ndarray,
     starts: np.ndarray,
     *,
-    pitch_bend_response: Literal['diagnose', 'sfizz_symmetric'] = 'diagnose',
+    pitch_bend_response: Literal[
+        'diagnose', 'sfizz_symmetric', 'portable_ramp'
+    ] = 'diagnose',
 ) -> list[np.ndarray]:
     imported = read(
         sfz,
