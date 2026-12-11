@@ -1227,6 +1227,33 @@ def test_sfizz_channel_pressure_trigger_uses_the_midi_pressure_binding() -> None
     assert all(c.number != 129 for c in midi.controllers)
 
 
+@pytest.mark.parametrize(
+    ('profile', 'reason'),
+    [
+        ('portable_message', 'require the sfizz_changes profile'),
+        ('sfizz_changes', 'require a playable key range'),
+    ],
+)
+def test_polyphonic_pressure_start_requires_a_playable_key_range(
+    profile: str, reason: str
+) -> None:
+    result = _compile(
+        '<region> sample=sample.wav key=-1 pitch_keytrack=0 '
+        'loop_mode=one_shot amp_veltrack=0 on_locc130=64',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+        controller_trigger_response=profile,
+    )
+    assert result.instrument is None
+    assert any(
+        i.location.opcode == 'on_locc130' and reason in i.reason
+        for i in result.unimplemented
+    )
+
+
 @pytest.mark.parametrize('mixed', [False, True])
 def test_cc_triggers_keep_binding_requirements_explicit(mixed: bool) -> None:
     result = _compile(

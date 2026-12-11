@@ -13,7 +13,14 @@ from enge.sample_instrument import (
     prepare,
     prepare_trace,
 )
-from middy.messages import ChannelPressure, ControlChange, NoteOff, NoteOn, PitchBend
+from middy.messages import (
+    ChannelPressure,
+    ControlChange,
+    NoteOff,
+    NoteOn,
+    PitchBend,
+    PolyPressure,
+)
 from ufor.interface import ScoreReference
 
 from safaz.exporter import write
@@ -296,6 +303,45 @@ def test_pinned_pitch_wheel_can_start_a_one_shot_with_bend_disabled(
     _assert_controller_translation(sfz, events, probe, audio, starts)
 
 
+def test_pinned_polyphonic_pressure_and_cc_starts_share_one_sequence(
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Polyphonic pressure starts require the pinned sfizz probe')
+    folder = reference_paths[3] / 'controller-trigger-poly-pressure'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<region> sample=sample.wav lokey=60 hikey=62 hivel=96 pitch_keycenter=69 '
+        'pitch_keytrack=0 end=383 loop_mode=one_shot pan=-100 amp_veltrack=0 '
+        'on_locc20=64 on_locc130=64 on_hicc130=110 seq_length=2 seq_position=2\n'
+    )
+    events = folder / 'events.txt'
+    events.write_text(
+        '256 k 59 64\n'
+        '768 k 60 63\n'
+        '1280 k 60 64\n'
+        '1792 k 60 64\n'
+        '2304 c 20 80\n'
+        '2816 k 63 64\n'
+        '3328 k 62 110\n'
+        '3840 k 62 111\n'
+        '4352 n 61 96\n'
+        '4864 k 61 64\n'
+        '5376 n 61 96\n'
+        '5888 n 61 96\n'
+    )
+    audio = _probe(sfz, events, probe, 256)
+    starts = np.flatnonzero(np.diff(audio[:, 0], prepend=0) > 8 * harness.PCM_ERROR)
+    assert starts.tolist() == [1792, 3328, 4864, 5888]
+    _assert_controller_translation(sfz, events, probe, audio, starts)
+
+
 def _assert_controller_translation(
     sfz: Path,
     events: Path,
@@ -341,6 +387,8 @@ def _assert_controller_translation(
             if kind == 'p'
             else PitchBend(channel=1, value=int(key))
             if kind == 'w'
+            else PolyPressure(channel=1, note=int(key), pressure=int(value))
+            if kind == 'k'
             else NoteOn(channel=1, note=int(key), velocity=int(value))
         )
         performance.extend(midi.feed(message, tick=int(tick), ordinal=ordinal))

@@ -438,7 +438,7 @@ def compile_instrument(
     )
     controller_defaults = _controller_defaults(source.control_opcodes, unimplemented)
     articulations = _keyswitches(source.regions, unimplemented)
-    extended_triggers = {CHANNEL_PRESSURE_CC}
+    extended_triggers = {CHANNEL_PRESSURE_CC, POLYPHONIC_PRESSURE_CC}
     if controller_trigger_response == 'sfizz_changes':
         extended_triggers.add(PITCH_BEND_CC)
     controller_numbers = {
@@ -703,12 +703,12 @@ def compile_instrument(
         )
         or 'channel-pressure' in trigger_controls
     )
-    has_key_pressure_modulation = any(
+    has_key_pressure_control = 'key-pressure' in trigger_controls or any(
         isinstance(b, processing.ControlBinding) and b.control == 'key-pressure'
         for s in slots
         for b in s.bindings
     )
-    has_key_pressure = has_key_pressure_modulation or any(
+    has_key_pressure = has_key_pressure_control or any(
         s.key_pressure is not None for s in slots
     )
     if (has_bend or has_pressure or has_key_pressure) and binding is not None:
@@ -811,11 +811,11 @@ def compile_instrument(
                         )
                         | (
                             {'key-pressure': controls.ControlDeclaration()}
-                            if has_key_pressure_modulation
+                            if has_key_pressure_control
                             else {}
                         ),
                         key_pressure_control='key-pressure'
-                        if has_key_pressure_modulation
+                        if has_key_pressure_control
                         else None,
                         sustain=selection.Sustain(
                             control='sustain'
@@ -4234,7 +4234,7 @@ def _control_trigger(
                 controller,
                 'SFZ controller number',
                 minimum=0,
-                maximum=CHANNEL_PRESSURE_CC,
+                maximum=POLYPHONIC_PRESSURE_CC,
             )
             ranges.setdefault(number, {})[edge] = _integer(
                 opcode.value, opcode.opcode, minimum=-1, maximum=127
@@ -4249,8 +4249,13 @@ def _control_trigger(
         or 'bend_smooth' in values
     ):
         reason = 'SFZ pitch-wheel triggers require disabled pitch bending'
-    elif CHANNEL_PRESSURE_CC in ranges and not sfizz_changes:
-        reason = 'SFZ channel pressure triggers require the sfizz_changes profile'
+    elif not sfizz_changes and ranges.keys() & {
+        CHANNEL_PRESSURE_CC,
+        POLYPHONIC_PRESSURE_CC,
+    }:
+        reason = 'SFZ pressure triggers require the sfizz_changes profile'
+    elif POLYPHONIC_PRESSURE_CC in ranges and control_only:
+        reason = 'SFZ polyphonic pressure triggers require a playable key range'
     elif len(ranges) != 1 and not sfizz_changes:
         reason = 'Multiple SFZ triggering controllers require the sfizz_changes profile'
     elif 'trigger' in values and (control_only or values['trigger'] != 'attack'):
@@ -4333,6 +4338,7 @@ def _control_trigger(
         64: 'sustain',
         PITCH_BEND_CC: 'pitch-bend',
         CHANNEL_PRESSURE_CC: 'channel-pressure',
+        POLYPHONIC_PRESSURE_CC: 'key-pressure',
     }
     primary, *additional = (
         selection.ControlCondition(

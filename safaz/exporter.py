@@ -638,6 +638,7 @@ def write(
                     'lopolyaft=',
                     'cutoff_polyaft=',
                     'cutoff2_polyaft=',
+                    f'on_locc{POLYPHONIC_PRESSURE_CC}=',
                     *(
                         f'{t}_oncc{POLYPHONIC_PRESSURE_CC}='
                         for t in DIRECT_PRESSURE_TARGETS
@@ -764,6 +765,7 @@ def _region(
         issues,
         bend_control=bend_control,
         pressure_control=pressure_control,
+        key_pressure_control=key_pressure_control,
         sfizz_changes=controller_trigger_response == 'sfizz_changes',
     )
     if slot.control_trigger is not None and not control:
@@ -1743,6 +1745,7 @@ def _control_trigger_export(
     *,
     bend_control: str | None,
     pressure_control: str | None,
+    key_pressure_control: str | None,
     sfizz_changes: bool,
 ) -> list[Opcode]:
     trigger = slot.control_trigger
@@ -1752,6 +1755,8 @@ def _control_trigger_export(
         controllers = controllers | {pressure_control: CHANNEL_PRESSURE_CC}
     if sfizz_changes and bend_control is not None:
         controllers = controllers | {bend_control: PITCH_BEND_CC}
+    if sfizz_changes and key_pressure_control is not None:
+        controllers = controllers | {key_pressure_control: POLYPHONIC_PRESSURE_CC}
     bounds = [
         b
         for r in trigger.ranges
@@ -1774,12 +1779,15 @@ def _control_trigger_export(
         or not control_only
         and not sfizz_changes
         or control_only
-        and slot.mapping
-        != playback.Mapping(
-            lowest_key=0,
-            highest_key=127,
-            minimum_velocity=1 / 127,
-            pitch_tracking=False,
+        and (
+            any(n == POLYPHONIC_PRESSURE_CC for n, _, _ in bounds)
+            or slot.mapping
+            != playback.Mapping(
+                lowest_key=0,
+                highest_key=127,
+                minimum_velocity=1 / 127,
+                pitch_tracking=False,
+            )
         )
         or not control_only
         and slot.mapping.pitch_tracking

@@ -1053,7 +1053,10 @@ without a terminal hold remain open.
   boundaries, repeated pressure, and identical re-export audio. Extended
   CC 128 binds the nonnegative portion of the MIDI pitch wheel with pitch
   bending disabled. The pinned fixture and three playback paths agree on
-  the two range boundaries and repeated values. Other extended CCs,
+  the two range boundaries and repeated values. Extended CC 130 uses the
+  polyphonic pressure binding. The fixture shares the sequence with notes
+  and CCs, filters pressure by key and value, and qualifies identical
+  repeated pressure values as start events. Other extended CCs,
   active pitch bending in a pitch-wheel-triggered region, non-one-shot
   mixed regions, custom velocity processing, keyswitches, random
   conditions, and crossfades on controller-enabled slots remain open.

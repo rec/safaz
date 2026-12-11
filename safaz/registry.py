@@ -520,8 +520,9 @@ def support_table() -> str:
         'profile accepts several triggering CCs, omitted endpoints, and '
         'changed values only. It also supports mixed note and controller '
         'one-shots and region-local sequence positions shared by mapped notes '
-        'and in-range CC messages, channel pressure (129), or pitch wheel '
-        '(128) with pitch bending disabled. Export preserves '
+        'and in-range CC messages, channel pressure (129), keyed polyphonic '
+        'pressure (130), or pitch wheel (128) with pitch bending disabled. '
+        'Matching polyphonic pressure repeats can start the region. Export preserves '
         'exact 7-bit ranges under '
         'the matching profile.',
         '',

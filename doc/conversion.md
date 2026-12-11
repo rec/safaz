@@ -1470,8 +1470,13 @@ wheel. The pitch-wheel trigger requires explicit `bend_up=0` and
 `bend_down=0` with omitted bend smoothing and step opcodes. Its upper limit
 includes the 14-bit wheel positions below the next 7-bit step. Both inputs use
 their dedicated MIDI bindings and the same range, changed-value, and sequence
-rules. The default `portable_message` profile
-imports one triggering CC per region with both endpoints explicitly assigned.
+rules. Controller 130 uses the polyphonic pressure binding and requires a
+playable key range. A pressure message must match that key range and the
+trigger range. Every matching message can start a voice, including repeated
+values. Pressure starts use the region's pitch center and share its sequence
+with mapped notes and ordinary controllers. The default `portable_message`
+profile imports one triggering CC per region with both endpoints explicitly
+assigned.
 The `sfizz_changes` profile accepts several triggering CCs per region and
 defaults an omitted lower or upper endpoint to 0 or 127. Either range can
 start the region when its CC value changes. Controller-only regions require
