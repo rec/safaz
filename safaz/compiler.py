@@ -3777,8 +3777,8 @@ def _processing(
     result: dict[str, object] = {}
     if 'volume' in values:
         volume = _number(values['volume'], 'volume')
-        if not -144 <= volume <= 6:
-            raise ValueError('volume must be between -144 and 6 dB')
+        if not isfinite(volume):
+            raise ValueError('volume must be finite')
         result['volume_db'] = volume
     if (phase := values.get('phase')) is not None:
         if phase not in ('normal', 'invert'):

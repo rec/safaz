@@ -2769,7 +2769,9 @@ def _processing_opcodes(
     result: list[Opcode] = []
     if seeded_variation:
         if (
-            gain := _variation_base(volume, slot.variation.gain_db, -144, 6, 24)
+            gain := _variation_base(
+                volume, slot.variation.gain_db, -math.inf, math.inf, 24
+            )
         ) is not None:
             volume, depth = gain
             result.append(Opcode(name='amp_random', value=_number_text(depth)))
@@ -2780,12 +2782,12 @@ def _processing_opcodes(
         ) is not None:
             tuning, depth = pitch
             result.append(Opcode(name='pitch_random', value=_number_text(depth)))
-    if not -144 <= volume <= 6:
+    if not math.isfinite(volume):
         _issue(
             issues,
             f'{path}.processing.volume_db',
             volume,
-            'Combined volume exceeds the SFZ range [-144, 6] dB',
+            'Combined volume must be finite',
         )
     elif volume:
         result.append(Opcode(name='volume', value=_number_text(volume)))

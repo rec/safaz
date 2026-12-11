@@ -580,10 +580,33 @@ def test_tune_requires_an_in_range_integer(tune: str) -> None:
         _compile(f'<region> sample=sample.wav tune={tune}')
 
 
-@pytest.mark.parametrize('volume', ['6.1', '-144.1'])
-def test_volume_must_fit_the_standard_sfz_range(volume: str) -> None:
-    with pytest.raises(ValueError, match='volume'):
+@pytest.mark.parametrize('volume', ['nan', 'inf', '-inf'])
+def test_volume_must_be_finite(volume: str) -> None:
+    with pytest.raises(ValueError, match='volume must be finite'):
         _compile(f'<region> sample=sample.wav volume={volume}')
+
+
+@pytest.mark.parametrize('volume', [24.5, -168.5])
+@pytest.mark.parametrize('depth', [0, 4])
+def test_finite_volume_round_trips_without_a_level_cap(
+    volume: float, depth: int
+) -> None:
+    result = _compile(
+        f'<region> sample=sample.wav volume={volume} amp_random={depth}',
+        variation_response='portable_seeded',
+    )
+    assert result.complete and result.instrument is not None
+    original = result.instrument.body.slots[0]
+    assert original.processing.volume_db == volume + depth / 2
+    assert original.variation.gain_db == depth / 2
+
+    exported = exporter.write(result.instrument, variation_response='portable_seeded')
+    assert exported.complete
+    restored = _compile(exported.contents, variation_response='portable_seeded')
+    assert restored.complete and restored.instrument is not None
+    slot = restored.instrument.body.slots[0]
+    assert slot.processing.volume_db == original.processing.volume_db
+    assert slot.variation.gain_db == original.variation.gain_db
 
 
 @pytest.mark.parametrize('tuning', [-12800, 12800])
@@ -607,7 +630,6 @@ def test_tuning_at_the_sfz_limit_round_trips(tuning: int) -> None:
     [
         ('tuning_cents', 0.5, 'integral-cent'),
         ('tuning_cents', 12801, 'exceeds SFZ'),
-        ('volume_db', 6.1, 'exceeds the SFZ range'),
     ],
 )
 def test_nonrepresentable_processing_is_diagnosed(
