@@ -172,8 +172,23 @@ def test_filter_envelope_player_resynthesis(
     folder = reference_output / f'resynthesis-{case.name}'
     expected = harness.create_inputs(case, folder)
     native = harness.run_native_case(case, folder, 'native', 256, expected)
+    # Keep disk streaming out of the envelope and filter timing comparison.
+    preloaded = folder / 'reference-preloaded.sfz'
+    preloaded.write_text(
+        (folder / 'instrument.sfz')
+        .read_text()
+        .replace('<control>', '<control> hint_ram_based=1', 1)
+    )
     original = harness.run_reference_case(
-        case, folder, renderer, source_root, build, native, expected, 256
+        case,
+        folder,
+        renderer,
+        source_root,
+        build,
+        native,
+        expected,
+        256,
+        reference_instrument=preloaded,
     )
     profile = case.filter_profile
     assert profile is not None and profile.envelope is not None

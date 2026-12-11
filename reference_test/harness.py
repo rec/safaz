@@ -230,11 +230,13 @@ def create_inputs(case: Case, folder: Path) -> np.ndarray:
     return expected
 
 
-def render_reference(executable: Path, folder: Path, block: int) -> np.ndarray:
+def render_reference(
+    executable: Path, folder: Path, block: int, *, instrument: Path | None = None
+) -> np.ndarray:
     args = [
         str(executable),
         '--sfz',
-        str(folder / 'instrument.sfz'),
+        str(instrument if instrument is not None else folder / 'instrument.sfz'),
         '--midi',
         str(folder / 'performance.mid'),
         '--wav',
@@ -478,6 +480,8 @@ def run_reference_case(
     native: np.ndarray | None,
     expected: np.ndarray,
     block: int,
+    *,
+    reference_instrument: Path | None = None,
 ) -> dict[str, object]:
     """Add reference evidence after native rendering, without gating its checks."""
     manifest = json.loads((folder / 'manifest.json').read_text())
@@ -491,7 +495,9 @@ def run_reference_case(
     )
     write_json(folder / 'manifest.json', manifest)
     (folder / 'CMakeCache.txt').write_bytes((build / 'CMakeCache.txt').read_bytes())
-    reference = render_reference(executable, folder, block)
+    reference = render_reference(
+        executable, folder, block, instrument=reference_instrument
+    )
     horizon = len(expected)
     if not horizon <= len(reference) < horizon + block:
         raise ValueError(f'Reference horizon {len(reference)} outside EOT block bounds')
