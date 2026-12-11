@@ -526,11 +526,12 @@ def support_table() -> str:
         'or an explicit bend range under `sfizz_symmetric` or `portable_ramp`. '
         'An explicit range can also bend voices started by other controllers. '
         'Matching polyphonic pressure repeats can start the region. Custom '
-        'mixed-start velocity curves require unity at full velocity. Either '
-        'type of controller-enabled region can use one sticky or held switch '
+        'mixed-start velocity curves shape note gain independently of controller gain. '
+        'Either type of controller-enabled region can use one sticky or held switch '
         'in a shared consumed range, and can test the previous note-on. '
         'Sticky ranges must assign every key. Live CC fades use '
-        '`cc_crossfade_response="sfizz_endpoints"`. Export '
+        '`cc_crossfade_response="sfizz_endpoints"`. Seeded random gates use '
+        '`variation_response="portable_seeded"`. Export '
         'preserves exact 7-bit ranges under the matching profile.',
         '',
         'Live CC crossfades require a shared MIDI binding, explicit 7-bit '

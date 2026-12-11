@@ -768,6 +768,7 @@ def _region(
         key_pressure_control=key_pressure_control,
         sfizz_changes=controller_trigger_response == 'sfizz_changes',
         allow_cc_fades=cc_crossfade_response == 'sfizz_endpoints',
+        seeded_variation=seeded_variation,
     )
     if slot.control_trigger is not None and not control:
         _filter_opcodes(document, slot, path, issues, controllers, {})
@@ -1749,6 +1750,7 @@ def _control_trigger_export(
     key_pressure_control: str | None,
     sfizz_changes: bool,
     allow_cc_fades: bool,
+    seeded_variation: bool,
 ) -> list[Opcode]:
     trigger = slot.control_trigger
     if trigger is None:
@@ -1811,6 +1813,7 @@ def _control_trigger_export(
         or slot.sequence is not None
         and not sfizz_changes
         or slot.random_range is not None
+        and not (sfizz_changes and seeded_variation)
         or (slot.articulations or slot.key_conditions)
         and (
             not sfizz_changes
@@ -1829,9 +1832,14 @@ def _control_trigger_export(
             control_only
             or len(routes) != 1
             or not _amplitude_velocity_route(slot, routes[0])
-            or len(routes[0].points) != 128
-            or routes[0].points[-1].amount != 1
-            or any(p.input != i / 127 for i, p in enumerate(routes[0].points))
+            or [p.input for p in routes[0].points[:128]]
+            != [i / 127 for i in range(128)]
+            or not (
+                len(routes[0].points) == 128
+                and routes[0].points[-1].amount == 1
+                or len(routes[0].points) == 129
+                and routes[0].points[-2].amount != 1
+            )
         )
     ):
         _issue(
@@ -4815,13 +4823,24 @@ def _event_source(slot: Slot, route: modulation.Route, kind: str, maximum: int) 
 
 
 def _amplitude_velocity_route(slot: Slot, route: modulation.Route) -> bool:
+    points = route.points
+    if _event_source(slot, route, 'note_velocity', 2):
+        if (
+            slot.control_trigger is None
+            or slot.trigger != enums.TriggerKind.start
+            or points[-1] != modulation.Point(input=2, amount=1)
+        ):
+            return False
+        points = points[:-1]
+    elif not _event_source(slot, route, 'velocity', 1):
+        return False
     return (
         route.target == modulation.Target(name='processing', parameter='amplitude')
-        and any(b.name == route.source and b.kind == 'velocity' for b in slot.bindings)
         and route.operation == modulation.Operation.multiply
         and route.interpolation == modulation.Interpolation.linear
-        and all(_velocity_number(p.input) is not None for p in route.points)
-        and all(0 <= p.amount <= 1 for p in route.points)
+        and bool(points)
+        and all(_velocity_number(p.input) is not None for p in points)
+        and all(0 <= p.amount <= 1 for p in points)
     )
 
 
@@ -5341,6 +5360,8 @@ def _modulation_opcodes(
     ):
         return result
     for point in supported[0].points:
+        if point.input == 2:
+            continue
         velocity = _velocity_number(point.input)
         assert velocity is not None
         result.append(

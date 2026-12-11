@@ -191,10 +191,6 @@ and independent Main and FX levels. The impulse fixture verifies a
 Main filter with a parallel gain return, including native live snapshot
 replay. A routing-only Main section also round-trips its dry gain.
 
-enge's reverb uses uFor's eight-line feedback delay network. Pinned sfizz
-uses Fverb presets with their own decay, density, modulation and dry/wet
-scaling. The SFZ reverb opcodes need a compatible processor or a separately
-defined portable response.
 Static `type=rectify` uses the portable two-times all-pass rectifier.
 The resampler runs at zero depth. Half-wave settings export as the
 equivalent full-wave blend. The processor includes the two-frame
@@ -1067,9 +1063,9 @@ without a terminal hold remain open.
   polyphonic pressure binding. The fixture shares the sequence with notes
   and CCs, filters pressure by key and value, and qualifies identical
   repeated pressure values as start events. Mixed regions also round-trip
-  custom note velocity curves and positive partial velocity tracking when
-  the curve reaches unity at full velocity. The controller starts retain
-  unity gain in the pinned and portable renders. One sticky or held
+  custom note velocity curves and partial velocity tracking, including
+  curves whose full-velocity gain differs from unity. Controller starts
+  retain unity gain in the pinned and portable renders. One sticky or held
   switch can gate a controller-enabled region in a shared consumed switch
   range. Sticky ranges require an articulation on each key. Pinned fixtures
   cover the default latch state, switching away, press and release transitions,
@@ -1081,9 +1077,12 @@ without a terminal hold remain open.
   controller voice reaches the same held gain as a later start.
   Explicit `no_loop` regions now support mixed starts. Note-off releases the
   note-started voice while the controller-started voice plays to sample end.
-  Other extended CCs, looped mixed regions, note velocity curves with
-  non-unity endpoints, combined switch latches, random conditions, and key and
-  velocity crossfades on controller-enabled slots remain open.
+  The `portable_seeded` variation profile imports and exports random
+  gates on controller-enabled regions. The pinned fixture and enge
+  share a draw across regions and count only CCs that pass the gate in
+  the region sequence. Each player supplies its own draw values.
+  Other extended CCs, looped mixed regions, combined switch latches, and
+  key and velocity crossfades on controller-enabled slots remain open.
   Timed chokes use the existing exponential release when the choke and
   note-release times match. The explicit portable fade covers other
   positive durations with a linear gain ramp. uFor now defines a retirement

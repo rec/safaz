@@ -1512,21 +1512,21 @@ start has no note to release and continues to the end of the sample.
 The note start uses
 the played note and velocity. The controller start has no note identity
 and uses the region's pitch center and unity velocity gain. Mixed starts
-support disabled velocity gain or a velocity curve with unity gain at
-maximum velocity, and either fixed pitch or ordinary 100-cent tracking.
+support disabled velocity gain or a note velocity curve, and either fixed
+pitch or ordinary 100-cent tracking.
 An explicit bend range under either bend profile also applies to voices
 started by ordinary CC or pressure. Those voices follow the wheel while
 they sound.
-Positive partial `amp_veltrack` and custom `amp_velcurve_N` points can
-shape the note gain. Export preserves the resulting 7-bit curve.
+`amp_veltrack` and custom `amp_velcurve_N` points can shape the note gain.
+Export preserves the resulting 7-bit curve independently of controller gain.
 With `sfizz_changes`, mixed and controller-only regions can use one
 `sw_last`, `sw_down`, or `sw_up` gate per region in the shared consumed
 switch range. For sticky gates, every key in the range must select an
 articulation because pinned sfizz leaves the latch unchanged on unassigned
 keys. A controller start can also test `sw_previous`. It reads the
 latest note-on in the part, even if the note did not start a voice, and
-note-off does not clear the history. Combined sticky and held switches,
-random ranges, and key or velocity crossfades remain diagnosed on
+note-off does not clear the history. Combined sticky and held switches
+and key or velocity crossfades remain diagnosed on
 controller-enabled regions. The `sfizz_endpoints` CC crossfade profile
 applies the same live gain to note and controller starts. The fade changes
 gain while the voice sounds and does not change trigger eligibility.
@@ -1544,6 +1544,13 @@ Under `sfizz_changes`, a sequenced controller-enabled region has its own
 position per part. Mapped note-ons and in-range controller messages advance
 that same position, including unchanged messages that cannot start a voice.
 Re-import and export controller sequences with `sfizz_changes`.
+
+With `variation_response="portable_seeded"`, controller-enabled regions
+can also use `lorand` and `hirand`. All regions share the seeded draw for an
+event. A failed gate leaves the region's sequence position unchanged for
+a controller message. A mapped note-on advances its position before the
+gate. The portable seed determines the selected starts independently of
+sfizz's random generator.
 
 Numeric group polyphony uses the separately selected
 `polyphony_overflow='oldest_immediate'` profile on import and export.

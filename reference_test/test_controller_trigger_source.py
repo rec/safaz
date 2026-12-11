@@ -23,6 +23,7 @@ from middy.messages import (
     PolyPressure,
 )
 from ufor.interface import ScoreReference
+from ufor.samples.selection import random_range_value
 
 from safaz.exporter import write
 from safaz.model import SfzMidiBindingRequest
@@ -144,12 +145,24 @@ def test_controller_ranges_use_changed_values_and_shared_conditions(
 
 
 @pytest.mark.parametrize(
-    ('velocity_opcodes', 'gain_at_64'),
+    ('velocity_opcodes', 'gain_at_64', 'gain_at_127'),
     [
-        pytest.param('amp_veltrack=100', (64 / 127) ** 2, id='default'),
-        pytest.param('amp_veltrack=100 amp_velcurve_64=0.25', 0.25, id='custom'),
+        pytest.param('amp_veltrack=100', (64 / 127) ** 2, 1.0, id='default'),
+        pytest.param('amp_veltrack=100 amp_velcurve_64=0.25', 0.25, 1.0, id='custom'),
         pytest.param(
-            'amp_veltrack=50 amp_velcurve_64=0.25', 0.625, id='partial-tracking'
+            'amp_veltrack=50 amp_velcurve_64=0.25', 0.625, 1.0, id='partial-tracking'
+        ),
+        pytest.param(
+            'amp_veltrack=100 amp_velcurve_64=0.125 amp_velcurve_127=0.5',
+            0.125,
+            0.5,
+            id='nonunity-full-velocity',
+        ),
+        pytest.param(
+            'amp_veltrack=-50 amp_velcurve_64=0.125 amp_velcurve_127=0.5',
+            0.4375,
+            0.25,
+            id='negative-tracking',
         ),
     ],
 )
@@ -158,6 +171,7 @@ def test_pinned_mixed_note_and_controller_region_keeps_both_start_rules(
     request: pytest.FixtureRequest,
     velocity_opcodes: str,
     gain_at_64: float,
+    gain_at_127: float,
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
@@ -191,9 +205,10 @@ def test_pinned_mixed_note_and_controller_region_keeps_both_start_rules(
     starts = np.flatnonzero(np.diff(audio[:, 0], prepend=0) > 8 * harness.PCM_ERROR)
     assert starts.tolist() == [2048, 6144, 10240, 22528, 26624]
     soft_note, first_cc, second_cc, loud_note, last_cc = audio[starts + 64, 0]
-    assert loud_note > 0.01
-    assert soft_note / loud_note == pytest.approx(gain_at_64, abs=harness.PCM_ERROR)
-    np.testing.assert_array_equal([first_cc, second_cc, last_cc], loud_note)
+    assert first_cc > 0.01
+    assert soft_note / first_cc == pytest.approx(gain_at_64, abs=harness.PCM_ERROR)
+    assert loud_note / first_cc == pytest.approx(gain_at_127, abs=harness.PCM_ERROR)
+    np.testing.assert_array_equal([second_cc, last_cc], first_cc)
     _assert_controller_translation(sfz, events, probe, audio, starts)
 
 
@@ -590,6 +605,48 @@ def test_pinned_unlooped_mixed_region_releases_only_the_note_started_voice(
         )
 
 
+def test_controller_random_gate_counts_only_messages_that_pass_the_draw(
+    reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Controller trigger qualification requires the pinned sfizz probe')
+    folder = reference_paths[3] / 'controller-random-sequence'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<global> sample=sample.wav key=-1 pitch_keytrack=0 end=383 '
+        'loop_mode=one_shot amp_veltrack=0 on_locc20=64 lorand=0.25 hirand=0.75\n'
+        '<region> pan=-100\n'
+        '<region> pan=100 seq_length=2 seq_position=2\n'
+    )
+    ticks = range(1024, 17 * 1024, 1024)
+    events = folder / 'events.txt'
+    events.write_text(''.join(f'{t} c 20 {80 + i}\n' for i, t in enumerate(ticks)))
+    audio = _probe(sfz, events, probe, 256)
+    audible = np.diff(audio, axis=0, prepend=0) > 8 * harness.PCM_ERROR
+    pinned_starts = np.flatnonzero(audible[:, 0])
+    assert 2 <= len(pinned_starts) < len(ticks)
+    np.testing.assert_array_equal(np.flatnonzero(audible[:, 1]), pinned_starts[1::2])
+    seeded_starts = np.array(
+        [
+            t
+            for i, t in enumerate(ticks)
+            if 0.25 <= random_range_value(0, 'main', None, t, i) < 0.75
+        ]
+    )
+    assert 2 <= len(seeded_starts) < len(ticks)
+    rendered = _assert_controller_translation(
+        sfz, events, probe, audio, pinned_starts, portable_starts=seeded_starts
+    )
+    for played in rendered:
+        audible = np.diff(played[:, 1], prepend=0) > 8 * harness.PCM_ERROR
+        np.testing.assert_array_equal(np.flatnonzero(audible), seeded_starts[1::2])
+
+
 def _assert_controller_translation(
     sfz: Path,
     events: Path,
@@ -601,12 +658,17 @@ def _assert_controller_translation(
         'diagnose', 'sfizz_symmetric', 'portable_ramp'
     ] = 'diagnose',
     cc_crossfade_response: Literal['diagnose', 'sfizz_endpoints'] = 'diagnose',
+    portable_starts: np.ndarray | None = None,
 ) -> list[np.ndarray]:
+    variation_response = (
+        'portable_seeded' if portable_starts is not None else 'diagnose'
+    )
     imported = read(
         sfz,
         controller_trigger_response='sfizz_changes',
         pitch_bend_response=pitch_bend_response,
         cc_crossfade_response=cc_crossfade_response,
+        variation_response=variation_response,
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -621,6 +683,7 @@ def _assert_controller_translation(
         midi_binding=imported.binding,
         controller_trigger_response='sfizz_changes',
         cc_crossfade_response=cc_crossfade_response,
+        variation_response=variation_response,
     )
     assert exported.complete, exported.unimplemented
     roundtrip = sfz.with_name('roundtrip.sfz')
@@ -659,15 +722,18 @@ def _assert_controller_translation(
         detected = np.flatnonzero(
             np.diff(rendered[:, 0], prepend=0) > 8 * harness.PCM_ERROR
         )
-        np.testing.assert_array_equal(detected, starts)
-        reference_levels = audio[starts + 64, 0]
-        rendered_levels = rendered[starts + 64, 0]
-        np.testing.assert_allclose(
-            rendered_levels * (reference_levels.max() / rendered_levels.max()),
-            reference_levels,
-            atol=harness.PCM_ERROR,
-            rtol=0,
+        np.testing.assert_array_equal(
+            detected, portable_starts if portable_starts is not None else starts
         )
+        if portable_starts is None:
+            reference_levels = audio[starts + 64, 0]
+            rendered_levels = rendered[starts + 64, 0]
+            np.testing.assert_allclose(
+                rendered_levels * (reference_levels.max() / rendered_levels.max()),
+                reference_levels,
+                atol=harness.PCM_ERROR,
+                rtol=0,
+            )
         soundfile.write(
             sfz.with_name(f'{backend}.wav'), rendered, rate, subtype='FLOAT'
         )

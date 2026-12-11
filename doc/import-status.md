@@ -126,8 +126,8 @@ round-trip with their explicit MIDI binding.
 unlooped attack regions that respond to both played notes and controller
 messages. Explicit `no_loop` regions release notes on note-off and leave
 controller-started voices playing. The note gets its own velocity gain and the controller start uses
-unity gain. This includes custom velocity curves and partial tracking with
-unity gain at the maximum velocity. Controller-enabled regions can share a
+unity gain. This includes custom note velocity curves and partial tracking.
+Controller-enabled regions can share a
 sequence position between mapped notes, in-range CC messages, and MIDI
 channel pressure (controller 129), including repeats that do not produce sound.
 The same profile supports pitch-wheel starts for nonnegative wheel values
@@ -144,6 +144,8 @@ controller-enabled region and supports previous-note selection. Sticky gates
 use a fully assigned switch range.
 Controller-started one-shots can use live CC crossfades under
 `cc_crossfade_response="sfizz_endpoints"`.
+The `portable_seeded` variation profile also accepts random controller
+gates. A controller message must pass the gate to advance the region sequence.
 Static two-pole lowpass, highpass, bandpass, and notch filter responses now
 import with the explicit `sfizz_rbj` response choice, including a second
 filter in series and inherited defaults. The default diagnoses active filters

@@ -1544,12 +1544,12 @@ def _slot(
             region,
             values,
             pitch_keycenter,
-            velocity_modulation,
             articulations,
             unimplemented,
             sfizz_changes=controller_trigger_response == 'sfizz_changes',
             allow_wheel_bend=pitch_bend_response != 'diagnose',
             allow_cc_fades=cc_crossfade_response == 'sfizz_endpoints',
+            seeded_variation=variation_response == 'portable_seeded',
         )
         if control_trigger is None:
             return None
@@ -2232,8 +2232,21 @@ def _slot(
     if processing_values:
         kwargs['processing'] = slot_processing
     if result := velocity_modulation:
+        velocity_kind = 'velocity'
+        velocity_maximum = 1
+        if control_trigger is not None and result.points[-1].amount != 1:
+            velocity_kind = 'note_velocity'
+            velocity_maximum = 2
+            result = result.model_copy(
+                update={
+                    'source': velocity_kind,
+                    'points': [*result.points, modulation.Point(input=2, amount=1)],
+                }
+            )
         sources.append(
-            modulation.Source(name='velocity', scope='voice', minimum=0, maximum=1)
+            modulation.Source(
+                name=velocity_kind, scope='voice', minimum=0, maximum=velocity_maximum
+            )
         )
         parameters.append(
             modulation.Parameter(
@@ -2246,7 +2259,7 @@ def _slot(
             )
         )
         routes.append(result)
-        bindings.append(processing.EventBinding(name='velocity', kind='velocity'))
+        bindings.append(processing.EventBinding(name=velocity_kind, kind=velocity_kind))
     pitch_velocity = _velocity_pitch_modulation(values)
     if pitch_velocity is not None:
         if not any(s.name == 'velocity' for s in sources):
@@ -4228,13 +4241,13 @@ def _control_trigger(
     region: ParsedRegion,
     values: dict[str, str],
     pitch_keycenter: int,
-    velocity_modulation: modulation.Route | None,
     articulations: selection.Articulations | None,
     unimplemented: list[UnimplementedFeature],
     *,
     sfizz_changes: bool,
     allow_wheel_bend: bool,
     allow_cc_fades: bool,
+    seeded_variation: bool,
 ) -> selection.ControlTrigger | None:
     declarations: list[ParsedOpcode] = []
     ranges: dict[int, dict[str, int]] = {}
@@ -4298,6 +4311,13 @@ def _control_trigger(
             'SFZ controller triggers support one sticky or held switch with '
             'sfizz_changes. Sticky ranges require an articulation on every switch key'
         )
+    elif ('lorand' in values or 'hirand' in values) and not (
+        sfizz_changes and seeded_variation
+    ):
+        reason = (
+            'SFZ controller random ranges require sfizz_changes and '
+            'variation_response="portable_seeded"'
+        )
     elif control_only and (
         _integer(
             values.get('pitch_keytrack', '100'),
@@ -4316,7 +4336,6 @@ def _control_trigger(
         any(
             control_only
             and n in ('lokey', 'hikey', 'lovel', 'hivel')
-            or n in ('lorand', 'hirand')
             or n.startswith('seq_')
             and not sfizz_changes
             or n.startswith('sw_')
@@ -4360,8 +4379,6 @@ def _control_trigger(
         reason = (
             'SFZ controller trigger has note-dependent or unverified selection behavior'
         )
-    elif velocity_modulation is not None and velocity_modulation.points[-1].amount != 1:
-        reason = 'SFZ mixed starts require unity velocity gain at maximum velocity'
     if (
         reason is None
         and not sfizz_changes

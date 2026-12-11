@@ -1168,11 +1168,11 @@ def test_sfizz_controller_sequences_round_trip_with_their_start_rules(key: int) 
 @pytest.mark.parametrize(
     'extra',
     [
-        'amp_veltrack=-100',
         'fil_veltrack=1200',
         'sw_down=24',
         'sw_lokey=24 sw_hikey=25 sw_down=24 sw_up=25',
         'sw_lokey=24 sw_hikey=25 sw_last=24',
+        'lorand=0.25',
     ],
 )
 def test_unqualified_mixed_controller_processing_keeps_a_located_diagnostic(
@@ -1209,22 +1209,35 @@ def test_pitch_wheel_trigger_requires_explicit_zero_bend() -> None:
     )
 
 
-def test_mixed_starts_require_unity_gain_at_full_velocity() -> None:
+def test_mixed_starts_preserve_nonunity_full_note_velocity_gain() -> None:
+    binding = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
     result = _compile(
         '<region> sample=sample.wav key=60 loop_mode=one_shot '
         'on_locc20=64 amp_veltrack=100 amp_velcurve_127=0.75',
-        midi_binding=SfzMidiBindingRequest(
-            instrument=ScoreReference(path='instrument.toml'),
-            part='main',
-            repeated_key_release='oldest',
-        ),
+        midi_binding=binding,
         controller_trigger_response='sfizz_changes',
     )
-    assert result.instrument is None
-    assert any(
-        i.location.opcode == 'on_locc20' and 'unity velocity gain' in i.reason
-        for i in result.unimplemented
+    assert result.complete and result.instrument and result.binding, (
+        result.unimplemented
     )
+    written = exporter.write(
+        result.instrument,
+        midi_binding=result.binding,
+        controller_trigger_response='sfizz_changes',
+    )
+    assert written.complete, written.unimplemented
+    assert 'amp_velcurve_127=0.75' in written.contents
+    restored = _compile(
+        written.contents,
+        midi_binding=binding,
+        controller_trigger_response='sfizz_changes',
+    )
+    assert restored.complete and restored.instrument, restored.unimplemented
+    assert restored.instrument.body == result.instrument.body
 
 
 def test_sfizz_channel_pressure_trigger_uses_the_midi_pressure_binding() -> None:
