@@ -1209,6 +1209,28 @@ def test_pitch_wheel_trigger_requires_explicit_zero_bend() -> None:
     )
 
 
+@pytest.mark.parametrize('number', [131, 141])
+def test_extended_controller_start_without_midi_source_reports_the_opcode(
+    number: int,
+) -> None:
+    opcode = f'on_locc{number}'
+    result = _compile(
+        '<region> sample=sample.wav key=-1 pitch_keytrack=0 '
+        f'loop_mode=one_shot amp_veltrack=0 {opcode}=64',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+        controller_trigger_response='sfizz_changes',
+    )
+    assert result.instrument is None
+    assert any(
+        i.location.opcode == opcode and 'no MIDI event binding' in i.reason
+        for i in result.unimplemented
+    )
+
+
 def test_mixed_starts_preserve_nonunity_full_note_velocity_gain() -> None:
     binding = SfzMidiBindingRequest(
         instrument=ScoreReference(path='instrument.toml'),

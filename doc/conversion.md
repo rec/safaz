@@ -1535,6 +1535,9 @@ paired key and velocity fade bounds inside its note mapping. The linear
 note onset. The `sfizz_endpoints` CC crossfade profile
 applies the same live gain to note and controller starts. The fade changes
 gain while the voice sounds and does not change trigger eligibility.
+Triggers above extended CC 130 have no MIDI binding. Pinned sfizz does
+not dispatch controller starts when MIDI notes update its note-derived
+controller state.
 
 ## Sequence counters
 

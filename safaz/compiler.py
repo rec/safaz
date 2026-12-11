@@ -438,9 +438,6 @@ def compile_instrument(
     )
     controller_defaults = _controller_defaults(source.control_opcodes, unimplemented)
     articulations = _keyswitches(source.regions, unimplemented)
-    extended_triggers = {CHANNEL_PRESSURE_CC, POLYPHONIC_PRESSURE_CC}
-    if controller_trigger_response == 'sfizz_changes':
-        extended_triggers.add(PITCH_BEND_CC)
     controller_numbers = {
         int(match.group(2))
         for region in source.regions
@@ -451,8 +448,12 @@ def compile_instrument(
             or CONTROLLER_CROSSFADE.fullmatch(opcode.opcode)
         )
         and not (
-            int(match[2]) in extended_triggers
+            int(match[2]) > 127
             and CONTROLLER_TRIGGER.fullmatch(opcode.opcode)
+            and (
+                int(match[2]) != PITCH_BEND_CC
+                or controller_trigger_response == 'sfizz_changes'
+            )
         )
     }
     controller_numbers.update(controller_defaults)
@@ -4277,12 +4278,14 @@ def _control_trigger(
     for opcode in region.opcodes:
         if match := CONTROLLER_TRIGGER.fullmatch(opcode.opcode):
             edge, controller = match.groups()
-            number = _integer(
-                controller,
-                'SFZ controller number',
-                minimum=0,
-                maximum=POLYPHONIC_PRESSURE_CC,
-            )
+            number = int(controller)
+            if number > POLYPHONIC_PRESSURE_CC:
+                _add_unimplemented(
+                    unimplemented,
+                    opcode,
+                    'This extended SFZ trigger has no MIDI event binding',
+                )
+                return None
             ranges.setdefault(number, {})[edge] = _integer(
                 opcode.value, opcode.opcode, minimum=-1, maximum=127
             )

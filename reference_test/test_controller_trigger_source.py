@@ -254,6 +254,34 @@ def test_pinned_mixed_controller_note_crossfades_apply_only_to_notes(
     _assert_controller_translation(sfz, events, probe, audio, starts)
 
 
+def test_pinned_note_derived_extended_ccs_do_not_dispatch_controller_starts(
+    reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Extended CC qualification requires the pinned sfizz probe')
+    folder = reference_paths[3] / 'controller-undispatched-extended-ccs'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<global> sample=sample.wav end=383 loop_mode=one_shot amp_veltrack=0\n'
+        '<region> key=100 pan=100\n'
+        + ''.join(
+            '<region> key=-1 pitch_keytrack=0 pan=-100 '
+            f'on_locc{number}=0 on_hicc{number}=127\n'
+            for number in (*range(131, 138), 140, 141)
+        )
+    )
+    events = folder / 'events.txt'
+    events.write_text('2048 n 30 80\n6144 n 100 127\n10240 f 100 97\n')
+    audio = _probe(sfz, events, probe, 256)
+    assert np.max(audio[:, 1]) > 0.01
+    np.testing.assert_allclose(audio[:, 0], 0, atol=harness.FLOAT_ERROR, rtol=0)
+
+
 @pytest.mark.parametrize(
     ('mapping', 'expected'),
     [
