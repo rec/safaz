@@ -1505,10 +1505,13 @@ limits can retire them. Note release, sustain, and leaving the controller range
 do not release them. The binding request and shared channel-range requirements
 match other imported controller conditions. With that binding, export
 round-trips the note-independent one-shot using the same profile.
-With `sfizz_changes`, an attack region using explicit `one_shot` or
-`no_loop` can start from either its note mapping or its controller ranges.
+With `sfizz_changes`, an attack region using explicit `one_shot`,
+`no_loop`, `loop_continuous`, or `loop_sustain` can start from either
+its note mapping or its controller ranges.
 In `no_loop`, note-off releases the note-started voice. A controller
 start has no note to release and continues to the end of the sample.
+With an indefinite forward loop, the controller-started voice stays in the
+loop when the matching note is released.
 The note start uses
 the played note and velocity. The controller start has no note identity
 and uses the region's pitch center and unity velocity gain. Mixed starts

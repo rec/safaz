@@ -576,20 +576,35 @@ def test_pinned_controller_started_voices_follow_live_cc_crossfades(
         )
 
 
-def test_pinned_unlooped_mixed_region_releases_only_the_note_started_voice(
-    reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
+@pytest.mark.parametrize(
+    ('loop_mode', 'loop_bounds', 'late_gain'),
+    [
+        pytest.param('no_loop', '', 0, id='unlooped'),
+        pytest.param(
+            'loop_continuous', 'loop_start=32 loop_end=511', 1, id='continuous'
+        ),
+        pytest.param('loop_sustain', 'loop_start=32 loop_end=511', 1, id='sustain'),
+    ],
+)
+def test_pinned_mixed_region_releases_only_the_note_started_voice(
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+    loop_mode: str,
+    loop_bounds: str,
+    late_gain: int,
 ) -> None:
     probe = request.config.getoption('--sfizz-pressure-probe')
     if not probe:
         pytest.skip('Controller trigger qualification requires the pinned sfizz probe')
-    folder = reference_paths[3] / 'controller-unlooped-mixed'
+    folder = reference_paths[3] / f'controller-mixed-{loop_mode}'
     folder.mkdir()
     rate = harness.RATE
     soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
     sfz = folder / 'instrument.sfz'
     sfz.write_text(
         '<control> set_cc7=127\n'
-        '<region> sample=sample.wav key=69 end=8191 loop_mode=no_loop '
+        f'<region> sample=sample.wav key=69 end=8191 loop_mode={loop_mode} '
+        f'{loop_bounds} '
         'pan=-100 amp_veltrack=0 ampeg_release=0.005 on_locc20=64\n'
     )
     events = folder / 'events.txt'
@@ -597,11 +612,14 @@ def test_pinned_unlooped_mixed_region_releases_only_the_note_started_voice(
     audio = _probe(sfz, events, probe, 256)
     starts = np.flatnonzero(np.diff(audio[:, 0], prepend=0) > 8 * harness.PCM_ERROR)
     np.testing.assert_array_equal(starts, [512, 1024])
-    rendered = _assert_controller_translation(sfz, events, probe, audio, starts)
-    for played in [audio, *rendered]:
+    level = audio[[576, 1536, 4096, 8192, 10240], 0]
+    np.testing.assert_allclose(
+        level / level[0], [1, 2, 1, 1, late_gain], atol=0.001, rtol=0
+    )
+    for played in _assert_controller_translation(sfz, events, probe, audio, starts):
         level = played[[576, 1536, 4096, 8192, 10240], 0]
         np.testing.assert_allclose(
-            level / level[0], [1, 2, 1, 1, 0], atol=0.001, rtol=0
+            level / level[0], [1, 2, 1, 1, late_gain], atol=0.001, rtol=0
         )
 
 

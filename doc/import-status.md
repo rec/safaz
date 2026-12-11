@@ -119,15 +119,14 @@ range, sticky default, held conditions and previous-note conditions for the
 verified profile. `on_loccN`/`on_hiccN` now imports explicit
 one-shot note-independent regions with one controller and an explicit MIDI
 binding. Repeated matching messages trigger separate voices without changing
-note history. Ambiguous combinations, note-dependent processing, and
-looped controller voices remain diagnosed. These one-shot regions
-round-trip with their explicit MIDI binding.
+note history. These one-shot regions round-trip with their explicit MIDI
+binding.
 `controller_trigger_response="sfizz_changes"` also imports and exports
-unlooped attack regions that respond to both played notes and controller
-messages. Explicit `no_loop` regions release notes on note-off and leave
-controller-started voices playing. The note gets its own velocity gain and the controller start uses
-unity gain. This includes custom note velocity curves and partial tracking.
-Controller-enabled regions can share a
+attack regions that respond to both played notes and controller messages.
+In `no_loop` and indefinite forward loops, note-off releases the note-started
+voice and the controller-started voice keeps playing. The note gets its own
+velocity gain, including custom curves and partial tracking. The controller
+start uses unity gain. Controller-enabled regions can share a
 sequence position between mapped notes, in-range CC messages, and MIDI
 channel pressure (controller 129), including repeats that do not produce sound.
 The same profile supports pitch-wheel starts for nonnegative wheel values

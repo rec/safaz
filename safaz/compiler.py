@@ -1904,6 +1904,21 @@ def _slot(
             )
         )
         if (
+            control_trigger is not None
+            and sample_slice.loop is not None
+            and (
+                sample_slice.loop.direction != enums.Direction.forward
+                or result.get('direction') == enums.Direction.backward
+                or sample_slice.loop.repeat_count is not None
+            )
+        ):
+            _add_unimplemented(
+                unimplemented,
+                declarations['loop_mode'],
+                'SFZ controller starts with loops require indefinite forward traversal',
+            )
+            return None
+        if (
             sample_count_response == 'sfizz_repeat'
             and isinstance(plays := result.get('play_count'), int)
             and plays > 1
@@ -4292,11 +4307,12 @@ def _control_trigger(
             'SFZ controller trigger requires explicit key=-1 to disable note selection'
         )
     elif values.get('loop_mode') != 'one_shot' and not (
-        sfizz_changes and values.get('loop_mode') == 'no_loop'
+        sfizz_changes
+        and values.get('loop_mode') in ('no_loop', 'loop_continuous', 'loop_sustain')
     ):
         reason = (
             'SFZ controller trigger requires explicit one-shot playback '
-            'or no_loop with sfizz_changes'
+            'or an explicit supported loop mode with sfizz_changes'
         )
     elif switches and (
         not sfizz_changes

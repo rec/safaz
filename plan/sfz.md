@@ -1077,12 +1077,15 @@ without a terminal hold remain open.
   controller voice reaches the same held gain as a later start.
   Explicit `no_loop` regions now support mixed starts. Note-off releases the
   note-started voice while the controller-started voice plays to sample end.
+  Mixed regions with indefinite forward `loop_continuous` and `loop_sustain`
+  also release only the note voice. The controller voice continues wrapping.
   The `portable_seeded` variation profile imports and exports random
   gates on controller-enabled regions. The pinned fixture and enge
   share a draw across regions and count only CCs that pass the gate in
   the region sequence. Each player supplies its own draw values.
-  Other extended CCs, looped mixed regions, combined switch latches, and
-  key and velocity crossfades on controller-enabled slots remain open.
+  Other extended CCs, finite or non-forward controller loops, combined
+  switch latches, and key and velocity crossfades on controller-enabled
+  slots remain open.
   Timed chokes use the existing exponential release when the choke and
   note-release times match. The explicit portable fade covers other
   positive durations with a linear gain ramp. uFor now defines a retirement
