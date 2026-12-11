@@ -58,6 +58,7 @@ privileges and skips only when Windows reports that privilege is unavailable.
 
 - [Conversion contract](doc/conversion.md)
 - [Opcode support](doc/sfz-support.md)
+- [File-backed SFZ prerelease scope and verification](doc/prerelease.md)
 - [Remaining work](plan/sfz.md)
 
 Development uses `uv sync`, `uv run pytest`, `uv run ruff check safaz test`, and

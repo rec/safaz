@@ -850,6 +850,37 @@ def test_pinned_combined_switches_replace_the_same_region_latch(
     _assert_controller_translation(sfz, events, probe, audio, starts)
 
 
+def test_pinned_file_mapping_pitch_and_gain_on_all_sampler_paths(
+    reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Sample mapping qualification requires the pinned sfizz probe')
+    folder = reference_paths[3] / 'file-mapping-pitch-gain'
+    folder.mkdir()
+    rate = harness.RATE
+    source = np.zeros(rate)
+    source[96:1024] = 0.125
+    soundfile.write(folder / 'sample.wav', source, rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<global> sample=sample.wav end=1023 loop_mode=one_shot pan=-100 '
+        'amp_veltrack=0 lovel=64 hivel=127\n'
+        '<region> key=69\n'
+        '<region> lokey=81 hikey=81 pitch_keycenter=69 volume=-6\n'
+    )
+    events = folder / 'events.txt'
+    events.write_text('512 n 69 127\n2048 n 69 63\n4096 n 81 127\n')
+    audio = _probe(sfz, events, probe, 256)
+    starts = np.flatnonzero(np.diff(audio[:, 0], prepend=0) > 8 * harness.PCM_ERROR)
+    np.testing.assert_array_equal(starts, [608, 4144])
+    renders = _assert_controller_translation(sfz, events, probe, audio, starts)
+    for played in [audio, *renders]:
+        level = played[starts + 64, 0]
+        np.testing.assert_allclose(level[1] / level[0], 10 ** (-6 / 20), atol=0.001)
+
+
 def test_pinned_combined_switches_latch_note_only_regions(
     reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
 ) -> None:
