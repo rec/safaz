@@ -445,6 +445,10 @@ def compile_instrument(
             or CONTROLLER_TRIGGER.fullmatch(opcode.opcode)
             or CONTROLLER_CROSSFADE.fullmatch(opcode.opcode)
         )
+        and not (
+            int(match[2]) == CHANNEL_PRESSURE_CC
+            and CONTROLLER_TRIGGER.fullmatch(opcode.opcode)
+        )
     }
     controller_numbers.update(controller_defaults)
     live_cc_responses = {
@@ -675,12 +679,21 @@ def compile_instrument(
     )
     document = None
     has_bend = any(b.name == 'pitch-bend' for s in slots for b in s.bindings)
-    has_pressure = any(
-        c.control == 'channel-pressure' for s in slots for c in s.control_conditions
-    ) or any(
-        isinstance(b, processing.ControlBinding) and b.control == 'channel-pressure'
-        for s in slots
-        for b in s.bindings
+    has_pressure = (
+        any(
+            c.control == 'channel-pressure' for s in slots for c in s.control_conditions
+        )
+        or any(
+            isinstance(b, processing.ControlBinding) and b.control == 'channel-pressure'
+            for s in slots
+            for b in s.bindings
+        )
+        or any(
+            r.control == 'channel-pressure'
+            for s in slots
+            if s.control_trigger is not None
+            for r in s.control_trigger.ranges
+        )
     )
     has_key_pressure_modulation = any(
         isinstance(b, processing.ControlBinding) and b.control == 'key-pressure'
@@ -4205,7 +4218,10 @@ def _control_trigger(
         if match := CONTROLLER_TRIGGER.fullmatch(opcode.opcode):
             edge, controller = match.groups()
             number = _integer(
-                controller, 'SFZ controller number', minimum=0, maximum=127
+                controller,
+                'SFZ controller number',
+                minimum=0,
+                maximum=CHANNEL_PRESSURE_CC,
             )
             ranges.setdefault(number, {})[edge] = _integer(
                 opcode.value, opcode.opcode, minimum=-1, maximum=127
@@ -4213,7 +4229,9 @@ def _control_trigger(
             declarations.append(opcode)
     control_only = values.get('key') == '-1'
     reason = None
-    if len(ranges) != 1 and not sfizz_changes:
+    if CHANNEL_PRESSURE_CC in ranges and not sfizz_changes:
+        reason = 'SFZ channel pressure triggers require the sfizz_changes profile'
+    elif len(ranges) != 1 and not sfizz_changes:
         reason = 'Multiple SFZ triggering controllers require the sfizz_changes profile'
     elif 'trigger' in values and (control_only or values['trigger'] != 'attack'):
         reason = 'SFZ controller trigger combined with explicit trigger is not defined'
@@ -4293,7 +4311,13 @@ def _control_trigger(
         return None
     primary, *additional = (
         selection.ControlCondition(
-            control='sustain' if n == 64 else f'cc-{n}',
+            control=(
+                'channel-pressure'
+                if n == CHANNEL_PRESSURE_CC
+                else 'sustain'
+                if n == 64
+                else f'cc-{n}'
+            ),
             minimum_value=r.get('lo', 0) / 127,
             maximum_value=r.get('hi', 127) / 127,
         )

@@ -610,6 +610,7 @@ def write(
                     'lochanaft=',
                     'cutoff_chanaft=',
                     'cutoff2_chanaft=',
+                    f'on_locc{CHANNEL_PRESSURE_CC}=',
                     *(
                         f'{t}_oncc{CHANNEL_PRESSURE_CC}='
                         for t in DIRECT_PRESSURE_TARGETS
@@ -759,6 +760,7 @@ def _region(
         controllers,
         path,
         issues,
+        pressure_control=pressure_control,
         sfizz_changes=controller_trigger_response == 'sfizz_changes',
     )
     if slot.control_trigger is not None and not control:
@@ -1730,11 +1732,14 @@ def _control_trigger_export(
     path: str,
     issues: list[UnimplementedFeature],
     *,
+    pressure_control: str | None,
     sfizz_changes: bool,
 ) -> list[Opcode]:
     trigger = slot.control_trigger
     if trigger is None:
         return []
+    if sfizz_changes and pressure_control is not None:
+        controllers = controllers | {pressure_control: CHANNEL_PRESSURE_CC}
     bounds = [
         b
         for r in trigger.ranges

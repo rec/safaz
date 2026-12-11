@@ -519,7 +519,8 @@ def support_table() -> str:
         'profile accepts several triggering CCs, omitted endpoints, and '
         'changed values only. It also supports mixed note and controller '
         'one-shots and region-local sequence positions shared by mapped notes '
-        'and in-range CC messages. Export preserves exact 7-bit ranges under '
+        'and in-range CC messages or channel pressure (129). Export preserves '
+        'exact 7-bit ranges under '
         'the matching profile.',
         '',
         'Live CC crossfades require a shared MIDI binding, explicit 7-bit '

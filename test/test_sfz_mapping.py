@@ -1183,6 +1183,32 @@ def test_unqualified_mixed_controller_processing_keeps_a_located_diagnostic(
     assert any(i.location.opcode == 'on_locc21' for i in compiled.unimplemented)
 
 
+def test_sfizz_channel_pressure_trigger_uses_the_midi_pressure_binding() -> None:
+    contents = (
+        '<region> sample=sample.wav key=-1 pitch_keytrack=0 '
+        'loop_mode=one_shot amp_veltrack=0 on_locc129=64 on_hicc129=127'
+    )
+    binding = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+    unsupported = _compile(contents, midi_binding=binding)
+    assert unsupported.instrument is None
+    assert any(i.location.opcode == 'on_locc129' for i in unsupported.unimplemented)
+
+    result = _compile(
+        contents, midi_binding=binding, controller_trigger_response='sfizz_changes'
+    )
+    assert result.complete and result.instrument and result.binding
+    (slot,) = result.instrument.body.slots
+    assert slot.control_trigger is not None
+    assert slot.control_trigger.control == 'channel-pressure'
+    (midi,) = result.binding.body.midi
+    assert midi.channel_pressure == 'channel-pressure'
+    assert all(c.number != 129 for c in midi.controllers)
+
+
 @pytest.mark.parametrize('mixed', [False, True])
 def test_cc_triggers_keep_binding_requirements_explicit(mixed: bool) -> None:
     result = _compile(

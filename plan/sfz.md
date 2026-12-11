@@ -1048,9 +1048,12 @@ without a terminal hold remain open.
   restores that position from checkpoints. The pinned fixtures cover mixed
   and controller-only sequences, identical sfizz re-exports, and matching
   start frames and relative levels in both enge offline engines and native
-  live playback. Extended CCs, non-one-shot mixed regions, custom velocity
-  processing, keyswitches, random conditions, and crossfades on
-  controller-enabled slots remain open.
+  live playback. Extended CC 129 binds MIDI channel pressure. It can share
+  the region sequence with ordinary CCs. The pinned fixture verifies range
+  boundaries, repeated pressure, and identical re-export audio. Other
+  extended CCs, non-one-shot mixed regions, custom velocity processing,
+  keyswitches, random conditions, and crossfades on controller-enabled
+  slots remain open.
   Timed chokes use the existing exponential release when the choke and
   note-release times match. The explicit portable fade covers other
   positive durations with a linear gain ramp. uFor now defines a retirement
