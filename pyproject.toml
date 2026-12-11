@@ -29,7 +29,7 @@ reference = ["enge", "numpy", "mido"]
 override-dependencies = [
     "reccy @ git+https://github.com/rec/reccy.git@a140875bafe35354530853ff473e2e22ac203719",
     "middy @ git+ssh://git@github.com/rec/middy.git@145a4808b4829782f260ed5afced53793f6a030f",
-    "ufor @ git+ssh://git@github.com/rec/ufor.git@b60b4fc8c191ad8181d1dabc5b85bcb1cb0ca88c",
+    "ufor @ git+ssh://git@github.com/rec/ufor.git@7d485b2f6c435e6996510a93031fe57c2e9499ab",
     "envelfo @ git+ssh://git@github.com/rec/envelfo.git@1395d15a27a04d339767ed3eefd2ff3719f354a1",
 ]
 
