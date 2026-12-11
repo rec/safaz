@@ -1096,6 +1096,10 @@ without a terminal hold remain open.
   controller voice reaches the same held gain as a later start.
   Explicit `no_loop` regions now support mixed starts. Note-off releases the
   note-started voice while the controller-started voice plays to sample end.
+  The `sfizz_changes` profile also preserves fixed `delay` on controller-only
+  one-shots and mixed regions that admit note-off before onset. Pinned
+  fixtures verify that an early note-off cancels only the pending note
+  voice. The controller voice still starts at its delayed frame.
   Mixed regions with `loop_continuous` and `loop_sustain` also release only
   the note voice. The controller voice continues wrapping until it exhausts
   any `loop_count` and plays out the source tail. Pinned fixtures cover

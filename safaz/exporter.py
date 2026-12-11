@@ -1834,6 +1834,7 @@ def _control_trigger_export(
             and not sfizz_reverse_coordinates
         )
         or slot.playback.start_delay_seconds
+        and not sfizz_changes
         or not control_only
         and not sfizz_changes
         or control_only

@@ -1095,6 +1095,52 @@ def test_pinned_controller_enabled_one_shots_hold_the_terminal_frame(
         np.testing.assert_allclose(later / tail, np.exp(-1), rtol=0, atol=0.005)
 
 
+@pytest.mark.parametrize(
+    ('mapping', 'mode', 'expected'),
+    [
+        pytest.param(
+            'key=-1 pitch_keytrack=0', 'one_shot', [8048], id='controller-only'
+        ),
+        pytest.param('key=69', 'no_loop', [8048, 10096], id='mixed'),
+        pytest.param(
+            'key=69',
+            'loop_sustain loop_start=0 loop_end=255',
+            [8048, 10096],
+            id='mixed-sustain-loop',
+        ),
+    ],
+)
+def test_pinned_fixed_delay_preserves_controller_starts(
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+    mapping: str,
+    mode: str,
+    expected: list[int],
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Sample start delay requires the pinned sfizz probe')
+    folder = reference_paths[3] / f'controller-fixed-delay-{request.node.callspec.id}'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        f'<region> sample=sample.wav {mapping} loop_mode={mode} delay=0.125 end=383 '
+        'pan=-100 amp_veltrack=0 on_locc20=64\n'
+    )
+    events = folder / 'events.txt'
+    events.write_text(
+        '512 n 69 127\n1024 f 69 0\n2048 c 20 80\n3072 n 20 127\n'
+        '3328 f 20 0\n4096 n 69 127\n12288 f 69 0\n'
+    )
+    audio = _probe(sfz, events, probe, 256)
+    starts = np.flatnonzero(np.diff(audio[:, 0], prepend=0) > 8 * harness.PCM_ERROR)
+    np.testing.assert_array_equal(starts, expected)
+    _assert_controller_translation(sfz, events, probe, audio, starts)
+
+
 def test_controller_random_gate_counts_only_messages_that_pass_the_draw(
     reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
 ) -> None:

@@ -1947,6 +1947,9 @@ def _slot(
             playback_mode,
             sample_count_response != 'portable_one_shot',
             sample_count_response == 'sfizz_repeat',
+            allow_control_only_delay=(
+                control_only and controller_trigger_response == 'sfizz_changes'
+            ),
         )
         start_frame = result.pop('start_frame', 0)
         end_frame = result.pop('end_frame', metadata.frames)
@@ -3516,6 +3519,8 @@ def _playback(
     mode: str | None,
     sfizz_count_order: bool,
     sfizz_repeat: bool,
+    *,
+    allow_control_only_delay: bool,
 ) -> dict[str, object]:
     result: dict[str, object] = {}
     reversed_stream = sfizz_reverse_coordinates and values.get('direction') == 'reverse'
@@ -3677,6 +3682,7 @@ def _playback(
             delay_opcode,
             unimplemented,
             one_shot_attack=not release_trigger
+            and not allow_control_only_delay
             and result.get('mode') == enums.PlaybackMode.one_shot,
         )
         if delay is not None:
