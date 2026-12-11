@@ -1040,8 +1040,15 @@ without a terminal hold remain open.
   offline backends and native live start voices on the same frames, and
   native live replays the overlapping tails from its snapshot. uFor retains the
   previous value per part and control across selection checkpoint restore.
-  Mixed note-and-controller regions, extended CCs, and sequence counters
-  shared between controller and note starts remain open.
+  Pinned fixtures also verify that a region with an ordinary key mapping and
+  `on_loccN` can start from either kind of event. Both starts observe the
+  region's current CC gate. The note start applies its velocity curve, and
+  the CC start uses unity velocity gain even when the triggering value is
+  below 127. Eligible notes and in-range CC messages advance one region
+  sequence counter. An unchanged in-range CC advances it without starting
+  audio in the tested sequence. The portable contract for combined starts
+  and their shared sequence still needs implementation. Extended CCs remain
+  open.
   Timed chokes use the existing exponential release when the choke and
   note-release times match. The explicit portable fade covers other
   positive durations with a linear gain ramp. uFor now defines a retirement

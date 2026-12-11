@@ -135,6 +135,80 @@ def test_controller_ranges_use_changed_values_and_shared_conditions(
     soundfile.write(folder / 'live.wav', live, rate, subtype='FLOAT')
 
 
+def test_pinned_mixed_note_and_controller_region_keeps_both_start_rules(
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Mixed controller and note starts require the pinned sfizz probe')
+    folder = reference_paths[3] / 'controller-trigger-mixed-note'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127 set_cc21=127\n'
+        '<region> sample=sample.wav key=69 end=383 loop_mode=one_shot pan=-100 '
+        'locc21=64 on_locc20=64 amp_veltrack=100\n'
+    )
+    events = folder / 'events.txt'
+    events.write_text(
+        '2048 n 69 64\n'
+        '6144 c 20 96\n'
+        '10240 c 20 64\n'
+        '14336 c 21 0\n'
+        '16384 n 69 127\n'
+        '18432 c 20 96\n'
+        '20480 c 21 127\n'
+        '22528 n 69 127\n'
+        '26624 c 20 64\n'
+        '30720 n 68 127\n'
+    )
+    audio = _probe(sfz, events, probe, 256)
+    starts = np.flatnonzero(np.diff(audio[:, 0], prepend=0) > 8 * harness.PCM_ERROR)
+    assert starts.tolist() == [2048, 6144, 10240, 22528, 26624]
+    soft_note, first_cc, second_cc, loud_note, last_cc = audio[starts + 64, 0]
+    assert loud_note > 0.01
+    assert soft_note / loud_note == pytest.approx(
+        (64 / 127) ** 2, abs=harness.PCM_ERROR
+    )
+    np.testing.assert_array_equal([first_cc, second_cc, last_cc], loud_note)
+
+
+def test_pinned_mixed_note_and_controller_region_shares_sequence_counter(
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Shared sequences require the pinned sfizz probe')
+    folder = reference_paths[3] / 'controller-trigger-mixed-sequence'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<region> sample=sample.wav key=69 end=383 loop_mode=one_shot pan=-100 '
+        'on_locc20=64 seq_length=2 seq_position=2 amp_veltrack=0\n'
+    )
+    events = folder / 'events.txt'
+    events.write_text(
+        '256 n 69 127\n'
+        '768 c 20 80\n'
+        '1280 c 20 80\n'
+        '1792 n 69 127\n'
+        '2304 c 20 0\n'
+        '2816 n 69 127\n'
+        '3200 n 68 127\n'
+        '3328 c 20 96\n'
+    )
+    audio = _probe(sfz, events, probe, 256)
+    starts = np.flatnonzero(np.diff(audio[:, 0], prepend=0) > 8 * harness.PCM_ERROR)
+    assert starts.tolist() == [768, 1792, 3328]
+
+
 def _probe(sfz: Path, events: Path, probe: str, block: int) -> np.ndarray:
     preloaded = sfz.with_stem(f'{sfz.stem}-preloaded')
     preloaded.write_text(
