@@ -1510,8 +1510,10 @@ With `sfizz_changes`, an attack region using explicit `one_shot`,
 its note mapping or its controller ranges.
 In `no_loop`, note-off releases the note-started voice. A controller
 start has no note to release and continues to the end of the sample.
-With an indefinite forward loop, the controller-started voice stays in the
-loop when the matching note is released.
+With a loop, the controller-started voice stays in the loop when the matching
+note is released. A finite `loop_count` still limits wrapping. The loop
+must follow the sample's playback direction. Reverse loops require
+`reverse_coordinates="sfizz_stream"`.
 The note start uses
 the played note and velocity. The controller start has no note identity
 and uses the region's pitch center and unity velocity gain. Mixed starts

@@ -1079,8 +1079,11 @@ without a terminal hold remain open.
   controller voice reaches the same held gain as a later start.
   Explicit `no_loop` regions now support mixed starts. Note-off releases the
   note-started voice while the controller-started voice plays to sample end.
-  Mixed regions with indefinite forward `loop_continuous` and `loop_sustain`
-  also release only the note voice. The controller voice continues wrapping.
+  Mixed regions with `loop_continuous` and `loop_sustain` also release only
+  the note voice. The controller voice continues wrapping until it exhausts
+  any `loop_count` and plays out the source tail. Pinned fixtures cover
+  forward and reflected reverse traversal under `sfizz_stream`, including
+  a finite reverse sustain loop at 48 kHz and unity pitch.
   The `portable_seeded` variation profile imports and exports random
   gates on controller-enabled regions. The pinned fixture and enge
   share a draw across regions and count only CCs that pass the gate in
@@ -1093,9 +1096,9 @@ without a terminal hold remain open.
   note-derived CCs 131 through 137, 140, and 141 without dispatching
   controller starts from MIDI note events. Controls above 130 report a
   located diagnostic. Triggering them from explicit host automation
-  needs an input contract. Finite or non-forward controller loops,
-  combined release switches, reversed outgoing key fades, and an omitted
-  outgoing velocity upper bound remain open.
+  needs an input contract. Controller loops whose direction differs from
+  sample traversal, combined release switches, reversed outgoing key fades,
+  and an omitted outgoing velocity upper bound remain open.
   Timed chokes use the existing exponential release when the choke and
   note-release times match. The explicit portable fade covers other
   positive durations with a linear gain ramp. uFor now defines a retirement

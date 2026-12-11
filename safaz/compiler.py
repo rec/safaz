@@ -1944,15 +1944,16 @@ def _slot(
             control_trigger is not None
             and sample_slice.loop is not None
             and (
-                sample_slice.loop.direction != enums.Direction.forward
+                sample_slice.loop.direction
+                != result.get('direction', enums.Direction.forward)
                 or result.get('direction') == enums.Direction.backward
-                or sample_slice.loop.repeat_count is not None
+                and not sfizz_reverse_coordinates
             )
         ):
             _add_unimplemented(
                 unimplemented,
                 declarations['loop_mode'],
-                'SFZ controller starts with loops require indefinite forward traversal',
+                'SFZ controller loops must follow the playback stream',
             )
             return None
         if (

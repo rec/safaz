@@ -767,6 +767,7 @@ def _region(
         pressure_control=pressure_control,
         key_pressure_control=key_pressure_control,
         sfizz_changes=controller_trigger_response == 'sfizz_changes',
+        sfizz_reverse_coordinates=sfizz_reverse_coordinates,
         allow_cc_fades=cc_crossfade_response == 'sfizz_endpoints',
         seeded_variation=seeded_variation,
     )
@@ -1749,6 +1750,7 @@ def _control_trigger_export(
     pressure_control: str | None,
     key_pressure_control: str | None,
     sfizz_changes: bool,
+    sfizz_reverse_coordinates: bool,
     allow_cc_fades: bool,
     seeded_variation: bool,
 ) -> list[Opcode]:
@@ -1769,6 +1771,7 @@ def _control_trigger_export(
     key = _pitch_key(trigger.pitch_hz)
     playback_settings = document.body.settings.playback
     playback_mode = slot.playback.mode or playback_settings.mode
+    direction = slot.playback.direction or playback_settings.direction
     loop = (
         next(s.loop for s in document.body.slices if s.name == slot.slice)
         if not isinstance(slot, GeneratedSampleSlot)
@@ -1800,10 +1803,11 @@ def _control_trigger_export(
         and not (sfizz_changes and playback_mode == enums.PlaybackMode.while_held)
         or loop is not None
         and (
-            loop.direction != enums.Direction.forward
-            or (slot.playback.direction or playback_settings.direction)
-            != enums.Direction.forward
-            or loop.repeat_count is not None
+            not sfizz_changes
+            or loop.direction != direction
+            or direction == enums.Direction.mirror
+            or direction == enums.Direction.backward
+            and not sfizz_reverse_coordinates
         )
         or slot.playback.start_delay_seconds
         or not control_only
