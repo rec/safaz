@@ -850,6 +850,43 @@ def test_pinned_combined_switches_replace_the_same_region_latch(
     _assert_controller_translation(sfz, events, probe, audio, starts)
 
 
+def test_pinned_combined_switches_latch_note_only_regions(
+    reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Combined switches require the pinned sfizz probe')
+    folder = reference_paths[3] / 'note-only-switch-latch'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<global> sample=sample.wav sw_lokey=24 sw_hikey=26 sw_default=25 '
+        'end=383 loop_mode=one_shot pan=-100 amp_veltrack=0\n'
+        '<region> key=69 sw_lolast=24 sw_hilast=25 sw_down=26\n'
+        '<region> key=74 sw_last=26\n'
+    )
+    events = folder / 'events.txt'
+    events.write_text(
+        '256 n 69 127\n'
+        '1024 f 69 0\n'
+        '2048 n 26 127\n'
+        '2560 n 69 127\n'
+        '3328 f 69 0\n'
+        '3840 f 26 0\n'
+        '4352 n 69 127\n'
+        '5120 f 69 0\n'
+        '6144 n 24 127\n'
+        '6656 n 69 127\n'
+    )
+    audio = _probe(sfz, events, probe, 256)
+    starts = np.flatnonzero(np.diff(audio[:, 0], prepend=0) > 8 * harness.PCM_ERROR)
+    np.testing.assert_array_equal(starts, [256, 2560, 6656])
+    _assert_controller_translation(sfz, events, probe, audio, starts)
+
+
 def test_pinned_controller_started_voices_follow_live_cc_crossfades(
     reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
 ) -> None:

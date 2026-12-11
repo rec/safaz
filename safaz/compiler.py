@@ -1741,7 +1741,12 @@ def _slot(
         return None
     switch_count = len({'sw_down', 'sw_up'} & values.keys()) + bool(sticky_keys)
     combined_latch = (
-        (control_trigger is not None or release_history)
+        (
+            control_trigger is not None
+            or release_history
+            or controller_trigger_response == 'sfizz_changes'
+            and values.get('trigger', 'attack') == 'attack'
+        )
         and switch_count > 1
         and articulations is not None
     )

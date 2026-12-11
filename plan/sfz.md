@@ -1088,6 +1088,9 @@ without a terminal hold remain open.
   sticky keys in an interval and still honor a held edge on the same key.
   Pinned fixtures cover the default inside an interval, an unassigned
   keyswitch, and held edge precedence for note and controller starts.
+  The `sfizz_changes` profile also uses this latch on note-only attack
+  regions. A pinned fixture checks that a held edge can enable a note
+  while the selected articulation is outside the sticky interval.
   The `sfizz_endpoints` CC crossfade profile now also covers controller-enabled
   slots. The pinned fixture and enge verify that an already playing
   controller voice reaches the same held gain as a later start.

@@ -535,6 +535,7 @@ def support_table() -> str:
         'in one latch and a shared consumed range, and can test the previous note-on. '
         '`sw_lolast` and `sw_hilast` select an inclusive sticky interval. '
         'A sticky interval can share a latch with held switch edges. '
+        '`sfizz_changes` also applies that latch to note-only attack regions. '
         'Unassigned keys in sticky ranges preserve the selected articulation. '
         'Live CC fades use '
         '`cc_crossfade_response="sfizz_endpoints"`. Key and velocity fades '

@@ -469,7 +469,13 @@ def write(
             and instrument.body.logical_release_at_note_off
         )
         conditions = _keyswitch_opcodes(
-            slot, articulations, switches, i, issues, release_history
+            slot,
+            articulations,
+            switches,
+            i,
+            issues,
+            release_history,
+            sfizz_changes=controller_trigger_response == 'sfizz_changes',
         )
         conditions.extend(
             _controller_conditions(
@@ -1949,6 +1955,8 @@ def _keyswitch_opcodes(
     index: int,
     issues: list[UnimplementedFeature],
     release_history: bool,
+    *,
+    sfizz_changes: bool,
 ) -> list[Opcode]:
     path = f'body.slots[{index}]'
     result: list[Opcode] = []
@@ -1968,7 +1976,12 @@ def _keyswitch_opcodes(
         if (
             articulations is not None
             and switches is not None
-            and (slot.control_trigger is not None or release_history)
+            and (
+                slot.control_trigger is not None
+                or release_history
+                or sfizz_changes
+                and slot.trigger == enums.TriggerKind.start
+            )
             and not slot.articulations
             and not slot.key_conditions
             and (
