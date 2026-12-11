@@ -1399,14 +1399,16 @@ CC11, respectively, still use the implicit routes.
 ## Release conditions
 
 `release_key_response="sfizz_live"` enables `loccN`/`hiccN`,
-`sw_previous`, and one held switch condition on `trigger=release_key`.
+`sw_previous`, and held switch conditions on `trigger=release_key`.
 The region reads the controller values and switch state at physical
 note-off, even while sustain is held. The played note can start a physical
 release region without a matching attack region. Previous-note history
 includes note-ons after the released note started. `sw_down` or `sw_up` can share
-the region with `sw_previous`. Combining held switches with each other
-or with `sw_last` remains diagnosed because pinned sfizz uses a single
-latch for those switch conditions. Use the same profile for export.
+the region with `sw_previous`. Combining `sw_down`, `sw_up`, and
+`sw_last` updates a single region latch. A physical edge takes precedence
+over a sticky change on the same event. A sparse sticky range also needs
+`controller_trigger_response="sfizz_changes"`. Use the same profiles for
+export.
 
 `logical_release_response="sfizz_note_off"` enables the same conditions on
 `trigger=release`. uFor records eligible regions for each trigger at physical

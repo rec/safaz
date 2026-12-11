@@ -1710,7 +1710,7 @@ def _slot(
             )
     held_switch_count = len({'sw_down', 'sw_up', 'sw_last'} & values.keys())
     combined_latch = (
-        control_trigger is not None
+        (control_trigger is not None or release_history)
         and held_switch_count > 1
         and articulations is not None
     )
@@ -1720,6 +1720,17 @@ def _slot(
         else None
     )
     if combined_latch and articulations is not None:
+        if sticky is not None and any(
+            k.articulation is None and not k.preserve_selection
+            for k in articulations.keys
+        ):
+            _add_unimplemented(
+                unimplemented,
+                declarations['sw_last'],
+                'Combined switches on a sparse range require '
+                'controller_trigger_response="sfizz_changes"',
+            )
+            return None
         down = _key(values['sw_down'], 'sw_down') if 'sw_down' in values else None
         up = _key(values['sw_up'], 'sw_up') if 'sw_up' in values else None
         press = {up: False} if up is not None else {}
@@ -1749,12 +1760,6 @@ def _slot(
             )
         elif name == 'sw_previous':
             kwargs['previous_key'] = key
-        elif release_history and held_switch_count > 1:
-            _add_unimplemented(
-                unimplemented,
-                declarations[name],
-                'Pinned sfizz shares one latch across release switch conditions',
-            )
         elif (
             not combined_latch
             and articulations is not None

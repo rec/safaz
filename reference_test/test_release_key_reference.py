@@ -6,31 +6,43 @@ import numpy as np
 import pytest
 import soundfile
 from enge import midi, sample_instrument
+from enge.live import NativeLiveEngine
 from enge.performance import MidiConverter
 from ufor.interface import ScoreReference
 from ufor.samples import trace
 
+from safaz.exporter import write
 from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
 
 
-@pytest.mark.parametrize('held', [True, False], ids=['sw_down', 'sw_up'])
 @pytest.mark.parametrize(
-    ('trigger', 'with_attack'),
-    [('release_key', True), ('release', True), ('release_key', False)],
-    ids=['physical', 'logical', 'attack-free'],
+    ('trigger', 'with_attack', 'held', 'combined'),
+    [
+        pytest.param('release_key', True, True, False, id='physical-down'),
+        pytest.param('release_key', True, False, False, id='physical-up'),
+        pytest.param('release', True, True, False, id='logical-down'),
+        pytest.param('release', True, False, False, id='logical-up'),
+        pytest.param('release_key', False, True, False, id='attack-free-down'),
+        pytest.param('release_key', False, False, False, id='attack-free-up'),
+        pytest.param('release_key', True, True, True, id='physical-sticky-down'),
+        pytest.param('release', True, True, True, id='logical-sticky-down'),
+    ],
 )
 def test_release_checks_physical_note_off_state(
     held: bool,
     trigger: str,
     with_attack: bool,
+    combined: bool,
     reference_paths: tuple[Path, Path, Path, Path],
 ) -> None:
     _, executable, _, output = reference_paths
     rate = harness.RATE
     switch = 'sw_down' if held else 'sw_up'
     folder = (
-        output / f'{trigger}-{switch}-{"with-attack" if with_attack else "tail-only"}'
+        output
+        / f'{trigger}-{switch}-{"with-attack" if with_attack else "tail-only"}'
+        / ('combined' if combined else 'held')
     )
     harness.create_inputs(
         harness.Case(name='unity', notes=[harness.Note(tick=100)], end_tick=2500),
@@ -38,14 +50,18 @@ def test_release_checks_physical_note_off_state(
     )
     sfz = folder / 'instrument.sfz'
     attack_keys = 'lokey=60 hikey=63' if with_attack else 'key=59'
+    switch_key = 25 if combined else 24
+    sticky = ' sw_last=24' if combined else ''
+    other_switch = '<region> sample=a.wav key=59 sw_last=25 loop_mode=no_loop\n'
     # Keep the attack active through pedal-up with preloaded frames.
     sfz.write_text(
         '<control> set_cc7=127\n'
-        '<global> sw_lokey=24 sw_hikey=24 amp_veltrack=0 pitch_keytrack=0\n'
+        f'<global> sw_lokey=24 sw_hikey={switch_key} amp_veltrack=0 pitch_keytrack=0\n'
         f'<region> sample=a.wav {attack_keys} '
         'loop_mode=loop_continuous loop_start=0 loop_end=3999\n'
         f'<region> sample=b.wav lokey=60 hikey=63 trigger={trigger} '
-        f'{switch}=24 sw_previous=24 locc1=64 loop_mode=one_shot\n'
+        f'{switch}={switch_key}{sticky} sw_previous={switch_key} locc1=64 '
+        'loop_mode=one_shot\n' + (other_switch if combined else '')
     )
     attack = np.zeros((rate, 2))
     tail = attack.copy()
@@ -59,10 +75,10 @@ def test_release_checks_physical_note_off_state(
     for i in range(4):
         key = 60 + i
         track.append(mido.Message('note_on', note=key, velocity=127, time=100))
-        track.append(mido.Message('note_on', note=24, velocity=127, time=10))
+        track.append(mido.Message('note_on', note=switch_key, velocity=127, time=10))
         release_switch_first = held if i == 2 else not held
         if release_switch_first:
-            track.append(mido.Message('note_off', note=24, time=5))
+            track.append(mido.Message('note_off', note=switch_key, time=5))
         track.append(
             mido.Message('control_change', control=1, value=(0 if i == 1 else 127))
         )
@@ -72,7 +88,7 @@ def test_release_checks_physical_note_off_state(
         track.append(mido.Message('note_off', note=key, time=60))
         release_ticks.append(sum(m.time for m in track))
         if not release_switch_first:
-            track.append(mido.Message('note_off', note=24, time=5))
+            track.append(mido.Message('note_off', note=switch_key, time=5))
     track.append(mido.Message('control_change', control=64, value=0, time=500))
     pedal_up_tick = sum(m.time for m in track)
     # sfizz rounds the render length from the last playable MIDI event.
@@ -81,21 +97,38 @@ def test_release_checks_physical_note_off_state(
     performance.tracks.append(track)
     path = folder / 'performance.mid'
     performance.save(path)
+    reference = harness.render_reference(executable, folder, 256)
+    if combined:
+        start = (pedal_up_tick if trigger == 'release' else release_ticks[0]) * 25
+        assert np.min(reference[start + 64 : start + 512, 0]) > 100 * harness.PCM_ERROR
+    logical_profile = 'sfizz_note_off' if trigger == 'release' else 'diagnose'
     compiled = read(
         sfz,
         release_key_response='sfizz_live',
-        logical_release_response=(
-            'sfizz_note_off' if trigger == 'release' else 'diagnose'
-        ),
+        logical_release_response=logical_profile,
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
             repeated_key_release='oldest',
         ),
     )
-    assert compiled.complete and compiled.instrument is not None
+    assert compiled.complete and compiled.instrument is not None, compiled.unimplemented
     assert compiled.binding is not None
     document = compiled.instrument
+    if combined:
+        exported = write(
+            document,
+            midi_binding=compiled.binding,
+            release_key_response='sfizz_live',
+            logical_release_response=logical_profile,
+        )
+        assert exported.complete, exported.unimplemented
+        roundtrip = folder / 'roundtrip.sfz'
+        roundtrip.write_text(exported.contents)
+        np.testing.assert_array_equal(
+            harness.render_reference(executable, folder, 256, instrument=roundtrip),
+            reference,
+        )
     converter = MidiConverter(
         source='reference-test', binding=compiled.binding, instrument=document
     )
@@ -121,7 +154,6 @@ def test_release_checks_physical_note_off_state(
         for a, file in zip(document.assets, ('a.wav', 'b.wav'), strict=True)
     }
     prepared = sample_instrument.prepare(document, assets)
-    reference = harness.render_reference(executable, folder, 256)
     silent_ticks = release_ticks if trigger == 'release' else release_ticks[1:]
     windows = [slice(t * 25 + 64, t * 25 + 512) for t in [start_tick, *silent_ticks]]
     assert np.max(np.abs(reference[windows[0]])) > 100 * harness.PCM_ERROR
@@ -140,6 +172,18 @@ def test_release_checks_physical_note_off_state(
                 rtol=0,
                 atol=2 * harness.PCM_ERROR,
             )
+    if combined:
+        sampler = sample_instrument.PersistentSampler(prepared)
+        engine = NativeLiveEngine({'sampler': sampler}, rate)
+        live = np.empty((2 * rate, 2))
+        for start in range(0, 2 * rate, rate):
+            end = start + rate
+            block_actions = [a for a in actions if start <= a.tick < end]
+            engine.advance_into(
+                {'sampler': block_actions}, [], start, end, live[start:end]
+            )
+        soundfile.write(folder / 'live.wav', live, rate, subtype='FLOAT')
+        np.testing.assert_allclose(live, audio, rtol=0, atol=harness.FLOAT_ERROR)
 
 
 def test_overlapping_release_key_velocities(

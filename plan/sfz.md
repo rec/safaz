@@ -1102,8 +1102,13 @@ without a terminal hold remain open.
   controller starts from MIDI note events. Controls above 130 report a
   located diagnostic. Triggering them from explicit host automation
   needs an input contract. Controller loops whose direction differs from
-  sample traversal, combined release switches, reversed outgoing key fades,
+  sample traversal, reversed outgoing key fades,
   and an omitted outgoing velocity upper bound remain open.
+  Physical and pedal-delayed logical releases now capture combined sticky
+  and held switches in a single latch at physical note-off. The pinned
+  fixtures qualify a held key enabling the release while another
+  articulation is selected. Choke-generated release edges with combined
+  switches still need qualification.
   Timed chokes use the existing exponential release when the choke and
   note-release times match. The explicit portable fade covers other
   positive durations with a linear gain ramp. uFor now defines a retirement

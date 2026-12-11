@@ -1951,10 +1951,17 @@ def _keyswitch_opcodes(
         if (
             articulations is not None
             and switches is not None
-            and slot.control_trigger is not None
+            and (slot.control_trigger is not None or release_history)
             and not slot.articulations
             and not slot.key_conditions
-            and (latch.articulation is None or sticky_key is not None)
+            and (
+                latch.articulation is None
+                or sticky_key is not None
+                and all(
+                    k.articulation is not None or k.preserve_selection
+                    for k in articulations.keys
+                )
+            )
             and latch.initially_enabled
             == (sticky_key is not None and latch.articulation == articulations.default)
             and (len(press) + (sticky_key is not None) >= 2 or coincident)
