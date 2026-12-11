@@ -1083,9 +1083,11 @@ without a terminal hold remain open.
   gates on controller-enabled regions. The pinned fixture and enge
   share a draw across regions and count only CCs that pass the gate in
   the region sequence. Each player supplies its own draw values.
-  Other extended CCs, finite or non-forward controller loops, combined
-  switch latches, and key and velocity crossfades on controller-enabled
-  slots remain open.
+  Mixed regions support paired key and velocity crossfade bounds within
+  their note mappings. Note starts use the selected linear or square-root
+  curve. Controller starts retain unity onset gain. Other extended CCs,
+  finite or non-forward controller loops, combined switch latches, and
+  omitted or degenerate note fade bounds remain open.
   Timed chokes use the existing exponential release when the choke and
   note-release times match. The explicit portable fade covers other
   positive durations with a linear gain ramp. uFor now defines a retirement

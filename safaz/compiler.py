@@ -2855,7 +2855,15 @@ def _slot(
             sources=sources, parameters=parameters, routes=routes
         )
         kwargs['bindings'] = bindings
-    if layer_fades := [*_crossfades(values), *fades]:
+    note_fades = _crossfades(
+        values,
+        declarations,
+        unimplemented,
+        mixed_mapping=mapping if control_trigger is not None else None,
+    )
+    if note_fades is None:
+        return None
+    if layer_fades := [*note_fades, *fades]:
         kwargs['crossfades'] = layer_fades
     if result := _trigger(values, declarations, unimplemented):
         kwargs['trigger'] = result
@@ -4363,7 +4371,13 @@ def _control_trigger(
             or n.startswith('ampeg_vel2')
             or n.startswith(('xfin_', 'xfout_'))
             and not (
-                sfizz_changes and allow_cc_fades and CONTROLLER_CROSSFADE.fullmatch(n)
+                sfizz_changes
+                and (
+                    allow_cc_fades
+                    and CONTROLLER_CROSSFADE.fullmatch(n)
+                    or not control_only
+                    and n.endswith(('_lokey', '_hikey', '_lovel', '_hivel'))
+                )
             )
             or not control_only
             and (
@@ -4892,42 +4906,74 @@ def _velocity_envelope_times(
     return result
 
 
-def _crossfades(values: dict[str, str]) -> list[crossfade.KeyCrossfade]:
+def _crossfades(
+    values: dict[str, str],
+    declarations: dict[str, ParsedOpcode],
+    unimplemented: list[UnimplementedFeature],
+    *,
+    mixed_mapping: playback.Mapping | None,
+) -> list[crossfade.KeyCrossfade] | None:
     result: list[crossfade.KeyCrossfade] = []
     for source, suffix in (
         (enums.CrossfadeInput.key, 'key'),
         (enums.CrossfadeInput.velocity, 'vel'),
     ):
-        curve_value = values.get(f'xf_{suffix}curve', 'gain')
+        curve_value = values.get(
+            f'xf_{suffix}curve', 'power' if mixed_mapping is not None else 'gain'
+        )
         if curve_value not in ('gain', 'power'):
             raise ValueError(f'Unsupported xf_{suffix}curve: {curve_value}')
-        curve = (
-            enums.FadeCurve.linear
-            if curve_value == 'gain'
-            else enums.FadeCurve.equal_power
-        )
+        if curve_value == 'gain':
+            curve = enums.FadeCurve.linear
+        elif mixed_mapping is not None:
+            curve = enums.FadeCurve.square_root
+        else:
+            curve = enums.FadeCurve.equal_power
         for direction, prefix in (
             (enums.FadeDirection.fade_in, 'xfin'),
             (enums.FadeDirection.fade_out, 'xfout'),
         ):
-            low = values.get(f'{prefix}_lo{suffix}')
-            high = values.get(f'{prefix}_hi{suffix}')
+            low_opcode, high_opcode = f'{prefix}_lo{suffix}', f'{prefix}_hi{suffix}'
+            low, high = values.get(low_opcode), values.get(high_opcode)
             if low is None and high is None:
                 continue
             if low is None or high is None:
+                if mixed_mapping is not None:
+                    _add_unimplemented(
+                        unimplemented,
+                        declarations[high_opcode if low is None else low_opcode],
+                        'Mixed SFZ note fades require both explicit endpoints',
+                    )
+                    return None
                 raise ValueError(
-                    f'{prefix}_lo{suffix} and {prefix}_hi{suffix} are required together'
+                    f'{low_opcode} and {high_opcode} are required together'
                 )
             start = (
-                _key(low, f'{prefix}_lo{suffix}')
+                _key(low, low_opcode)
                 if source == enums.CrossfadeInput.key
-                else _velocity(low, f'{prefix}_lo{suffix}')
+                else _velocity(low, low_opcode)
             )
             end = (
-                _key(high, f'{prefix}_hi{suffix}')
+                _key(high, high_opcode)
                 if source == enums.CrossfadeInput.key
-                else _velocity(high, f'{prefix}_hi{suffix}')
+                else _velocity(high, high_opcode)
             )
+            if mixed_mapping is not None:
+                minimum, maximum = (
+                    (mixed_mapping.lowest_key, mixed_mapping.highest_key)
+                    if source == enums.CrossfadeInput.key
+                    else (
+                        mixed_mapping.minimum_velocity,
+                        mixed_mapping.maximum_velocity,
+                    )
+                )
+                if not minimum <= start < end <= maximum:
+                    _add_unimplemented(
+                        unimplemented,
+                        declarations[low_opcode],
+                        'Mixed note fades need increasing bounds within the mapping',
+                    )
+                    return None
             result.append(
                 crossfade.KeyCrossfade(
                     input=source,

@@ -1838,7 +1838,11 @@ def _control_trigger_export(
         )
         or slot.previous_key is not None
         and not sfizz_changes
-        or slot.crossfades
+        or any(
+            isinstance(f, crossfade.ControlCrossfade)
+            or f.curve == enums.FadeCurve.equal_power
+            for f in slot.crossfades
+        )
         or routes
         and (
             control_only
@@ -5393,6 +5397,14 @@ def _crossfade_opcodes(
     curves: dict[str, enums.FadeCurve] = {}
     for i, fade in enumerate(slot.crossfades):
         cc_number = ''
+        if fade.curve == enums.FadeCurve.square_root and slot.control_trigger is None:
+            _issue(
+                issues,
+                f'{path}.crossfades[{i}].curve',
+                fade.curve,
+                'Square-root onset fades require the mixed SFZ controller profile',
+            )
+            continue
         if isinstance(fade, crossfade.ControlCrossfade):
             number = controllers.get(fade.control)
             start, end = map(_velocity_number, (fade.start, fade.end))

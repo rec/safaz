@@ -1240,6 +1240,30 @@ def test_mixed_starts_preserve_nonunity_full_note_velocity_gain() -> None:
     assert restored.instrument.body == result.instrument.body
 
 
+@pytest.mark.parametrize(
+    ('fade', 'opcode'),
+    [
+        ('xfin_lokey=64', 'xfin_lokey'),
+        ('xfout_lovel=64 xfout_hivel=64', 'xfout_lovel'),
+    ],
+)
+def test_unqualified_mixed_note_fades_report_the_authored_bound(
+    fade: str, opcode: str
+) -> None:
+    result = _compile(
+        '<region> sample=sample.wav lokey=60 hikey=76 loop_mode=one_shot '
+        f'on_locc20=64 {fade}',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='oldest',
+        ),
+        controller_trigger_response='sfizz_changes',
+    )
+    assert result.instrument is None
+    assert any(i.location.opcode == opcode for i in result.unimplemented)
+
+
 def test_sfizz_channel_pressure_trigger_uses_the_midi_pressure_binding() -> None:
     contents = (
         '<region> sample=sample.wav key=-1 pitch_keytrack=0 '

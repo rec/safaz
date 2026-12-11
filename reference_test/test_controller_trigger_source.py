@@ -213,6 +213,48 @@ def test_pinned_mixed_note_and_controller_region_keeps_both_start_rules(
 
 
 @pytest.mark.parametrize(
+    ('curves', 'note_gain'),
+    [
+        pytest.param('xf_keycurve=gain xf_velcurve=gain', 0.0625, id='gain'),
+        pytest.param('', 0.25, id='default-power'),
+    ],
+)
+def test_pinned_mixed_controller_note_crossfades_apply_only_to_notes(
+    reference_paths: tuple[Path, Path, Path, Path],
+    request: pytest.FixtureRequest,
+    curves: str,
+    note_gain: float,
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Mixed crossfades require the pinned sfizz probe')
+    folder = (
+        reference_paths[3] / f'controller-note-crossfade-{request.node.callspec.id}'
+    )
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<region> sample=sample.wav lokey=60 hikey=76 pitch_keycenter=69 '
+        'pitch_keytrack=0 end=383 loop_mode=one_shot pan=-100 amp_veltrack=0 '
+        'xfin_lokey=60 xfin_hikey=76 xfout_lovel=32 xfout_hivel=96 '
+        f'on_locc20=64 {curves}\n'
+    )
+    events = folder / 'events.txt'
+    events.write_text('2048 n 64 80\n6144 c 20 96\n10240 c 20 64\n')
+    audio = _probe(sfz, events, probe, 256)
+    starts = np.flatnonzero(np.diff(audio[:, 0], prepend=0) > 8 * harness.PCM_ERROR)
+    np.testing.assert_array_equal(starts, [2048, 6144, 10240])
+    note, first_cc, second_cc = audio[starts + 64, 0]
+    assert first_cc > 0.01
+    assert second_cc == first_cc
+    assert note / first_cc == pytest.approx(note_gain, abs=harness.PCM_ERROR)
+    _assert_controller_translation(sfz, events, probe, audio, starts)
+
+
+@pytest.mark.parametrize(
     ('mapping', 'expected'),
     [
         ('key=69', [768, 1792, 3328]),
