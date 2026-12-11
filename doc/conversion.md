@@ -1523,7 +1523,10 @@ articulation because pinned sfizz leaves the latch unchanged on unassigned
 keys. A controller start can also test `sw_previous`. It reads the
 latest note-on in the part, even if the note did not start a voice, and
 note-off does not clear the history. Combined sticky and held switches,
-random ranges, and crossfades remain diagnosed on controller-enabled regions.
+random ranges, and key or velocity crossfades remain diagnosed on
+controller-enabled regions. The `sfizz_endpoints` CC crossfade profile
+applies the same live gain to note and controller starts. The fade changes
+gain while the voice sounds and does not change trigger eligibility.
 
 ## Sequence counters
 

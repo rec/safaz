@@ -530,6 +530,37 @@ def test_pinned_controller_starts_obey_keyswitch_gates(
     _assert_controller_translation(sfz, events, probe, audio, starts)
 
 
+def test_pinned_controller_started_voices_follow_live_cc_crossfades(
+    reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Controller trigger qualification requires the pinned sfizz probe')
+    folder = reference_paths[3] / 'controller-cc-crossfade'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127 set_cc22=90\n'
+        '<region> sample=sample.wav key=-1 pitch_keytrack=0 end=2047 '
+        'loop_mode=one_shot pan=-100 amp_veltrack=0 on_locc20=64 xfin_hicc22=90\n'
+    )
+    events = folder / 'events.txt'
+    events.write_text('768 c 20 80\n1536 c 22 22\n4608 c 20 96\n')
+    audio = _probe(sfz, events, probe, 256)
+    starts = np.flatnonzero(np.diff(audio[:, 0], prepend=0) > 8 * harness.PCM_ERROR)
+    np.testing.assert_array_equal(starts, [768, 4608])
+    rendered = _assert_controller_translation(
+        sfz, events, probe, audio, starts, cc_crossfade_response='sfizz_endpoints'
+    )
+    for played in [audio, *rendered]:
+        level = played[[832, 2304, 4672], 0]
+        np.testing.assert_allclose(
+            level / level[0], [1, np.sqrt(22 / 90), np.sqrt(22 / 90)], atol=0.005
+        )
+
+
 def _assert_controller_translation(
     sfz: Path,
     events: Path,
@@ -540,11 +571,13 @@ def _assert_controller_translation(
     pitch_bend_response: Literal[
         'diagnose', 'sfizz_symmetric', 'portable_ramp'
     ] = 'diagnose',
+    cc_crossfade_response: Literal['diagnose', 'sfizz_endpoints'] = 'diagnose',
 ) -> list[np.ndarray]:
     imported = read(
         sfz,
         controller_trigger_response='sfizz_changes',
         pitch_bend_response=pitch_bend_response,
+        cc_crossfade_response=cc_crossfade_response,
         midi_binding=SfzMidiBindingRequest(
             instrument=ScoreReference(path='instrument.toml'),
             part='main',
@@ -558,6 +591,7 @@ def _assert_controller_translation(
         imported.instrument,
         midi_binding=imported.binding,
         controller_trigger_response='sfizz_changes',
+        cc_crossfade_response=cc_crossfade_response,
     )
     assert exported.complete, exported.unimplemented
     roundtrip = sfz.with_name('roundtrip.sfz')

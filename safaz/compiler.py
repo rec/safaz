@@ -1549,6 +1549,7 @@ def _slot(
             unimplemented,
             sfizz_changes=controller_trigger_response == 'sfizz_changes',
             allow_wheel_bend=pitch_bend_response != 'diagnose',
+            allow_cc_fades=cc_crossfade_response == 'sfizz_endpoints',
         )
         if control_trigger is None:
             return None
@@ -4233,6 +4234,7 @@ def _control_trigger(
     *,
     sfizz_changes: bool,
     allow_wheel_bend: bool,
+    allow_cc_fades: bool,
 ) -> selection.ControlTrigger | None:
     declarations: list[ParsedOpcode] = []
     ranges: dict[int, dict[str, int]] = {}
@@ -4318,7 +4320,11 @@ def _control_trigger(
                 or n
                 not in switches | {'sw_previous', 'sw_lokey', 'sw_hikey', 'sw_default'}
             )
-            or n.startswith(('ampeg_vel2', 'xfin_', 'xfout_'))
+            or n.startswith('ampeg_vel2')
+            or n.startswith(('xfin_', 'xfout_'))
+            and not (
+                sfizz_changes and allow_cc_fades and CONTROLLER_CROSSFADE.fullmatch(n)
+            )
             or not control_only
             and (
                 'vel2' in n

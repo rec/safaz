@@ -141,6 +141,8 @@ region's sequence with notes and ordinary CCs.
 The profile also round-trips a single sticky or held switch gate on a
 controller-enabled region and supports previous-note selection. Sticky gates
 use a fully assigned switch range.
+Controller-started one-shots can use live CC crossfades under
+`cc_crossfade_response="sfizz_endpoints"`.
 Static two-pole lowpass, highpass, bandpass, and notch filter responses now
 import with the explicit `sfizz_rbj` response choice, including a second
 filter in series and inherited defaults. The default diagnoses active filters

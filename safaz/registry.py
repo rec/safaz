@@ -528,7 +528,8 @@ def support_table() -> str:
         'mixed-start velocity curves require unity at full velocity. Either '
         'type of controller-enabled region can use one sticky or held switch '
         'in a shared consumed range, and can test the previous note-on. '
-        'Sticky ranges must assign every key. Export '
+        'Sticky ranges must assign every key. Live CC fades use '
+        '`cc_crossfade_response="sfizz_endpoints"`. Export '
         'preserves exact 7-bit ranges under the matching profile.',
         '',
         'Live CC crossfades require a shared MIDI binding, explicit 7-bit '

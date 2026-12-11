@@ -767,6 +767,7 @@ def _region(
         pressure_control=pressure_control,
         key_pressure_control=key_pressure_control,
         sfizz_changes=controller_trigger_response == 'sfizz_changes',
+        allow_cc_fades=cc_crossfade_response == 'sfizz_endpoints',
     )
     if slot.control_trigger is not None and not control:
         _filter_opcodes(document, slot, path, issues, controllers, {})
@@ -1747,6 +1748,7 @@ def _control_trigger_export(
     pressure_control: str | None,
     key_pressure_control: str | None,
     sfizz_changes: bool,
+    allow_cc_fades: bool,
 ) -> list[Opcode]:
     trigger = slot.control_trigger
     if trigger is None:
@@ -1770,8 +1772,13 @@ def _control_trigger_export(
     routes = [
         r
         for r in slot.modulation.routes
-        if not (wheel_triggered or sfizz_changes)
-        or _pitch_bend_export(slot, r, bend_control) is None
+        if not (
+            (wheel_triggered or sfizz_changes)
+            and _pitch_bend_export(slot, r, bend_control) is not None
+            or sfizz_changes
+            and allow_cc_fades
+            and _cc_fade_export(slot, r, controllers) is not None
+        )
     ]
     if (
         len(bounds) != len(trigger.ranges)
@@ -4879,6 +4886,7 @@ def _cc_fade_export(
         or (number := controllers.get(binding.control)) is None
         or route.name != route.source
         or route.name not in (f'cc-xfin-{number}', f'cc-xfout-{number}')
+        or route.target != modulation.Target(name='processing', parameter='amplitude')
         or route.unit != modulation.Unit.ratio
         or route.operation != modulation.Operation.multiply
         or modulation.Source(name=route.source, scope='part', minimum=0, maximum=1)

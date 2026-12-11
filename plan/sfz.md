@@ -1075,10 +1075,13 @@ without a terminal hold remain open.
   cover the default latch state, switching away, press and release transitions,
   and a held switch gating both a note and a CC start. A previous-note gate
   also round-trips for controller starts. The pinned fixture verifies that
-  an unmatched note-on updates the gate and a later note replaces it. Other extended CCs,
-  non-one-shot mixed regions, note velocity curves with non-unity endpoints, combined
-  switch latches,
-  random conditions, and crossfades on controller-enabled slots remain open.
+  an unmatched note-on updates the gate and a later note replaces it.
+  The `sfizz_endpoints` CC crossfade profile now also covers controller-enabled
+  slots. The pinned fixture and enge verify that an already playing
+  controller voice reaches the same held gain as a later start.
+  Other extended CCs, non-one-shot mixed regions, note velocity curves with
+  non-unity endpoints, combined switch latches, random conditions, and key and
+  velocity crossfades on controller-enabled slots remain open.
   Timed chokes use the existing exponential release when the choke and
   note-release times match. The explicit portable fade covers other
   positive durations with a linear gain ramp. uFor now defines a retirement
