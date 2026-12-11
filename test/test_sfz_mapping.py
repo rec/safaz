@@ -1262,27 +1262,41 @@ def test_mixed_starts_preserve_nonunity_full_note_velocity_gain() -> None:
 
 
 @pytest.mark.parametrize(
-    ('fade', 'opcode'),
+    ('fade', 'canonical_upper'),
     [
-        ('xfout_hikey=64 xfout_lokey=65', 'xfout_lokey'),
-        ('xfout_lovel=64', 'xfout_lovel'),
+        ('xfout_hikey=64 xfout_lokey=65', 'xfout_hikey=64'),
+        ('xfout_lovel=64', 'xfout_hivel=127'),
     ],
 )
-def test_unqualified_mixed_note_fades_report_the_authored_bound(
-    fade: str, opcode: str
+def test_mixed_outgoing_fades_round_trip_their_effective_span(
+    fade: str, canonical_upper: str
 ) -> None:
+    binding = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
     result = _compile(
         '<region> sample=sample.wav lokey=60 hikey=76 loop_mode=one_shot '
         f'on_locc20=64 {fade}',
-        midi_binding=SfzMidiBindingRequest(
-            instrument=ScoreReference(path='instrument.toml'),
-            part='main',
-            repeated_key_release='oldest',
-        ),
+        midi_binding=binding,
         controller_trigger_response='sfizz_changes',
     )
-    assert result.instrument is None
-    assert any(i.location.opcode == opcode for i in result.unimplemented)
+    assert result.complete and result.instrument and result.binding
+    written = exporter.write(
+        result.instrument,
+        midi_binding=result.binding,
+        controller_trigger_response='sfizz_changes',
+    )
+    assert written.complete
+    assert canonical_upper in written.contents
+    restored = _compile(
+        written.contents,
+        midi_binding=binding,
+        controller_trigger_response='sfizz_changes',
+    )
+    assert restored.complete and restored.instrument
+    assert restored.instrument.body == result.instrument.body
 
 
 def test_sfizz_channel_pressure_trigger_uses_the_midi_pressure_binding() -> None:

@@ -535,7 +535,8 @@ def support_table() -> str:
         'Unassigned keys in sticky ranges preserve the selected articulation. '
         'Live CC fades use '
         '`cc_crossfade_response="sfizz_endpoints"`. Key and velocity fades '
-        'shape only note starts in mixed regions. Seeded random gates use '
+        'shape only note starts in mixed regions. They support omitted bounds, '
+        'incoming steps and wrapped outgoing key spans. Seeded random gates use '
         '`variation_response="portable_seeded"`. Export '
         'preserves exact 7-bit ranges under the matching profile.',
         '',

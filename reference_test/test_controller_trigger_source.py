@@ -257,26 +257,52 @@ def test_pinned_mixed_controller_note_crossfades_apply_only_to_notes(
 @pytest.mark.parametrize(
     ('fade', 'input_kind', 'note_levels'),
     [
-        pytest.param('xfin_lokey=64', 'key', [0, 1, 1], id='implicit-key-step'),
+        pytest.param('xfin_lokey=64', 'key', [0, 1, 1, 1], id='implicit-key-step'),
         pytest.param(
-            'xfin_lokey=64 xfin_hikey=64', 'key', [0, 1, 1], id='explicit-key-step'
+            'xfin_lokey=64 xfin_hikey=64', 'key', [0, 1, 1, 1], id='explicit-key-step'
         ),
         pytest.param(
-            'xfin_hikey=80', 'key', [63 / 80, 64 / 80, 1], id='implicit-key-low'
-        ),
-        pytest.param('xfout_lokey=64', 'key', [1, 1, 47 / 63], id='implicit-key-high'),
-        pytest.param(
-            'xfout_lokey=64 xfout_hikey=64', 'key', [1, 1, 1], id='unity-key-out'
-        ),
-        pytest.param('xfin_lovel=64', 'vel', [0, 1, 1], id='implicit-velocity-step'),
-        pytest.param(
-            'xfin_lovel=64 xfin_hivel=64', 'vel', [0, 1, 1], id='explicit-velocity-step'
+            'xfin_hikey=80', 'key', [63 / 80, 64 / 80, 1, 1], id='implicit-key-low'
         ),
         pytest.param(
-            'xfin_hivel=80', 'vel', [63 / 80, 64 / 80, 1], id='implicit-velocity-low'
+            'xfout_lokey=64', 'key', [1, 1, 47 / 63, 0], id='implicit-key-high'
         ),
         pytest.param(
-            'xfout_lovel=64 xfout_hivel=64', 'vel', [1, 1, 1], id='unity-velocity-out'
+            'xfout_lokey=64 xfout_hikey=64', 'key', [1, 1, 1, 1], id='unity-key-out'
+        ),
+        pytest.param(
+            'xfout_lokey=64 xfout_hikey=48',
+            'key',
+            [1, 1, 224 / 240, 177 / 240],
+            id='wrapped-key-out',
+        ),
+        pytest.param('xfin_lovel=64', 'vel', [0, 1, 1, 1], id='implicit-velocity-step'),
+        pytest.param(
+            'xfin_lovel=64 xfin_hivel=64',
+            'vel',
+            [0, 1, 1, 1],
+            id='explicit-velocity-step',
+        ),
+        pytest.param(
+            'xfin_hivel=80', 'vel', [63 / 80, 64 / 80, 1, 1], id='implicit-velocity-low'
+        ),
+        pytest.param(
+            'xfout_lovel=64 xfout_hivel=64',
+            'vel',
+            [1, 1, 1, 1],
+            id='unity-velocity-out',
+        ),
+        pytest.param(
+            'xfout_lovel=64', 'vel', [1, 1, 46 / 62, 0], id='implicit-velocity-high'
+        ),
+        pytest.param(
+            'xfout_lovel=64 xfout_hivel=127',
+            'vel',
+            [1, 1, 46 / 62, 0],
+            id='explicit-velocity-maximum',
+        ),
+        pytest.param(
+            'xfout_lovel=126', 'vel', [1, 1, 1, 1], id='implicit-velocity-unity'
         ),
     ],
 )
@@ -303,14 +329,14 @@ def test_pinned_mixed_note_fade_defaults_and_steps(
     )
     events = folder / 'events.txt'
     notes = (
-        '2048 n 63 96\n4096 n 64 96\n6144 n 80 96\n'
+        '2048 n 63 96\n4096 n 64 96\n6144 n 80 96\n8192 n 127 96\n'
         if input_kind == 'key'
-        else '2048 n 69 63\n4096 n 69 64\n6144 n 69 80\n'
+        else '2048 n 69 63\n4096 n 69 64\n6144 n 69 80\n8192 n 69 127\n'
     )
-    events.write_text(notes + '8192 c 20 96\n')
+    events.write_text(notes + '10240 c 20 96\n')
     audio = _probe(sfz, events, probe, 256)
     starts = np.flatnonzero(np.diff(audio[:, 0], prepend=0) > 8 * harness.PCM_ERROR)
-    frames = np.asarray([2048, 4096, 6144, 8192])
+    frames = np.asarray([2048, 4096, 6144, 8192, 10240])
     np.testing.assert_array_equal(starts, frames[[v > 0 for v in [*note_levels, 1]]])
     levels = audio[frames + 64, 0]
     np.testing.assert_allclose(

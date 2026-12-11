@@ -88,6 +88,7 @@ from .modulators import (
     CONTROLLER_DEPTHS,
     CONTROLLER_RATIOS,
     EQ_FIELDS,
+    SFIZZ_VELOCITY_OUT_MAXIMUM,
     CcCrossfadeResponse,
     DirectKeyPressureResponse,
     EqLfoResponse,
@@ -2903,12 +2904,8 @@ def _slot(
         kwargs['bindings'] = bindings
     note_fades = _crossfades(
         values,
-        declarations,
-        unimplemented,
         mixed_mapping=mapping if control_trigger is not None else None,
     )
-    if note_fades is None:
-        return None
     if layer_fades := [*note_fades, *fades]:
         kwargs['crossfades'] = layer_fades
     if result := _trigger(values, declarations, unimplemented):
@@ -4947,11 +4944,9 @@ def _velocity_envelope_times(
 
 def _crossfades(
     values: dict[str, str],
-    declarations: dict[str, ParsedOpcode],
-    unimplemented: list[UnimplementedFeature],
     *,
     mixed_mapping: playback.Mapping | None,
-) -> list[crossfade.KeyCrossfade] | None:
+) -> list[crossfade.KeyCrossfade]:
     result: list[crossfade.KeyCrossfade] = []
     for source, suffix in (
         (enums.CrossfadeInput.key, 'key'),
@@ -4976,23 +4971,11 @@ def _crossfades(
             low, high = values.get(low_opcode), values.get(high_opcode)
             if low is None and high is None:
                 continue
-            authored_opcode = high_opcode if low is None else low_opcode
             if low is None or high is None:
                 if mixed_mapping is None:
                     raise ValueError(
                         f'{low_opcode} and {high_opcode} are required together'
                     )
-                if (
-                    source == enums.CrossfadeInput.velocity
-                    and direction == enums.FadeDirection.fade_out
-                    and high is None
-                ):
-                    _add_unimplemented(
-                        unimplemented,
-                        declarations[authored_opcode],
-                        'Mixed outgoing velocity fades need an explicit upper endpoint',
-                    )
-                    return None
                 default = '0' if direction == enums.FadeDirection.fade_in else '127'
                 low = default if low is None else low
                 high = default if high is None else high
@@ -5007,6 +4990,14 @@ def _crossfades(
                 else _velocity(high, high_opcode)
             )
             if mixed_mapping is not None:
+                if (
+                    source == enums.CrossfadeInput.velocity
+                    and direction == enums.FadeDirection.fade_out
+                    and end == 1
+                ):
+                    if start >= 126 / 127:
+                        continue
+                    end = SFIZZ_VELOCITY_OUT_MAXIMUM
                 if direction == enums.FadeDirection.fade_in and start >= end:
                     if source == enums.CrossfadeInput.velocity:
                         end = start
@@ -5018,12 +5009,8 @@ def _crossfades(
                 elif direction == enums.FadeDirection.fade_out and start >= end:
                     if start == end or source == enums.CrossfadeInput.velocity:
                         continue
-                    _add_unimplemented(
-                        unimplemented,
-                        declarations[authored_opcode],
-                        'Mixed SFZ outgoing key fades need increasing bounds',
-                    )
-                    return None
+                    # sfizz subtracts the key endpoints in an unsigned 8-bit span.
+                    end += 256
             result.append(
                 crossfade.KeyCrossfade(
                     input=source,

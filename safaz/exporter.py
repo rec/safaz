@@ -71,6 +71,7 @@ from .modulators import (
     EQ_FIELDS,
     LEGACY_LFO_SOURCES,
     PITCH_FILTER_DEPTH_SCALE_LIMIT,
+    SFIZZ_VELOCITY_OUT_MAXIMUM,
     CcCrossfadeResponse,
     DirectKeyPressureResponse,
     ExportControllerCurves,
@@ -5495,6 +5496,20 @@ def _crossfade_opcodes(
         elif fade.input == enums.CrossfadeInput.velocity:
             start = _velocity_number(fade.start)
             end = _velocity_number(fade.end)
+            if (
+                slot.control_trigger is not None
+                and fade.direction == enums.FadeDirection.fade_out
+            ):
+                if fade.end == SFIZZ_VELOCITY_OUT_MAXIMUM:
+                    end = 127
+                elif end == 127:
+                    _issue(
+                        issues,
+                        f'{path}.crossfades[{i}].end',
+                        fade.end,
+                        'SFZ outgoing velocity fades end before maximum velocity',
+                    )
+                    continue
             if start is None or end is None:
                 _issue(
                     issues,
@@ -5506,6 +5521,20 @@ def _crossfade_opcodes(
             suffix = 'vel'
         else:
             start, end, suffix = fade.start, fade.end, 'key'
+            if (
+                slot.control_trigger is not None
+                and fade.direction == enums.FadeDirection.fade_out
+                and 0 <= end - 256 < start
+            ):
+                end -= 256
+            if not (0 <= start <= 127 and 0 <= end <= 127):
+                _issue(
+                    issues,
+                    f'{path}.crossfades[{i}]',
+                    fade,
+                    'SFZ key crossfade bounds must encode a MIDI key interval',
+                )
+                continue
         if suffix in curves and curves[suffix] != fade.curve:
             _issue(
                 issues,

@@ -1541,10 +1541,13 @@ latest note-on in the part, even if the note did not start a voice, and
 note-off does not clear the history. A mixed region can have
 key and velocity fade bounds outside its note mapping. Key fades default
 omitted incoming bounds to 0 and outgoing bounds to 127. An incoming key
-step starts at its lower bound and exports as a one-key interval. A
-degenerate outgoing fade has unity gain. Incoming velocity fades default
+step starts at its lower bound and exports as a one-key interval. A reversed
+outgoing key interval uses sfizz's wrapped 8-bit span. A degenerate outgoing
+fade has unity gain. Incoming velocity fades default
 omitted bounds to zero and step at the lower bound when the bounds coincide
-or are reversed. Outgoing velocity fades require an explicit upper bound.
+or are reversed. An omitted outgoing upper velocity bound and an explicit
+127 both use a portable zero-gain endpoint at approximately velocity 126.
+With a lower bound of 126 or 127 the fade stays at unity.
 The linear `gain` curve or the default square-root `power` curve
 applies only at note onset. The `sfizz_endpoints` CC crossfade profile
 applies the same live gain to note and controller starts. The fade changes

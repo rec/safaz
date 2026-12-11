@@ -50,6 +50,8 @@ ExportControllerCurves = dict[int, tuple[float, ...] | None]
 EqLfoResponse = Literal['diagnose', 'sfizz_waveforms', 'portable_seeded']
 LfoRateResponse = Literal['diagnose', 'portable_step', 'sfizz_callback']
 LfoDepthResponse = Literal['diagnose', 'portable_step', 'sfizz_callback']
+# sfizz subtracts the single-precision MIDI gap from its outgoing velocity span.
+SFIZZ_VELOCITY_OUT_MAXIMUM = 1.0 - unpack('!f', pack('!f', 1 / 127))[0]
 NUMBERED_DEPTH_FIELDS = (
     'pitch',
     'volume',

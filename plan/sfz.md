@@ -1095,15 +1095,16 @@ without a terminal hold remain open.
   the region sequence. Each player supplies its own draw values.
   Mixed regions support key and velocity crossfade bounds outside their
   note mappings. Pinned fixtures verify key defaults, incoming velocity
-  defaults, incoming steps, and degenerate outgoing unity. Note starts use the selected
-  linear or square-root curve. Controller starts retain unity onset gain.
+  defaults, incoming steps, degenerate outgoing unity, reversed outgoing key
+  bounds, and the implicit and explicit maximum outgoing velocity bounds.
+  Note starts use the selected linear or square-root curve. Controller starts
+  retain unity onset gain.
   Pinned sfizz updates
   note-derived CCs 131 through 137, 140, and 141 without dispatching
   controller starts from MIDI note events. Controls above 130 report a
   located diagnostic. Triggering them from explicit host automation
   needs an input contract. Controller loops whose direction differs from
-  sample traversal, reversed outgoing key fades,
-  and an omitted outgoing velocity upper bound remain open.
+  sample traversal remain open.
   Physical and pedal-delayed logical releases now capture combined sticky
   and held switches in a single latch at physical note-off. The pinned
   fixtures qualify a held key enabling the release while another
