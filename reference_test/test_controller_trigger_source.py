@@ -561,6 +561,35 @@ def test_pinned_controller_started_voices_follow_live_cc_crossfades(
         )
 
 
+def test_pinned_unlooped_mixed_region_releases_only_the_note_started_voice(
+    reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
+) -> None:
+    probe = request.config.getoption('--sfizz-pressure-probe')
+    if not probe:
+        pytest.skip('Controller trigger qualification requires the pinned sfizz probe')
+    folder = reference_paths[3] / 'controller-unlooped-mixed'
+    folder.mkdir()
+    rate = harness.RATE
+    soundfile.write(folder / 'sample.wav', np.full(rate, 0.125), rate, subtype='PCM_16')
+    sfz = folder / 'instrument.sfz'
+    sfz.write_text(
+        '<control> set_cc7=127\n'
+        '<region> sample=sample.wav key=69 end=8191 loop_mode=no_loop '
+        'pan=-100 amp_veltrack=0 ampeg_release=0.005 on_locc20=64\n'
+    )
+    events = folder / 'events.txt'
+    events.write_text('512 n 69 127\n1024 c 20 80\n2048 f 69 0\n')
+    audio = _probe(sfz, events, probe, 256)
+    starts = np.flatnonzero(np.diff(audio[:, 0], prepend=0) > 8 * harness.PCM_ERROR)
+    np.testing.assert_array_equal(starts, [512, 1024])
+    rendered = _assert_controller_translation(sfz, events, probe, audio, starts)
+    for played in [audio, *rendered]:
+        level = played[[576, 1536, 4096, 8192, 10240], 0]
+        np.testing.assert_allclose(
+            level / level[0], [1, 2, 1, 1, 0], atol=0.001, rtol=0
+        )
+
+
 def _assert_controller_translation(
     sfz: Path,
     events: Path,

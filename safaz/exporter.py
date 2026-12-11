@@ -1766,6 +1766,7 @@ def _control_trigger_export(
     ]
     key = _pitch_key(trigger.pitch_hz)
     playback_settings = document.body.settings.playback
+    playback_mode = slot.playback.mode or playback_settings.mode
     articulations = document.body.settings.articulations
     control_only = slot.trigger == enums.TriggerKind.control
     wheel_triggered = any(n == PITCH_BEND_CC for n, _, _ in bounds)
@@ -1788,7 +1789,8 @@ def _control_trigger_export(
         or key is None
         or trigger.velocity != 1
         or trigger.pitch_hz != 440.0 * 2 ** ((key - 69) / 12)
-        or (slot.playback.mode or playback_settings.mode) != enums.PlaybackMode.one_shot
+        or playback_mode != enums.PlaybackMode.one_shot
+        and not (sfizz_changes and playback_mode == enums.PlaybackMode.while_held)
         or slot.playback.start_delay_seconds
         or not control_only
         and not sfizz_changes
@@ -1837,7 +1839,7 @@ def _control_trigger_export(
             f'{path}.control_trigger',
             trigger,
             'SFZ control triggers need 7-bit CC ranges and supported '
-            'one-shot playback with the matching controller_trigger_response',
+            'unlooped playback with the matching controller_trigger_response',
         )
         return []
     opcodes = []

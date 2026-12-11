@@ -4278,8 +4278,13 @@ def _control_trigger(
         reason = (
             'SFZ controller trigger requires explicit key=-1 to disable note selection'
         )
-    elif values.get('loop_mode') != 'one_shot':
-        reason = 'SFZ controller trigger requires explicit one-shot playback'
+    elif values.get('loop_mode') != 'one_shot' and not (
+        sfizz_changes and values.get('loop_mode') == 'no_loop'
+    ):
+        reason = (
+            'SFZ controller trigger requires explicit one-shot playback '
+            'or no_loop with sfizz_changes'
+        )
     elif switches and (
         not sfizz_changes
         or articulations is None

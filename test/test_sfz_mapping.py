@@ -1052,6 +1052,7 @@ def test_cc_messages_start_only_one_shot_voices_with_explicit_binding(
     [
         'trigger=attack',
         'loop_mode=loop_continuous',
+        'loop_mode=no_loop',
         'pitch_keytrack=100',
         'amp_veltrack=100',
         'pitch_veltrack=100',

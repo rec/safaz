@@ -1079,7 +1079,9 @@ without a terminal hold remain open.
   The `sfizz_endpoints` CC crossfade profile now also covers controller-enabled
   slots. The pinned fixture and enge verify that an already playing
   controller voice reaches the same held gain as a later start.
-  Other extended CCs, non-one-shot mixed regions, note velocity curves with
+  Explicit `no_loop` regions now support mixed starts. Note-off releases the
+  note-started voice while the controller-started voice plays to sample end.
+  Other extended CCs, looped mixed regions, note velocity curves with
   non-unity endpoints, combined switch latches, random conditions, and key and
   velocity crossfades on controller-enabled slots remain open.
   Timed chokes use the existing exponential release when the choke and
