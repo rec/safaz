@@ -3,14 +3,14 @@ revision = 3
 requires-python = ">=3.13"
 
 [options]
-exclude-newer = "2026-12-05T12:33:37.039273Z"
+exclude-newer = "2026-12-05T19:46:51.456903Z"
 exclude-newer-span = "P1W"
 
 [manifest]
 overrides = [
     { name = "envelfo", git = "ssh://git@github.com/rec/envelfo.git?rev=1395d15a27a04d339767ed3eefd2ff3719f354a1" },
     { name = "middy", git = "ssh://git@github.com/rec/middy.git?rev=145a4808b4829782f260ed5afced53793f6a030f" },
-    { name = "reccy", git = "https://github.com/rec/reccy.git?rev=19aeda30c1f7fbc04cc799797f297183b245c0bb" },
+    { name = "reccy", git = "https://github.com/rec/reccy.git?rev=56b5cf8ad4922d197fe160e9ee9522126c72a8e5" },
     { name = "ufor", git = "ssh://git@github.com/rec/ufor.git?rev=1762369f613ef6df630c0724144a688f2c97d6f6" },
 ]
 
@@ -534,11 +534,10 @@ wheels = [
 [[package]]
 name = "reccy"
 version = "0.2.1"
-source = { git = "https://github.com/rec/reccy.git?rev=19aeda30c1f7fbc04cc799797f297183b245c0bb#19aeda30c1f7fbc04cc799797f297183b245c0bb" }
+source = { git = "https://github.com/rec/reccy.git?rev=56b5cf8ad4922d197fe160e9ee9522126c72a8e5#56b5cf8ad4922d197fe160e9ee9522126c72a8e5" }
 dependencies = [
     { name = "pint" },
     { name = "pydantic" },
-    { name = "strenum" },
     { name = "tomlkit" },
     { name = "tyro" },
 ]
@@ -598,7 +597,7 @@ reference = [
 [package.metadata]
 requires-dist = [
     { name = "pydantic", specifier = ">=2.13.4" },
-    { name = "reccy", git = "https://github.com/rec/reccy.git?rev=19aeda30c1f7fbc04cc799797f297183b245c0bb" },
+    { name = "reccy", git = "https://github.com/rec/reccy.git?rev=56b5cf8ad4922d197fe160e9ee9522126c72a8e5" },
     { name = "soundfile" },
     { name = "ufor", git = "ssh://git@github.com/rec/ufor.git?rev=1762369f613ef6df630c0724144a688f2c97d6f6" },
 ]
@@ -638,15 +637,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/d9/34/c9e80783d83eab739a9531fdee03675d53e0bf1b2ccb4bb3af5844675046/soundfile-0.14.0-py2.py3-none-win32.whl", hash = "sha256:0a6ae43c50c71b4e020cc55382925cb89451c1ed1a0c3d0f5d802da269226849", size = 902199, upload-time = "2026-06-06T08:58:43.289Z" },
     { url = "https://files.pythonhosted.org/packages/ed/97/b39c18ac1df45e755ca22b8b00e872929da5d107998a207a5e4ac831bfda/soundfile-0.14.0-py2.py3-none-win_amd64.whl", hash = "sha256:299491d3499460fb1b74bb4bd78b57ffc2d243a5fafa7b6ec1b264875c78453e", size = 1021480, upload-time = "2026-06-06T08:58:45.016Z" },
     { url = "https://files.pythonhosted.org/packages/f4/83/55c65e61cf457805ce2ec157c1c6ae17715d0851aa2374422de0538838ca/soundfile-0.14.0-py2.py3-none-win_arm64.whl", hash = "sha256:e090704718e124e7c844695236f1fce8d18a5e761eaf7c82dfcd124620805f98", size = 888858, upload-time = "2026-06-06T08:58:46.593Z" },
-]
-
-[[package]]
-name = "strenum"
-version = "0.5.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/80/c6/08eb36e25f318037c93ae16f75e515e95ebf2801e42428d10b7ff332f9dd/strenum-0.5.0.tar.gz", hash = "sha256:9c50a5ce647c0a625ac25c1b719039e745466b6a04bd001aee6376381d8cdce7", size = 148156, upload-time = "2026-10-31T20:37:54.911Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/04/94/598975013306c83df1820bf6cf7424da43c98eff190d528b733be615e8c6/strenum-0.5.0-py3-none-any.whl", hash = "sha256:f23a35daa03c948885d616463f75ebb0f179cb13acd17c3ac3b2394bfc343967", size = 9101, upload-time = "2026-10-31T20:37:53.712Z" },
 ]
 
 [[package]]
