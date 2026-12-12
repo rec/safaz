@@ -405,6 +405,7 @@ def write(
     emitted_switches: set[int] = set()
     has_switch_condition = False
     regions: list[list[str]] = []
+    velocity_curves: list[list[modulation.Point]] = []
     curves: ExportControllerCurves = {}
     if direct_key_pressure_response == 'sfizz_callback':
         for layer in (*instrument.body.groups, *instrument.body.slots):
@@ -428,7 +429,7 @@ def write(
                 | effective_settings(slot, group).model_dump()
                 | {'group': None, 'selection': effective_selection(slot, group)}
             )
-        opcodes = _region(
+        region_data = _region(
             instrument,
             slot,
             i,
@@ -458,7 +459,8 @@ def write(
             direct_key_pressure_response=direct_key_pressure_response,
             controller_trigger_response=controller_trigger_response,
         )
-        written = {o.name for o in opcodes or []}
+        opcodes, velocity_curve = region_data or ([], [])
+        written = {o.name for o in opcodes}
         for field, opcode in (
             ('delay_seconds', 'delay_random'),
             ('offset_frames', 'offset_random'),
@@ -527,8 +529,9 @@ def write(
         fades = _crossfade_opcodes(
             slot, f'body.slots[{i}]', controllers, cc_crossfade_response, issues
         )
-        if opcodes is None:
+        if region_data is None:
             continue
+        velocity_curves.append(velocity_curve)
         if not isinstance(slot, GeneratedSampleSlot) and slot.onset_grid is not None:
             opcodes.extend(
                 _sample_sync_opcodes(
@@ -625,6 +628,14 @@ def write(
             continue
         lines.extend(['', '<curve>', f'curve_index={index}'])
         lines.extend(f'v{i:03d}={_number_text(v)}' for i, v in enumerate(values))
+    # Keep explicit knots for fractional velocities. Only a curve shared by
+    # every emitted region can safely be inherited from the global header.
+    first = velocity_curves[0]
+    if len(regions) > 1 and first and all(c == first for c in velocity_curves):
+        global_lines.extend(_velocity_lines(first))
+    else:
+        for region, points in zip(regions, velocity_curves, strict=True):
+            region.extend(_velocity_lines(points))
     if global_lines:
         lines.extend(['', '<global>', *global_lines])
     if bend_control is not None and not any(
@@ -699,9 +710,11 @@ def write(
             'No region can export the MIDI polyphonic pressure binding',
         )
     for region in regions:
-        lines.extend(['', *region])
+        lines.append('')
+        lines.extend(region)
+    lines.append('')
     return SfzExportResult(
-        contents='\n'.join(lines) + '\n', unimplemented=list(dict.fromkeys(issues))
+        contents='\n'.join(lines), unimplemented=list(dict.fromkeys(issues))
     )
 
 
@@ -800,7 +813,7 @@ def _region(
     *,
     direct_key_pressure_response: DirectKeyPressureResponse,
     controller_trigger_response: Literal['portable_message', 'sfizz_changes'],
-) -> list[Opcode] | None:
+) -> tuple[list[Opcode], list[modulation.Point]] | None:
     path = f'body.slots[{index}]'
     control = _control_trigger_export(
         document,
@@ -1242,27 +1255,28 @@ def _region(
     )
     opcodes.extend(o for o in equalizer if o not in filters and o not in envelopes)
     generators.update(eq_generators)
+    modulation_opcodes, velocity_curve = _modulation_opcodes(
+        document,
+        slot,
+        path,
+        issues,
+        filter_routes + envelope_routes + eq_routes,
+        generators,
+        controllers,
+        bend_control,
+        curves,
+        cc_crossfade_response,
+        pressure_control=pressure_control,
+        key_pressure_control=key_pressure_control,
+        direct_key_pressure_response=direct_key_pressure_response,
+        lfo_depth_response=lfo_depth_response,
+        active_lfo_rates=lfo_rates.keys(),
+        beat_lfos=lfo_beats.keys(),
+        lfo_inputs=lfo_inputs,
+    )
     opcodes.extend(
         o
-        for o in _modulation_opcodes(
-            document,
-            slot,
-            path,
-            issues,
-            filter_routes + envelope_routes + eq_routes,
-            generators,
-            controllers,
-            bend_control,
-            curves,
-            cc_crossfade_response,
-            pressure_control=pressure_control,
-            key_pressure_control=key_pressure_control,
-            direct_key_pressure_response=direct_key_pressure_response,
-            lfo_depth_response=lfo_depth_response,
-            active_lfo_rates=lfo_rates.keys(),
-            beat_lfos=lfo_beats.keys(),
-            lfo_inputs=lfo_inputs,
-        )
+        for o in modulation_opcodes
         if o not in filters and o not in equalizer and o not in envelopes
     )
     for reference, rate_opcodes in lfo_rates.items():
@@ -1277,7 +1291,7 @@ def _region(
             )
     opcodes.extend(o for r, o in lfo_beats.items() if r in generators)
     _slot_issues(slot, path, issues, generators)
-    return opcodes
+    return opcodes, velocity_curve
 
 
 def _diagnose_omitted_slot(
@@ -5424,7 +5438,7 @@ def _modulation_opcodes(
     active_lfo_rates: Collection[str] = (),
     beat_lfos: Collection[str] = (),
     lfo_inputs: Mapping[str, LfoControlInput] | None = None,
-) -> list[Opcode]:
+) -> tuple[list[Opcode], list[modulation.Point]]:
     supported: list[modulation.Route] = []
     pitch, pitch_routes, pitch_generators = _pitch_modulation_export(
         document,
@@ -5522,23 +5536,26 @@ def _modulation_opcodes(
                 curve,
                 'Multiple amplitude curves cannot share one SFZ amp_veltrack',
             )
-        return [*result, Opcode(name='amp_veltrack', value='0')]
+        return [*result, Opcode(name='amp_veltrack', value='0')], []
     if not supported:
-        return [*result, Opcode(name='amp_veltrack', value='0')]
+        return [*result, Opcode(name='amp_veltrack', value='0')], []
     result.append(Opcode(name='amp_veltrack', value='100'))
     if slot.control_trigger is not None and all(
         p.amount == 1 - (1 - p.input**2) for p in supported[0].points
     ):
-        return result
-    for point in supported[0].points:
+        return result, []
+    return result, supported[0].points
+
+
+def _velocity_lines(points: list[modulation.Point]) -> list[str]:
+    lines = []
+    for point in points:
         if point.input == 2:
             continue
         velocity = _velocity_number(point.input)
         assert velocity is not None
-        result.append(
-            Opcode(name=f'amp_velcurve_{velocity}', value=_number_text(point.amount))
-        )
-    return result
+        lines.append(f'amp_velcurve_{velocity}={_number_text(point.amount)}')
+    return lines
 
 
 def _crossfade_opcodes(

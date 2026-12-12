@@ -597,6 +597,7 @@ def compile_instrument(
     slots: list[Slot] = []
     slices: list[playback.Slice] = []
     slot_regions: list[ParsedRegion] = []
+    previous_velocity: list[modulation.Point] = []
     choke_targets: dict[str, dict[str, selection.Choke]] = {}
     for index, region in enumerate(source.regions, 1):
         if (
@@ -652,6 +653,15 @@ def compile_instrument(
                 choke_targets.setdefault(group, {})[choke.group] = choke
             if metadata := source.slot_metadata.get(index):
                 slot = type(slot).model_validate(slot.model_dump() | metadata)
+            # Pydantic revalidates the 128 knots for each slot. Share equal
+            # frozen points, keeping every route's editable list independent.
+            for route in slot.modulation.routes:
+                if route.name == 'velocity-amplitude':
+                    if route.points == previous_velocity:
+                        route.points[:] = previous_velocity
+                    else:
+                        previous_velocity = route.points
+                    break
             slots.append(slot)
             if sample_slice is not None:
                 slices.append(sample_slice)
@@ -2982,7 +2992,7 @@ def _slot(
     if generators:
         kwargs['envelfos'] = generators
     if routes:
-        kwargs['modulation'] = modulation.Modulation(
+        kwargs['modulation'] = dict(
             sources=sources, parameters=parameters, routes=routes
         )
         kwargs['bindings'] = bindings

@@ -307,6 +307,26 @@ def test_inherited_diagnostic_is_reported_once_per_declaration() -> None:
     assert [i.location.opcode for i in result.unimplemented] == ['cutoff']
 
 
+@pytest.mark.parametrize(
+    ('second', 'copies'),
+    [('', 1), ('amp_velcurve_64=0.25', 2), ('amp_veltrack=0', 1)],
+)
+def test_velocity_curves_inherit_only_when_shared(second: str, copies: int) -> None:
+    result = _compile(
+        f'<region> sample=sample.wav key=60 <region> sample=sample.wav key=61 {second}'
+    )
+    assert result.complete and result.instrument
+    written = exporter.write(result.instrument)
+    assert written.complete
+    assert written.contents.count('amp_velcurve_64=') == copies
+    assert ('amp_velcurve_64=' in written.contents.split('<region>')[0]) == (not second)
+    restored = _compile(written.contents)
+    assert restored.complete and restored.instrument
+    assert [s.modulation for s in restored.instrument.body.slots] == [
+        s.modulation for s in result.instrument.body.slots
+    ]
+
+
 def test_program_ranges_select_one_layer_and_round_trip() -> None:
     request = SfzMidiBindingRequest(
         instrument=ScoreReference(path='instrument.toml'),
