@@ -1249,14 +1249,16 @@ def test_read_sfz_imports_explicitly_accepted_filter_lfo(tmp_path: Path) -> None
 
 
 def test_sample_snapshot_survives_source_replacement(tmp_path: Path) -> None:
-    from safaz.assets import inspect_audio, open_sample
+    from safaz.assets import inspect_audio, open_sample, read_audio_metadata
 
     sample = tmp_path / 'sample.wav'
     _write_wav(sample)
     original = sample.read_bytes()
+    before = read_audio_metadata(sample)
     with open_sample(sample) as stream:
         sample.write_bytes(b'changed after preparation')
         metadata = inspect_audio(stream, 'sample.wav')
+    assert metadata == before
     assert metadata.sha256 == sha256(original).hexdigest()
     assert metadata.byte_length == len(original)
 

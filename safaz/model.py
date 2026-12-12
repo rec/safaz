@@ -144,14 +144,18 @@ class SfzMidiBindingRequest(base.Model):
     repeated_key_release: Literal['oldest', 'newest']
 
 
-def _channel_routes(channels: int, outputs: list[str]) -> list[processing.ChannelRoute]:
-    inputs = (
+def channel_names(channels: int) -> list[str]:
+    return (
         ['mono']
         if channels == 1
         else ['left', 'right']
         if channels == 2
         else [f'channel-{i}' for i in range(1, channels + 1)]
     )
+
+
+def _channel_routes(channels: int, outputs: list[str]) -> list[processing.ChannelRoute]:
+    inputs = channel_names(channels)
     if inputs == outputs:
         return [processing.ChannelRoute(input=c, output=c, gain=1) for c in inputs]
     if inputs == ['mono'] and outputs == ['left', 'right']:

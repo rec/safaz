@@ -50,8 +50,14 @@ ExportControllerCurves = dict[int, tuple[float, ...] | None]
 EqLfoResponse = Literal['diagnose', 'sfizz_waveforms', 'portable_seeded']
 LfoRateResponse = Literal['diagnose', 'portable_step', 'sfizz_callback']
 LfoDepthResponse = Literal['diagnose', 'portable_step', 'sfizz_callback']
+
+
+def binary32(value: float) -> float:
+    return float(unpack('!f', pack('!f', value))[0])
+
+
 # sfizz subtracts the single-precision MIDI gap from its outgoing velocity span.
-SFIZZ_VELOCITY_OUT_MAXIMUM = 1.0 - unpack('!f', pack('!f', 1 / 127))[0]
+SFIZZ_VELOCITY_OUT_MAXIMUM = 1.0 - binary32(1 / 127)
 NUMBERED_DEPTH_FIELDS = (
     'pitch',
     'volume',
@@ -1515,8 +1521,8 @@ def callback_cc_curve(curve: int, levels: list[float] | None = None) -> list[flo
         return [p.amount for p in controller_points(1, curve, levels)]
     start, end = ((0.0, 1.0), (-1.0, 1.0), (1.0, 0.0), (1.0, -1.0))[curve]
     last = 127
-    increment = _binary32((end - start) / last)
-    lanes = [_binary32(start + i * increment) for i in range(4)]
+    increment = binary32((end - start) / last)
+    lanes = [binary32(start + i * increment) for i in range(4)]
     advance = 4 * increment
     points: list[float] = []
     # The pinned arm64 reference evaluates complete 16-frame groups in four
@@ -1524,11 +1530,11 @@ def callback_cc_curve(curve: int, levels: list[float] | None = None) -> list[flo
     prefix = last // 16 * 16
     for _ in range(0, prefix, 4):
         points.extend(lanes)
-        lanes = [_binary32(v + advance) for v in lanes]
-    value = _binary32(start + prefix * increment)
+        lanes = [binary32(v + advance) for v in lanes]
+    value = binary32(start + prefix * increment)
     for _ in range(prefix, last):
         points.append(value)
-        value = _binary32(value + increment)
+        value = binary32(value + increment)
     return [*points, end]
 
 
@@ -1541,7 +1547,7 @@ def callback_pressure_step(
     if depth == 0:
         return 0.0
     step = _callback_step_input(step, percent)
-    return float(unpack('!f', pack('!f', step / depth))[0])
+    return binary32(step / depth)
 
 
 def callback_pressure_authored_step(
@@ -1569,12 +1575,8 @@ def callback_pressure_authored_step(
 
 
 def _callback_step_input(value: float, percent: bool) -> float:
-    value = _binary32(value)
-    return _binary32(value / 100) if percent else value
-
-
-def _binary32(value: float) -> float:
-    return unpack('!f', pack('!f', value))[0]
+    value = binary32(value)
+    return binary32(value / 100) if percent else value
 
 
 def callback_pressure_points(

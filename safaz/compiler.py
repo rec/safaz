@@ -6,7 +6,6 @@ from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from math import isfinite, log10, prod
 from pathlib import PurePosixPath
-from struct import pack, unpack
 from typing import Literal
 
 from ufor import envelfo, modulation, segments
@@ -84,6 +83,7 @@ from .model import (
     SfzSource,
     UnimplementedFeature,
     _channel_routes,
+    channel_names,
 )
 from .modulators import (
     CONTROLLER_DEPTHS,
@@ -100,6 +100,7 @@ from .modulators import (
     LfoResponse,
     accepted_lfo,
     additive_parameter,
+    binary32,
     callback_cc_curve,
     callback_pressure_curve_index,
     callback_pressure_points,
@@ -417,13 +418,7 @@ def compile_instrument(
         if clock.name in clocks and clocks[clock.name] != clock:
             raise ValueError('Output timebase conflicts with a native asset clock')
         clocks[clock.name] = clock
-        channels = (
-            ['mono']
-            if metadata.channels == 1
-            else ['left', 'right']
-            if metadata.channels == 2
-            else [f'channel-{i}' for i in range(1, metadata.channels + 1)]
-        )
+        channels = channel_names(metadata.channels)
         native_assets.append(
             AudioAsset(
                 name=asset_ids[path],
@@ -610,43 +605,44 @@ def compile_instrument(
                 assets,
                 asset_ids,
                 output_channels,
-                output_response != 'diagnose',
-                region,
-                sample_base,
-                unimplemented,
-                sequence_counter,
-                timed_choke_response,
-                release_history_triggers,
-                logical_release_response == 'sfizz_callback',
-                articulations,
-                output_timebase.rate.numerator / output_timebase.rate.denominator,
-                filter_response,
-                eq_response,
-                eq_lfo_response,
-                flex_envelope_response,
-                filter_lfo_response,
-                filter_envelope_response,
-                pitch_lfo_response,
-                amplitude_lfo_response,
-                lfo_rate_response,
-                lfo_depth_response,
-                lfo_beat_response,
-                pan_lfo_response,
-                binding is not None,
-                pitch_bend_response,
-                variation_response,
-                reverse_coordinates == 'sfizz_stream',
-                sample_end_response == 'portable_hold',
-                sample_count_response,
-                sample_sync_response,
-                generated_source_response,
-                sample_window_response,
-                loop_point_response,
-                cc_crossfade_response,
-                live_cc_responses,
-                filter_pressure_response,
-                direct_key_pressure_response,
-                custom_curves,
+                route_stereo_pairs=output_response != 'diagnose',
+                region=region,
+                sample_base=sample_base,
+                unimplemented=unimplemented,
+                sequence_counter=sequence_counter,
+                timed_choke_response=timed_choke_response,
+                release_history_triggers=release_history_triggers,
+                callback_release=logical_release_response == 'sfizz_callback',
+                articulations=articulations,
+                output_rate=output_timebase.rate.numerator
+                / output_timebase.rate.denominator,
+                filter_response=filter_response,
+                eq_response=eq_response,
+                eq_lfo_response=eq_lfo_response,
+                flex_envelope_response=flex_envelope_response,
+                filter_lfo_response=filter_lfo_response,
+                filter_envelope_response=filter_envelope_response,
+                pitch_lfo_response=pitch_lfo_response,
+                amplitude_lfo_response=amplitude_lfo_response,
+                lfo_rate_response=lfo_rate_response,
+                lfo_depth_response=lfo_depth_response,
+                lfo_beat_response=lfo_beat_response,
+                pan_lfo_response=pan_lfo_response,
+                midi_available=binding is not None,
+                pitch_bend_response=pitch_bend_response,
+                variation_response=variation_response,
+                sfizz_reverse_coordinates=reverse_coordinates == 'sfizz_stream',
+                hold_sample_end=sample_end_response == 'portable_hold',
+                sample_count_response=sample_count_response,
+                sample_sync_response=sample_sync_response,
+                generated_source_response=generated_source_response,
+                sample_window_response=sample_window_response,
+                loop_point_response=loop_point_response,
+                cc_crossfade_response=cc_crossfade_response,
+                live_cc_responses=live_cc_responses,
+                filter_pressure_response=filter_pressure_response,
+                direct_key_pressure_response=direct_key_pressure_response,
+                custom_curves=custom_curves,
                 controller_trigger_response=controller_trigger_response,
             )
         ) is not None:
@@ -1410,13 +1406,11 @@ def _pedal_threshold(opcode: ParsedOpcode) -> int:
         raise ValueError(f'{opcode.opcode} must be greater than zero and at most 127')
     # sfizz rounds the authored number and division to float32 before
     # comparing it with the normalized 7-bit CC. Export the first CC that passes.
-    raw = unpack('!f', pack('!f', value))[0]
-    normalized = unpack('!f', pack('!f', raw / 127))[0]
+    raw = binary32(value)
+    normalized = binary32(raw / 127)
     if normalized == 0:
         raise ValueError(f'{opcode.opcode} is too small for a positive threshold')
-    return next(
-        n for n in range(1, 128) if unpack('!f', pack('!f', n / 127))[0] >= normalized
-    )
+    return next(n for n in range(1, 128) if binary32(n / 127) >= normalized)
 
 
 def _midi_binding(
@@ -1523,6 +1517,7 @@ def _slot(
     asset_metadata: dict[str, AudioMetadata],
     asset_ids: dict[str, str],
     output_channels: list[str],
+    *,
     route_stereo_pairs: bool,
     region: ParsedRegion,
     sample_base: PurePosixPath | None,
@@ -1562,7 +1557,6 @@ def _slot(
     filter_pressure_response: Literal['diagnose', 'portable_step'],
     direct_key_pressure_response: DirectKeyPressureResponse,
     custom_curves: dict[int, list[float] | None],
-    *,
     controller_trigger_response: Literal['portable_message', 'sfizz_changes'],
 ) -> tuple[Slot, playback.Slice | None, tuple[str, selection.Choke] | None] | None:
     has_control_trigger = any(

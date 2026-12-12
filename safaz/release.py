@@ -1,4 +1,4 @@
-"""Shared SFZ repeat boundaries and release policies."""
+"""SFZ sample windows, repeat boundaries, synchronization and release policies."""
 
 from typing import Literal
 

@@ -21,6 +21,7 @@ from .modulators import (
     ExportControllerCurves,
     RouteDepthModulation,
     _decimal,
+    binary32,
     callback_cc_curve,
     callback_pressure_authored_step,
     callback_pressure_curve_index,
@@ -1059,7 +1060,7 @@ def _fixed_envelope(
             return None
         table = None
         if shape:
-            exponent = _f32(1 + _f32(abs(shape)))
+            exponent = binary32(1 + binary32(abs(shape)))
             if exponent == 1:
                 return None
             table = _shape_table(exponent, concave=shape < 0)
@@ -1139,16 +1140,15 @@ def _controlled_envelope(
         return None
 
 
-def _f32(value: float) -> float:
-    return float(unpack('!f', pack('!f', value))[0])
-
-
 def _shape_table(exponent: float, *, concave: bool) -> list[float]:
     # sfizz stores its equally spaced Curve points and the arithmetic around
     # each power in binary32. The portable segment interpolates those knots.
     if concave:
-        return [_f32(1 - _f32(_f32(1 - x) ** exponent)) for x in _SHAPE_POSITIONS]
-    return [_f32(x**exponent) for x in _SHAPE_POSITIONS]
+        return [
+            binary32(1 - binary32(binary32(1 - x) ** exponent))
+            for x in _SHAPE_POSITIONS
+        ]
+    return [binary32(x**exponent) for x in _SHAPE_POSITIONS]
 
 
 def _table_shape(table: list[float]) -> float | None:
@@ -1191,4 +1191,4 @@ def _flag(text: str) -> bool | None:
         return None
 
 
-_SHAPE_POSITIONS = [_f32(i / 127) for i in range(128)]
+_SHAPE_POSITIONS = [binary32(i / 127) for i in range(128)]

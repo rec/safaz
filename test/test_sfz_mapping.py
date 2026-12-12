@@ -900,6 +900,20 @@ def test_sfz_polyphony_keeps_conflicting_limits_and_legato_visible() -> None:
     assert [i.location.opcode for i in legato.unimplemented] == ['polyphony']
 
 
+@pytest.mark.parametrize(('low', 'complete'), [(64, False), (65, True)])
+def test_polyphony_counts_shared_key_and_velocity_edges(
+    low: int, complete: bool
+) -> None:
+    result = _compile(
+        '<group> polyphony=1 '
+        '<region> sample=sample.wav hikey=60 hivel=64 '
+        f'<region> sample=sample.wav lokey=60 lovel={low} '
+        '<region> sample=sample.wav lokey=61 hivel=63',
+        polyphony_overflow='oldest_immediate',
+    )
+    assert result.complete is complete
+
+
 def test_sfz_polyphony_reports_simultaneous_layers_above_limit() -> None:
     result = _compile(
         '<group> polyphony=1 '
