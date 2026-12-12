@@ -2,6 +2,11 @@
 
 ## Resolution log
 
+- Fixed 12–14. The three sfizz clients check output closure, bound requests
+  and reject truncated events. The reference harness checks source provenance
+  once per worker and enforces each selected comparison's probe requirements.
+  The manual workflow builds all four executables in one CMake tree.
+
 - Fixed 7, 8 and 10. Patch, include and sample acquisition use reccy's
   confined nonblocking opens. Each verified snapshot is closed after
   inspection and optional staging. Inspection reuses the measured identity.

@@ -33,9 +33,7 @@ def test_pinned_flex_depth_interpolates_shaped_cc_before_smoothing(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Flexible envelope depth needs the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'flex-depth-trajectory-{request.node.callspec.id}'
     folder.mkdir()
     rate = harness.RATE
@@ -212,9 +210,7 @@ def test_pinned_depth_pressure_curve_can_seed_the_first_smoother(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Flexible envelope depth needs the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'flex-depth-pressure-initial-curve-{onset}'
     folder.mkdir()
     rate = harness.RATE
@@ -345,9 +341,7 @@ def test_pinned_depth_smoothing_retains_controller_state_when_a_voice_joins(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Flexible envelope depth needs the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'flex-depth-voice-join-{right_smooth}'
     folder.mkdir()
     rate = harness.RATE
@@ -397,9 +391,7 @@ def test_pinned_depth_step_uses_positive_authored_depth_only(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Flexible envelope depth needs the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / 'flex-depth-signed-step'
     folder.mkdir()
     rate = harness.RATE
@@ -463,9 +455,7 @@ def test_pinned_signed_flex_amplitude_multiplies_independent_release(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Signed flexible amplitude requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'signed-flex-amplitude-{request.node.callspec.id}'
     folder.mkdir()
     rate = harness.RATE
@@ -538,9 +528,7 @@ def test_pinned_flex_depth_updates_during_sustain_and_release(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Flexible envelope depth needs the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'flex-depth-{destination}-{base}-{shaped_cc}'
     folder.mkdir()
     rate = harness.RATE

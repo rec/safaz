@@ -28,11 +28,7 @@ def test_direct_channel_pressure_updates_overlapping_sampler_voices(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip(
-            'Direct pressure qualification requires the pinned sfizz MIDI probe'
-        )
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'direct-{target}-pressure'
     folder.mkdir()
     rate = harness.RATE

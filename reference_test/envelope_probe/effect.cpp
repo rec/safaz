@@ -56,5 +56,6 @@ int main(int argc, char** argv)
         }
         output.write(reinterpret_cast<const char*>(interleaved.data()), bytes);
     }
+    output.close();
     return input.eof() && output ? 0 : 1;
 }

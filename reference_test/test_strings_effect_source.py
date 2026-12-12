@@ -11,9 +11,7 @@ def test_strings_sums_stereo_excitation_and_returns_a_mono_tail(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('The strings effect requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     folder = output / 'strings-excitation'

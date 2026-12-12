@@ -6,7 +6,7 @@ set(SFIZZ_SOURCE "" CACHE PATH "Unmodified pinned sfizz checkout")
 set(SFIZZ_JACK OFF CACHE BOOL "" FORCE)
 set(SFIZZ_SHARED OFF CACHE BOOL "" FORCE)
 set(SFIZZ_TESTS OFF CACHE BOOL "" FORCE)
-set(SFIZZ_RENDER OFF CACHE BOOL "" FORCE)
+set(SFIZZ_RENDER OFF CACHE BOOL "Build the upstream offline client")
 set(ENABLE_LTO OFF CACHE BOOL "" FORCE)
 add_subdirectory("${SFIZZ_SOURCE}" sfizz)
 

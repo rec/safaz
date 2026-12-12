@@ -38,9 +38,7 @@ def test_numbered_generators_have_independent_pitch_and_volume_depths(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Generator depth qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     folder = output / f'{prefix}-pitch-volume-depth-{pitch_cc}-{volume_cc}'
     folder.mkdir()
@@ -178,9 +176,7 @@ def test_generator_spatial_depth_tracks_cc_and_preserves_shared_volume(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Pan depth qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'{prefix}-{target}-depth-{channels}'
     folder.mkdir()
     rate = harness.RATE
@@ -318,9 +314,7 @@ def test_sfizz_numbered_cutoff_depth_matches_held_static_cutoff(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Numbered cutoff LFO depth requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     folder = output / f'numbered-cutoff-depth-{cutoff_cc}'
     folder.mkdir()
@@ -364,9 +358,7 @@ def test_filter_depth_cc_steps_preserve_shared_pitch_volume_and_filter_state(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Generator filter depth requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     folder = output / f'{prefix}-depth-step-{destination}'
     folder.mkdir()

@@ -27,9 +27,7 @@ def test_pinned_sine_phase_is_relative_to_note_onset(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Exact generated sine phase requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'fixed-sine-phase-{authored}'
     folder.mkdir()
     onset = 777

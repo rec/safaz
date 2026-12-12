@@ -19,12 +19,16 @@ Check out sfizz separately at the revision above and initialize its recursive
 submodules. Build outside its source tree, without changing upstream files:
 
 ```text
-uv run --no-project --with cmake==3.31.10 cmake -S SFIZZ_SOURCE -B SFIZZ_BUILD -DCMAKE_BUILD_TYPE=Release -DSFIZZ_JACK=OFF -DSFIZZ_SHARED=OFF -DSFIZZ_TESTS=OFF -DSFIZZ_RENDER=ON -DENABLE_LTO=OFF -DCMAKE_CXX_STANDARD=17
-uv run --no-project --with cmake==3.31.10 cmake --build SFIZZ_BUILD --config Release --target sfizz_render --parallel 4
-uv run --no-sync pytest -q reference_test --require-reference --sfizz-source SFIZZ_SOURCE --sfizz-build SFIZZ_BUILD --sfizz-render SFIZZ_EXECUTABLE --reference-output RESULTS
+uv run --no-project --with cmake==3.31.10 cmake -S reference_test/envelope_probe -DSFIZZ_SOURCE=SFIZZ_SOURCE -B SFIZZ_BUILD -DCMAKE_BUILD_TYPE=Release -DSFIZZ_RENDER=ON -DENABLE_LTO=OFF -DCMAKE_CXX_STANDARD=17
+uv run --no-project --with cmake==3.31.10 cmake --build SFIZZ_BUILD --config Release --target sfizz_render midi_pressure_probe effect_probe envelope_probe --parallel 2
+uv run --no-sync pytest -q reference_test --require-reference --sfizz-source SFIZZ_SOURCE --sfizz-build SFIZZ_BUILD --sfizz-render SFIZZ_EXECUTABLE --sfizz-pressure-probe MIDI_PROBE --sfizz-effect-probe EFFECT_PROBE --sfizz-envelope-probe ENVELOPE_PROBE --reference-output RESULTS
 ```
 
-Substitute paths for the uppercase arguments. The default executable is
+Use an absolute sfizz source path. The three probes are built in
+`SFIZZ_BUILD` (under `Release` with Visual Studio). The MIDI event probe
+is named `midi_pressure_probe`. A required comparison fails if its probe
+is missing. A focused run needs only the probes its selected cases use.
+The default renderer is
 `SFIZZ_BUILD/library/bin/sfizz_render`; with Visual Studio it is
 `SFIZZ_BUILD/library/bin/Release/sfizz_render.exe`. Use a new output directory
 for each run so evidence cannot be overwritten. No audio device is required.

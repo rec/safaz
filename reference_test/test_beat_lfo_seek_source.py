@@ -64,9 +64,7 @@ def test_sfizz_fixed_beat_lfo_seeks_leave_the_stopped_fallback_phase_intact(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Beat LFO seek qualification requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     folder = output / f'beat-lfo-seeks-{destination}'
     folder.mkdir()
@@ -332,10 +330,7 @@ def test_fixed_beat_lfo_routes_to_both_filters(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    if not (probe := request.config.getoption('--sfizz-pressure-probe')):
-        pytest.skip(
-            'Beat LFO filter qualification requires the pinned sfizz MIDI probe'
-        )
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'beat-lfo-filters-{wave}'
     folder.mkdir()
     rate = harness.RATE
@@ -429,8 +424,7 @@ def test_sfizz_held_beat_lfo_modulates_eq_frequency_gain_and_bandwidth(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    if not (probe := request.config.getoption('--sfizz-pressure-probe')):
-        pytest.skip('Beat LFO EQ qualification requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'beat-lfo-eq-{wave}'
     folder.mkdir()
     rate = harness.RATE

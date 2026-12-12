@@ -38,9 +38,7 @@ def test_controller_ranges_use_changed_values_and_shared_conditions(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Controller trigger qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'controller-trigger-{prefix}-{block}'
     folder.mkdir()
     rate = harness.RATE
@@ -173,9 +171,7 @@ def test_pinned_mixed_note_and_controller_region_keeps_both_start_rules(
     gain_at_64: float,
     gain_at_127: float,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Mixed controller and note starts require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = (
         reference_paths[3] / f'controller-trigger-mixed-note-{request.node.callspec.id}'
     )
@@ -225,9 +221,7 @@ def test_pinned_mixed_controller_note_crossfades_apply_only_to_notes(
     curves: str,
     note_gain: float,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Mixed crossfades require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = (
         reference_paths[3] / f'controller-note-crossfade-{request.node.callspec.id}'
     )
@@ -313,9 +307,7 @@ def test_pinned_mixed_note_fade_defaults_and_steps(
     input_kind: str,
     note_levels: list[float],
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Mixed crossfades require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'controller-note-fade-{request.node.callspec.id}'
     folder.mkdir()
     rate = harness.RATE
@@ -348,9 +340,7 @@ def test_pinned_mixed_note_fade_defaults_and_steps(
 def test_pinned_note_derived_extended_ccs_do_not_dispatch_controller_starts(
     reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Extended CC qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / 'controller-undispatched-extended-ccs'
     folder.mkdir()
     rate = harness.RATE
@@ -386,9 +376,7 @@ def test_pinned_controller_sequence_counts_only_mapped_events(
     mapping: str,
     expected: list[int],
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Shared sequences require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'controller-trigger-sequence-{expected[0]}'
     folder.mkdir()
     rate = harness.RATE
@@ -421,9 +409,7 @@ def test_pinned_channel_pressure_and_cc_triggers_share_a_sequence(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Channel-pressure starts require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / 'controller-trigger-channel-pressure'
     folder.mkdir()
     rate = harness.RATE
@@ -461,9 +447,7 @@ def test_pinned_pitch_wheel_can_start_a_one_shot_with_bend_disabled(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Pitch-wheel starts require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / 'controller-trigger-pitch-wheel'
     folder.mkdir()
     rate = harness.RATE
@@ -509,9 +493,7 @@ def test_pinned_controller_start_tracks_bend_after_onset(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Pitch-wheel starts require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = (
         reference_paths[3] / f'controller-trigger-active-bend-{controller}-{full_cents}'
     )
@@ -560,9 +542,7 @@ def test_smoothed_wheel_starts_at_the_raw_trigger_boundary(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Pitch-wheel starts require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / 'controller-trigger-smoothed-bend'
     folder.mkdir()
     rate = harness.RATE
@@ -601,9 +581,7 @@ def test_pinned_polyphonic_pressure_and_cc_starts_share_one_sequence(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Polyphonic pressure starts require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / 'controller-trigger-poly-pressure'
     folder.mkdir()
     rate = harness.RATE
@@ -672,9 +650,7 @@ def test_pinned_controller_starts_obey_keyswitch_gates(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Controller trigger qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'controller-switch-{condition}'
     folder.mkdir()
     rate = harness.RATE
@@ -724,9 +700,7 @@ def test_pinned_sticky_key_ranges_gate_note_and_controller_starts(
     authored: str,
     expected: list[int],
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Sticky ranges require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'controller-sticky-range-{request.node.callspec.id}'
     folder.mkdir()
     rate = harness.RATE
@@ -805,9 +779,7 @@ def test_pinned_combined_switches_replace_the_same_region_latch(
     sparse: bool,
     expected: list[int],
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Combined switches require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'controller-switch-latch-{request.node.callspec.id}'
     folder.mkdir()
     rate = harness.RATE
@@ -853,9 +825,7 @@ def test_pinned_combined_switches_replace_the_same_region_latch(
 def test_pinned_file_mapping_pitch_and_gain_on_all_sampler_paths(
     reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Sample mapping qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / 'file-mapping-pitch-gain'
     folder.mkdir()
     rate = harness.RATE
@@ -884,9 +854,7 @@ def test_pinned_file_mapping_pitch_and_gain_on_all_sampler_paths(
 def test_pinned_combined_switches_latch_note_only_regions(
     reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Combined switches require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / 'note-only-switch-latch'
     folder.mkdir()
     rate = harness.RATE
@@ -921,9 +889,7 @@ def test_pinned_combined_switches_latch_note_only_regions(
 def test_pinned_controller_started_voices_follow_live_cc_crossfades(
     reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Controller trigger qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / 'controller-cc-crossfade'
     folder.mkdir()
     rate = harness.RATE
@@ -1012,9 +978,7 @@ def test_pinned_mixed_region_releases_only_the_note_started_voice(
     reverse_coordinates: Literal['source_frames', 'sfizz_stream'],
     tail_levels: list[int],
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Controller trigger qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'controller-mixed-{request.node.callspec.id}'
     folder.mkdir()
     rate = harness.RATE
@@ -1089,9 +1053,7 @@ def test_pinned_controller_enabled_one_shots_hold_the_terminal_frame(
     plays: int,
     expected: list[int],
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Sample-end qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'controller-terminal-hold-{request.node.callspec.id}'
     folder.mkdir()
     rate = harness.RATE
@@ -1155,9 +1117,7 @@ def test_pinned_fixed_delay_preserves_controller_starts(
     mode: str,
     expected: list[int],
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Sample start delay requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'controller-fixed-delay-{request.node.callspec.id}'
     folder.mkdir()
     rate = harness.RATE
@@ -1182,9 +1142,7 @@ def test_pinned_fixed_delay_preserves_controller_starts(
 def test_controller_random_gate_counts_only_messages_that_pass_the_draw(
     reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Controller trigger qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / 'controller-random-sequence'
     folder.mkdir()
     rate = harness.RATE

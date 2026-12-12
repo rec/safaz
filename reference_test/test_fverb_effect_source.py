@@ -13,9 +13,7 @@ def test_fverb_separates_dry_input_and_wet_controls(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Fverb requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     folder = output / 'fverb-controls'
@@ -79,9 +77,7 @@ def test_fverb_clamps_long_predelays_to_the_same_buffer_length(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-effect-probe')
-    if not probe:
-        pytest.skip('Long Fverb predelay requires the pinned sfizz effect probe')
+    probe = harness.require_probe(request.config, 'effect')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     folder = output / 'fverb-predelay-limit'
@@ -153,9 +149,7 @@ def test_fverb_tank_matches_pinned_render_from_identical_stereo_input(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-effect-probe')
-    if not probe:
-        pytest.skip('Identical-input Fverb requires the pinned sfizz effect probe')
+    probe = harness.require_probe(request.config, 'effect')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     folder = output / f'fverb-tank-{profile}'

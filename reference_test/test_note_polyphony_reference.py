@@ -145,9 +145,7 @@ def test_equal_velocity_mask_follows_player_storage_order_or_voice_age(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Equal-velocity note timing requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     folder = output / f'note-polyphony-tie-{request.node.callspec.id}'
     folder.mkdir()

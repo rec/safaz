@@ -34,9 +34,7 @@ def test_sfizz_held_cc_adds_to_lfo_frequency_and_volume_depth(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Held LFO CCs require the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     folder = output / f'held-lfo-cc-{prefix}-{rate_cc}-{depth_cc}-{zero_origin}'
     rate = harness.RATE / 4096
@@ -121,9 +119,7 @@ def test_sfizz_held_pressure_adds_to_legacy_lfo_frequency_and_volume_depth(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Held LFO pressure requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     folder = output / f'held-lfo-{suffix}-{pressure}'
     rate = harness.RATE / 4096

@@ -45,9 +45,7 @@ def test_sfizz_sums_dry_and_effect_returns_within_the_selected_pair(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Effect-send routing requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     folder = output / f'effect-send-{direct}-{to_main}-{to_mix}-{gain_db}'
     folder.mkdir()
@@ -163,9 +161,7 @@ def test_static_effect_width_uses_pinned_crossmix(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Effect-send routing requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     folder = output / f'effect-width-{width}'
@@ -427,9 +423,7 @@ def test_static_effect_preserves_stereo_response(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Effect filters require the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     folder = output / f'effect-response-{request.node.callspec.id}'
@@ -578,9 +572,7 @@ def test_static_buses_match_pinned_and_round_trip(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Parallel effect buses require the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     folder = output / f'effect-{mode}'
     folder.mkdir()

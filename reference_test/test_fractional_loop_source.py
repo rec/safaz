@@ -21,9 +21,7 @@ def test_pre_entry_loop_interpolates_both_taps_before_wrapping(
     request: pytest.FixtureRequest,
     record_property: Callable[[str, float], None],
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Fractional loop qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     folder = output / f'fractional-loop-seam-{direction}'
     folder.mkdir()

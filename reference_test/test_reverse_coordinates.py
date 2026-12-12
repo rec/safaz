@@ -22,9 +22,7 @@ def test_reverse_stream_coordinates_match_sfizz_source_frames(
     request: pytest.FixtureRequest,
 ) -> None:
     _, _, _, output = reference_paths
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Exact note timing requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = output / f'reverse-stream-{source_rate}-{loop}'
     folder.mkdir()
     sample = folder / 'a.wav'
@@ -161,9 +159,7 @@ def test_pre_entry_crossfade_preserves_source_waveform_and_loop_period(
     weight[indices < start] = 0
     expected = stream[indices, 0] * (1 - weight) + stream[0, 0] * weight
     if engine == 'sfizz':
-        probe = request.config.getoption('--sfizz-pressure-probe')
-        if not probe:
-            pytest.skip('Exact note timing requires the pinned sfizz MIDI probe')
+        probe = harness.require_probe(request.config, 'pressure')
         event_path = folder / 'events.txt'
         event_path.write_text(f'{onset} n 60 127\n')
         raw_output = folder / 'reference.f32'

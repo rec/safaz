@@ -693,8 +693,11 @@ def test_portable_named_stage_controls_share_filter_and_eq_through_release(
             live.advance_into({'sampler': tail_actions}, [], split, rate, replay)
             np.testing.assert_array_equal(replay, audio[split:])
             soundfile.write(tmp_path / 'native-live.wav', audio, rate, subtype='FLOAT')
-            probe = request.config.getoption('--sfizz-pressure-probe')
-            if probe:
+            if request.config.getoption(
+                '--require-reference'
+            ) or request.config.getoption('--sfizz-pressure-probe'):
+                request.getfixturevalue('reference_paths')
+                probe = harness.require_probe(request.config, 'pressure')
                 # Put the stage-entry CCs in an earlier callback so sfizz's
                 # callback-start capture reads the same values.
                 folder = tmp_path / 'pinned'
@@ -767,11 +770,7 @@ def _render(
     block_size: int = 256,
     amplitude_replacement: bool = True,
 ) -> np.ndarray:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip(
-            'Flexible stage control qualification requires the pinned sfizz probe'
-        )
+    probe = harness.require_probe(request.config, 'pressure')
     folder.mkdir()
     rate = harness.RATE
     amplitude = 1 / 8

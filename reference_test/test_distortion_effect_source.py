@@ -13,9 +13,7 @@ def test_distortion_mix_depends_on_position_in_pinned_chain(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Distortion requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     folder = output / 'distortion-stage-position'
@@ -106,9 +104,7 @@ def test_distortion_matches_pinned_processor_with_identical_stereo_input(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-effect-probe')
-    if not probe:
-        pytest.skip('Identical-input distortion requires the pinned sfizz effect probe')
+    probe = harness.require_probe(request.config, 'effect')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     folder = output / f'distortion-identical-input-{stages}'

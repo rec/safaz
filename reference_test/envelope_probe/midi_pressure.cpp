@@ -52,12 +52,18 @@ int main(int argc, char** argv)
     int frame, first, second;
     double beat;
     char type;
+    bool pending = false;
     auto readEvent = [&] {
+        events >> std::ws;
+        pending = !events.eof();
+        if (!pending)
+            return !events.bad();
         if (!(events >> frame >> type >> first))
             return false;
         return type == 'B' ? bool(events >> beat) : bool(events >> second);
     };
-    bool pending = readEvent();
+    if (!readEvent())
+        return 1;
     std::vector<std::vector<float>> planar(channelCount, std::vector<float>(blockSize));
     std::vector<float*> channels(channelCount);
     for (int channel = 0; channel < channelCount; ++channel)
@@ -81,7 +87,8 @@ int main(int argc, char** argv)
                 case 'S': sfizz_send_playback_state(synth, offset, first); break;
                 default: return 1;
             }
-            pending = readEvent();
+            if (!readEvent())
+                return 1;
         }
         sfizz_render_block(synth, channels.data(), channelCount, frames);
         for (int i = 0; i < frames; ++i) {
@@ -91,5 +98,6 @@ int main(int argc, char** argv)
         output.write(reinterpret_cast<const char*>(interleaved.data()),
             channelCount * frames * sizeof(float));
     }
-    return !output || !events.eof() || pending;
+    output.close();
+    return !output || pending;
 }

@@ -41,9 +41,7 @@ def test_sample_end_release_timing_and_held_source_frame(
     request: pytest.FixtureRequest,
 ) -> None:
     held = sample_end_response == 'portable_hold'
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Exact note timing requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     folder = output / f'sample-end-{request.node.callspec.id}'
     folder.mkdir()

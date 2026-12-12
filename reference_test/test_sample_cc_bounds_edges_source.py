@@ -32,9 +32,8 @@ def test_empty_controller_sample_window_still_chokes(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if engine == 'sfizz' and not probe:
-        pytest.skip('Controller-dependent bounds require the pinned sfizz probe')
+    if engine == 'sfizz':
+        probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'empty-window-{request.node.callspec.id}'
     folder.mkdir()
     rate = harness.RATE
@@ -146,9 +145,7 @@ def test_controller_sample_end_keeps_the_authored_continuous_loop(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Controller-dependent bounds require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'onset-loop-{request.node.callspec.id}'
     folder.mkdir()
     rate = harness.RATE
@@ -295,9 +292,7 @@ def test_controller_window_preserves_loop_and_matches_fixed_bounds(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Controller-dependent bounds require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'contained-loop-window-{request.node.callspec.id}'
     folder.mkdir()
     rate = harness.RATE
@@ -435,9 +430,7 @@ def test_pinned_crossed_end_takes_effect_only_after_leaving_loop(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Controller-dependent bounds require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'crossed-loop-window-{request.node.callspec.id}'
     folder.mkdir()
     rate = harness.RATE
@@ -531,9 +524,7 @@ def test_pinned_live_loop_points_use_the_last_cc_for_the_whole_callback(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Live loop points require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'live-loop-points-{request.node.callspec.id}'
     folder.mkdir()
     rate = harness.RATE
@@ -625,9 +616,7 @@ def test_pinned_crossed_loop_points_collapse_to_one_sample_and_reopen(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Live loop points require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'crossed-live-loop-points-{direction}'
     folder.mkdir()
     rate = harness.RATE
@@ -714,9 +703,7 @@ def test_moving_loop_retirement_uses_the_portable_wrap_and_release_rules(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Live loop points require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'live-loop-exit-{request.node.callspec.id}'
     folder.mkdir()
     rate = harness.RATE
@@ -788,9 +775,7 @@ def test_pinned_moving_loop_combines_with_a_captured_offset(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Live loop points require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'live-loop-offset-{request.node.callspec.id}'
     folder.mkdir()
     rate = harness.RATE
@@ -871,9 +856,7 @@ def test_pinned_moving_loop_uses_captured_end_after_loop_exit(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Live loop points require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'live-loop-terminal-{request.node.callspec.id}'
     folder.mkdir()
     rate = harness.RATE

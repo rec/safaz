@@ -52,9 +52,7 @@ def test_finite_repetition_marker_timing(
     request: pytest.FixtureRequest,
 ) -> None:
     _, _, _, output = reference_paths
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Exact note timing requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = output / f'finite-repetition-{request.node.callspec.id}'
     folder.mkdir()
     sample = folder / 'a.wav'
@@ -139,9 +137,7 @@ def test_finite_loop_limit_when_stride_reaches_a_whole_loop(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Exact note timing requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     folder = output / f'finite-fast-loop-{transpose}'
     folder.mkdir()

@@ -39,9 +39,7 @@ def test_sample_offset_and_end_ccs_are_captured_per_note_in_source_frames(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Controller-dependent sample bounds require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'sample-cc-bounds-{direction}-{first_cc}-{end_depth}'
     folder.mkdir()
 

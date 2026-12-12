@@ -29,9 +29,7 @@ def test_held_generator_depth_equals_the_static_destination(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Held LFO depth requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     folder = output / f'held-{generator}-{destination}-depth-{control}-{amount}'
     folder.mkdir()

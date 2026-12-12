@@ -24,9 +24,7 @@ def test_sfizz_saturates_the_sum_of_pan_modulators(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Held pan modulation requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'pan-saturation-{request.node.callspec.id}'
     folder.mkdir()
     source = np.tile([0.125, -0.0625] if stereo else [0.125], (harness.RATE, 1))

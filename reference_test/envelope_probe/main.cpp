@@ -18,6 +18,15 @@
 #include <string_view>
 #include <vector>
 
+// Keep diagnostic buffers bounded to one minute at 48 kHz.
+constexpr int maxFrames = 60 * 48000;
+
+static bool validRequest(int rate, int block, int frames, int delay)
+{
+    return rate > 0 && block > 0 && block <= maxFrames
+        && frames > 0 && frames <= maxFrames && delay >= 0 && delay < block;
+}
+
 std::vector<float> lowpass(int rate, int block, float cutoff, float depth,
     const std::vector<float>& levels, const std::vector<float>& input)
 {
@@ -31,12 +40,13 @@ std::vector<float> lowpass(int rate, int block, float cutoff, float depth,
     filter.setChannels(1);
     filter.prepare(frequencies.front(), 0, 0);
     std::vector<float> resonance(block, 0), gain(block, 0);
-    for (int at = 0; at < frames; at += block) {
+    for (int at = 0; at < frames;) {
         const int count = std::min(block, frames - at);
         const float* source[] = {input.data() + at};
         float* destination[] = {filtered.data() + at};
         filter.processModulated(source, destination,
             frequencies.data() + at, resonance.data(), gain.data(), count);
+        at += count;
     }
     return filtered;
 }
@@ -48,8 +58,8 @@ int runLfo(const char* requestPath, const char* tracePath)
     float cutoff, depth;
     sfz::LFODescription description;
     if (!(request >> rate >> block >> frames >> triggerDelay >> cutoff >> depth >> description.freq >> wave)
-        || rate <= 0 || block <= 0 || frames <= 0 || triggerDelay < 0
-        || triggerDelay >= block || wave < 0 || (wave > 7 && wave != 12)) {
+        || !validRequest(rate, block, frames, triggerDelay)
+        || wave < 0 || (wave > 7 && wave != 12)) {
         std::cerr << "invalid LFO probe request\n";
         return 2;
     }
@@ -68,14 +78,18 @@ int runLfo(const char* requestPath, const char* tracePath)
     oscillator.configure(&description);
     oscillator.setSampleRate(rate);
     oscillator.start(triggerDelay);
-    for (int at = 0; at < frames; at += block)
-        oscillator.process(absl::Span<float>(actual.data() + at, std::min(block, frames - at)));
+    for (int at = 0; at < frames;) {
+        const int count = std::min(block, frames - at);
+        oscillator.process(absl::Span<float>(actual.data() + at, count));
+        at += count;
+    }
     const auto portableFilter = lowpass(rate, block, cutoff, depth, portable, input);
     const auto actualFilter = lowpass(rate, block, cutoff, depth, actual, input);
     std::ofstream trace(tracePath);
     trace << std::setprecision(std::numeric_limits<float>::max_digits10);
     for (int i = 0; i < frames; ++i)
         trace << actual[i] << ' ' << portableFilter[i] << ' ' << actualFilter[i] << '\n';
+    trace.close();
     return trace ? 0 : 1;
 }
 
@@ -95,7 +109,7 @@ int main(int argc, char** argv)
           >> description.delay >> description.attack >> description.hold
           >> description.decay >> description.release >> description.start
           >> description.sustain >> cutoff >> depth >> amplitudeRelease)
-        || rate <= 0 || block <= 0 || frames <= 0 || gate < 0) {
+        || !validRequest(rate, block, frames, triggerDelay) || gate < 0) {
         std::cerr << "invalid probe request\n";
         return 2;
     }
@@ -116,7 +130,7 @@ int main(int argc, char** argv)
     amplitudeDescription.release = amplitudeRelease;
     sfz::ADSREnvelope amplifier(midi, curves);
     amplifier.reset(amplitudeDescription, region, triggerDelay, 1.0f, float(rate));
-    for (int at = 0; at < frames; at += block) {
+    for (int at = 0; at < frames;) {
         const int count = std::min(block, frames - at);
         if (at <= gate && gate < at + count) {
             envelope.startRelease(gate - at);
@@ -124,6 +138,7 @@ int main(int argc, char** argv)
         }
         envelope.getBlock(absl::Span<float>(actual.data() + at, count));
         amplifier.getBlock(absl::Span<float>(amplitude.data() + at, count));
+        at += count;
     }
     std::vector<float> amplified(frames);
     for (int i = 0; i < frames; ++i)
@@ -136,5 +151,6 @@ int main(int argc, char** argv)
     for (int i = 0; i < frames; ++i)
         trace << actual[i] << ' ' << portableFilter[i] << ' ' << actualFilter[i]
               << ' ' << amplitude[i] << ' ' << amplifiedFilter[i] << '\n';
+    trace.close();
     return trace ? 0 : 1;
 }

@@ -31,9 +31,7 @@ def test_finite_sample_repeat_preserves_the_fractional_source_position(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Exact note timing requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     folder = output / f'repeat-seam-{request.node.callspec.id}'
     folder.mkdir()

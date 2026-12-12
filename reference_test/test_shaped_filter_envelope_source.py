@@ -18,11 +18,7 @@ from safaz.reader import read
 def test_sfizz_shaped_filter_envelope_matches_settled_cutoff_and_resonance(
     reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip(
-            'Shaped filter envelope qualification requires the pinned sfizz probe'
-        )
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / 'shaped-filter-envelope-held'
     folder.mkdir()
     _write_tone(folder)

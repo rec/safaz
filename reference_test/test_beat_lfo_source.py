@@ -14,9 +14,7 @@ def test_sfizz_numbered_lfo_uses_voice_frequency_or_shared_transport_phase(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Beat LFO qualification requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     folder = output / f'beat-lfo-{transport}'
     folder.mkdir()

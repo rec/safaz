@@ -24,9 +24,7 @@ from safaz.reader import read
 def test_sfizz_generated_sine_tracks_note_pitch_and_releases_independently(
     reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Generated-source note timing requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     folder = output / 'generated-source'
     folder.mkdir()

@@ -38,9 +38,7 @@ def test_filter_envelope_isolation(
     reference_output: Path,
     reference_paths: tuple[Path, Path, Path, Path],
 ) -> None:
-    executable = request.config.getoption('--sfizz-envelope-probe')
-    if not executable:
-        pytest.skip('Direct envelope/filter probe not configured')
+    executable = harness.require_probe(request.config, 'envelope')
     provenance = harness.verify_source(reference_paths[0])
     folder = reference_output / f'isolation-{name}-{block}'
     folder.mkdir()
@@ -165,9 +163,7 @@ def test_filter_envelope_player_resynthesis(
     reference_output: Path,
     reference_paths: tuple[Path, Path, Path, Path],
 ) -> None:
-    executable = request.config.getoption('--sfizz-envelope-probe')
-    if not executable:
-        pytest.skip('Direct envelope/filter probe not configured')
+    executable = harness.require_probe(request.config, 'envelope')
     source_root, renderer, build, _ = reference_paths
     folder = reference_output / f'resynthesis-{case.name}'
     expected = harness.create_inputs(case, folder)

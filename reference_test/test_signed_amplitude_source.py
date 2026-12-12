@@ -27,11 +27,7 @@ def test_sfizz_signed_amplitude_multiplies_an_independent_release_level(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip(
-            'Signed amplitude qualification requires the pinned sfizz MIDI probe'
-        )
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'signed-amplitude-{source}-{wave}'
     folder.mkdir()
     rate = harness.RATE
@@ -272,11 +268,7 @@ def test_timed_numbered_amplitude_uses_the_signed_waveform_through_release(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip(
-            'Signed amplitude qualification requires the pinned sfizz MIDI probe'
-        )
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'signed-amplitude-timed-{shape}-{controlled}'
     folder.mkdir()
     rate = harness.RATE
@@ -434,11 +426,7 @@ def test_timed_numbered_amplitude_uses_the_signed_waveform_through_release(
 def test_pinned_seeded_wave_has_signed_amplitude(
     reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip(
-            'Signed sample-and-hold qualification requires the pinned sfizz MIDI probe'
-        )
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / 'signed-amplitude-sample-hold'
     folder.mkdir()
     rate = harness.RATE

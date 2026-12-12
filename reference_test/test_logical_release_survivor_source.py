@@ -134,9 +134,7 @@ def test_sostenuto_captures_release_keys_at_pedal_down(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Exact event timing requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     rate = harness.RATE
@@ -198,9 +196,7 @@ def test_sostenuto_holds_only_a_captured_attack(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Exact event timing requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     rate = harness.RATE
@@ -272,9 +268,7 @@ def test_sostenuto_retains_the_velocity_captured_before_a_same_key_retrigger(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Exact event timing requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     rate = harness.RATE
@@ -350,9 +344,7 @@ def test_sostenuto_latch_is_per_attack_for_retriggered_keys(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Exact event timing requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     rate = harness.RATE
@@ -423,9 +415,7 @@ def test_logical_release_dispatches_chokes_at_physical_note_off(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Exact event timing requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     rate = harness.RATE
@@ -549,9 +539,7 @@ def test_choke_dispatches_release_without_releasing_the_key(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Exact event timing requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     rate = harness.RATE
@@ -702,9 +690,7 @@ def test_choke_dispatches_release_without_releasing_the_key(
 def test_note_choke_dispatches_chained_release_layers(
     reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Exact event timing requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     rate = harness.RATE
@@ -779,9 +765,7 @@ def test_choke_reaches_only_allocated_attacks_in_release(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Exact event timing requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     rate = harness.RATE
@@ -876,9 +860,7 @@ def test_release_layer_pool_keeps_the_evicted_layers_envelope(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Exact event timing requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     rate = harness.RATE
@@ -971,9 +953,7 @@ def test_logical_release_checks_attack_retirement_at_callback_boundary(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Exact event timing requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     rate = harness.RATE

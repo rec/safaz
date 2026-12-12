@@ -3,6 +3,7 @@
 import json
 import platform
 import subprocess
+from functools import cache
 from hashlib import sha256
 from importlib.metadata import distribution
 from math import cos, pi, sin, sqrt
@@ -13,6 +14,7 @@ import filter_oracle
 import mido
 import modulation_oracle
 import numpy as np
+import pytest
 import soundfile
 from enge import midi, sample_instrument
 from enge.performance import MidiConverter
@@ -76,19 +78,35 @@ def write_json(path: Path, value: object) -> None:
     path.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
 
 
+def require_probe(config: pytest.Config, kind: str) -> str:
+    option = f'--sfizz-{kind}-probe'
+    path = config.getoption(option)
+    if not path:
+        if config.getoption('--require-reference'):
+            pytest.fail(f'Required comparison needs {option}')
+        pytest.skip(f'Optional comparison needs {option}')
+    if not Path(path).is_file():
+        pytest.fail(f'Missing {option} executable: {path}')
+    return str(Path(path).resolve())
+
+
+@cache
 def verify_source(source: Path) -> dict[str, str]:
     """Reject tracked edits and substituted submodules, including nested ones."""
     revision = subprocess.check_output(
-        ['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True
+        ['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True, timeout=30
     ).strip()
     if revision != SFIZZ_REVISION:
         raise ValueError(f'Expected sfizz {SFIZZ_REVISION}, got {revision}')
     status = subprocess.check_output(
         ['git', '-C', str(source), 'status', '--porcelain', '--untracked-files=no'],
         text=True,
+        timeout=30,
     )
     submodules = subprocess.check_output(
-        ['git', '-C', str(source), 'submodule', 'status', '--recursive'], text=True
+        ['git', '-C', str(source), 'submodule', 'status', '--recursive'],
+        text=True,
+        timeout=30,
     )
     if status or any(s and s[0] != ' ' for s in submodules.splitlines()):
         raise ValueError('Reference source or submodules differ from the pinned tree')
@@ -336,7 +354,7 @@ def run_native_case(
             'platform': platform.platform(),
             'python': platform.python_version(),
             'safaz_revision': subprocess.check_output(
-                ['git', 'rev-parse', 'HEAD'], text=True
+                ['git', 'rev-parse', 'HEAD'], text=True, timeout=30
             ).strip(),
             'ufor': package_revision('ufor'),
             'enge': package_revision('enge'),

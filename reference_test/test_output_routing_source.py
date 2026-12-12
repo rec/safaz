@@ -19,9 +19,7 @@ from safaz.reader import read
 def test_sfizz_routes_dry_voices_to_inherited_stereo_pairs(
     reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Dry output routing requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     folder = output / 'dry-output-routing'
     folder.mkdir()
@@ -137,9 +135,7 @@ def test_sfizz_routes_dry_voices_to_inherited_stereo_pairs(
 def test_live_mono_pan_stays_within_the_selected_auxiliary_pair(
     reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Live output panning requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     folder = output / 'auxiliary-mono-cc-pan'
     folder.mkdir()
@@ -263,9 +259,7 @@ def test_live_mono_pan_stays_within_the_selected_auxiliary_pair(
 def test_live_stereo_balance_preserves_the_selected_auxiliary_pair(
     reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Live stereo balance requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / 'auxiliary-stereo-cc-balance'
     folder.mkdir()
     rate = harness.RATE

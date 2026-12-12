@@ -33,9 +33,7 @@ def test_linked_detector_depends_on_block_boundaries(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Linked bus dynamics require the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     folder = output / f'linked-detector-{processor}'
@@ -151,9 +149,7 @@ def test_linked_detector_holds_the_second_right_oversample(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-effect-probe')
-    if not probe:
-        pytest.skip('Right-oversample isolation requires the pinned sfizz effect probe')
+    probe = harness.require_probe(request.config, 'effect')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     folder = output / f'linked-held-oversample-{processor}'

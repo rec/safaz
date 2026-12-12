@@ -28,9 +28,7 @@ def test_pinned_parallel_fx_sends_and_returns_share_one_output_pair(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Parallel effect buses require the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'parallel-fx-{dry}-{main1}-{mix1}-{main2}-{mix2}'
     settings = (
         '<effect> output=0 output=1 bus=fx1 directtomain=91 '
@@ -73,9 +71,7 @@ def test_pinned_effect_send_index_limit(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Effect bus limits require the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'effect-index-{index}'
     rendered = _render(
         probe,

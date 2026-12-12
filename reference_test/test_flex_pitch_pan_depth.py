@@ -30,9 +30,7 @@ def test_moving_envelope_depth_matches_pinned_pitch_and_pan(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Exact note timing requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'flex-moving-depth-{target}-{block_size}'
     folder.mkdir()
     rate = harness.RATE

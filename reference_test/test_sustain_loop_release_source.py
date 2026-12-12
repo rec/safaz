@@ -28,11 +28,7 @@ def test_sfizz_sustain_loop_leaves_the_loop_before_sample_timed_release(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip(
-            'Sustain-loop release qualification requires the pinned sfizz probe'
-        )
+    probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     folder = output / f'sustain-loop-release-{request.node.callspec.id}'
     sfz, source = _write_sustain_loop(folder)

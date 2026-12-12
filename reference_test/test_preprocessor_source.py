@@ -14,9 +14,7 @@ from safaz.reader import read
 def test_sfizz_resumes_the_opcode_stream_after_inline_directives(
     reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Inline directive qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / 'inline-preprocessor'
     folder.mkdir()
     amplitude = 1 / 32
@@ -77,9 +75,7 @@ def test_sfizz_resumes_the_opcode_stream_after_inline_directives(
 def test_sfizz_reads_directives_after_opcodes_and_in_sequence(
     reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Inline directive qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / 'inline-directive-sequences'
     folder.mkdir()
     amplitude = 1 / 32
@@ -144,9 +140,7 @@ def test_sfizz_reads_directives_after_opcodes_and_in_sequence(
 def test_sfizz_uses_the_shortest_defined_macro_in_names_and_paths(
     reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Macro qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / 'macro-opcode-names'
     folder.mkdir()
     amplitude = 1 / 32

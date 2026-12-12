@@ -81,9 +81,7 @@ def reference_report(
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption('--sfizz-source', help='Unmodified pinned sfizz checkout')
     parser.addoption('--sfizz-render', help='Upstream sfizz_render executable')
-    parser.addoption(
-        '--sfizz-pressure-probe', help='Pinned sfizz channel pressure client'
-    )
+    parser.addoption('--sfizz-pressure-probe', help='Pinned sfizz MIDI event probe')
     parser.addoption('--sfizz-effect-probe', help='Pinned sfizz stereo effect client')
     parser.addoption('--sfizz-build', help='Build directory containing CMakeCache.txt')
     parser.addoption(
@@ -119,4 +117,5 @@ def reference_paths(
     paths = [Path(p).resolve() for p in options]
     if not paths[0].is_dir() or not paths[1].is_file() or not paths[2].is_dir():
         pytest.fail('Configured reference paths are missing')
+    harness.verify_source(paths[0])
     return paths[0], paths[1], paths[2], reference_output

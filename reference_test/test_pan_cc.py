@@ -58,9 +58,7 @@ def test_pan_modulation_matches_sfizz_and_restores_portable_ramp(
     request: pytest.FixtureRequest,
 ) -> None:
     _, _, _, output = reference_paths
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Exact note timing requires the pinned sfizz MIDI probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = output / f'{target}-cc-{stereo}-{stepped}-{modulator}-{auxiliary}'
     folder.mkdir()
     rate = harness.RATE

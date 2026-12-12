@@ -20,9 +20,7 @@ def test_sfizz_shaped_flex_amplifier_interpolates_and_captures_release_level(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Shaped envelope qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     folder = output / f'shaped-flex-envelope-{shape}'
     folder.mkdir()

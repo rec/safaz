@@ -36,9 +36,8 @@ def test_timed_choke_captures_level_and_selects_release(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if engine == 'sfizz' and not probe:
-        pytest.skip('Exact note timing requires the pinned sfizz MIDI probe')
+    if engine == 'sfizz':
+        probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     folder = output / f'captured-timed-choke-{request.node.callspec.id}'
     folder.mkdir()

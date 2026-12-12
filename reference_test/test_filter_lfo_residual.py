@@ -13,8 +13,7 @@ def test_pinned_sample_hold_starts_at_zero_and_changes_twice_per_cycle(
     reference_paths: tuple[Path, Path, Path, Path],
     pytestconfig: pytest.Config,
 ) -> None:
-    if not (probe := pytestconfig.getoption('--sfizz-envelope-probe')):
-        pytest.skip('Direct LFO probe not configured')
+    probe = harness.require_probe(pytestconfig, 'envelope')
     _, _, _, output = reference_paths
     folder = output / 'pinned-sample-hold'
     folder.mkdir()
@@ -64,7 +63,10 @@ def test_explicit_sfizz_lfo_waveforms_render_the_authored_phase(
         comparison = harness.compare(rendered[: len(expected)], expected)
         assert comparison['passed'], comparison
 
-    if probe := pytestconfig.getoption('--sfizz-envelope-probe'):
+    if pytestconfig.getoption('--require-reference') or pytestconfig.getoption(
+        '--sfizz-envelope-probe'
+    ):
+        probe = harness.require_probe(pytestconfig, 'envelope')
         frequency = cutoffs(spec, note.key, 1, 8192, harness.RATE)
         portable = 2 * np.log2(frequency / spec.cutoff)
         trace = run_lfo_probe(
@@ -158,7 +160,10 @@ def test_constant_cutoff_isolates_timing_from_filter_lfo_residual(
         < cast(float, report['parabolic_with_client_timing']['maximum_error'])
         < cast(float, report['triangle_with_client_timing']['maximum_error'])
     )
-    if probe := pytestconfig.getoption('--sfizz-envelope-probe'):
+    if pytestconfig.getoption('--require-reference') or pytestconfig.getoption(
+        '--sfizz-envelope-probe'
+    ):
+        probe = harness.require_probe(pytestconfig, 'envelope')
         folder = output / f'{case.name}-{block}-parabolic'
         delay = frozen_onset % block
         gain = harness.MASTER_GAIN * harness.authored_pan_gains(case)[0]

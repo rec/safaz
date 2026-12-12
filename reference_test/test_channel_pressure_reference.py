@@ -25,9 +25,7 @@ def test_pressure_selects_layers_at_the_trigger_boundary(
     request: pytest.FixtureRequest,
 ) -> None:
     _, _, _, output = reference_paths
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Aftertouch requires the pinned sfizz pressure probe')
+    probe = harness.require_probe(request.config, 'pressure')
     family = 'polyaft' if polyaft else 'chanaft'
     folder = output / f'{family}-{trigger}'
     folder.mkdir()
@@ -170,9 +168,7 @@ def test_pressure_changes_live_cutoff(
     request: pytest.FixtureRequest,
 ) -> None:
     _, _, _, output = reference_paths
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Aftertouch requires the pinned sfizz pressure probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = output / f'pressure-cutoff-{direction}-{polyaft}'
     folder.mkdir()
     rate = harness.RATE

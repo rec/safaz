@@ -32,9 +32,7 @@ def test_pinned_generated_waves_have_pitch_dependent_bandwidth(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Generated oscillator spectra require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'generated-{shape}-{key}'
     folder.mkdir()
     names = ('triangle', 'tri') if shape == 'triangle' else (shape,)
@@ -70,9 +68,7 @@ def test_pinned_generated_waves_have_signed_levels_relative_to_sine(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Generated oscillator spectra require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / 'generated-signed-harmonics-440hz'
     folder.mkdir()
     harmonics = (1, 2, 3, 5)
@@ -103,9 +99,7 @@ def test_pinned_band_limited_phase_shifts_each_harmonic(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Generated oscillator phase requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     parent = output / f'generated-phase-{waveform}'
@@ -132,9 +126,7 @@ def test_pinned_negative_oscillator_phase_is_drawn_at_each_note_start(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Generated oscillator phase requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     onsets = range(256, 44000, 3840)
@@ -171,9 +163,7 @@ def test_pinned_generated_noise_has_its_authored_distribution(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Generated noise needs the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     folder = output / f'generated-distribution-{name}'
@@ -200,9 +190,7 @@ def test_pinned_noise_uses_independent_stereo_draws_at_three_oscillators(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Generated stereo noise requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     deviations = []
@@ -279,9 +267,7 @@ def test_pinned_oscillator_unison_spreads_detuned_sines_across_stereo(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Generated oscillator unison requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     count = len(cents)
@@ -362,9 +348,7 @@ def test_unison_detune_cc_shifts_the_stack_alongside_pitch_cc(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Generated oscillator detune requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     folder = output / 'generated-unison-live-detune'
@@ -487,9 +471,7 @@ def test_pinned_two_oscillator_modes_follow_sampled_modulation(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Two-oscillator synthesis requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     source, _, _, output = reference_paths
     harness.verify_source(source)
     folder = output / f'generated-two-oscillators-{mode}-{count}-{depth}'
@@ -598,9 +580,7 @@ def test_pinned_fm_keeps_stereo_routing_when_the_authored_count_exceeds_two(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Two-oscillator synthesis requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     for count in (2, 3):
         folder = output / f'generated-fm-routing-{count}'
@@ -630,9 +610,7 @@ def test_pinned_oscillator_pair_ccs_scale_depth_and_tune_only_the_modulator(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Two-oscillator synthesis requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'generated-pair-controller-{mode}-{shaped}'
     folder.mkdir()
     common = (
@@ -772,9 +750,7 @@ def test_pinned_generated_saw_drops_its_fourth_harmonic_at_one_table_boundary(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Generated oscillator spectra require the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / 'generated-table-boundary-20'
     folder.mkdir()
     # Quality 1 interpolates within one table. Its mipmap index is rounded

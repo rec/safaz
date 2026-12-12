@@ -41,11 +41,7 @@ def test_sfizz_direct_pitch_and_volume_pressure_follow_extended_controllers(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip(
-            'Direct pressure qualification requires the pinned sfizz MIDI probe'
-        )
+    probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     folder = output / f'direct-pressure-{request.node.callspec.id}'
     folder.mkdir()
@@ -102,11 +98,7 @@ def test_sfizz_poly_pressure_maps_the_last_event_before_shared_callback_smoothin
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip(
-            'Direct pressure qualification requires the pinned sfizz MIDI probe'
-        )
+    probe = harness.require_probe(request.config, 'pressure')
     _, _, _, output = reference_paths
     folder = output / f'poly-pressure-callback-{request.node.callspec.id}'
     folder.mkdir()
@@ -213,11 +205,7 @@ def test_sfizz_poly_pressure_maps_the_last_event_before_shared_callback_smoothin
 def test_sfizz_callback_key_pressure_moves_pitch_amplitude_and_pan_together(
     reference_paths: tuple[Path, Path, Path, Path], request: pytest.FixtureRequest
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip(
-            'Direct pressure qualification requires the pinned sfizz MIDI probe'
-        )
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / 'poly-pressure-pitch-amplitude-pan'
     folder.mkdir()
     rate = harness.RATE
@@ -267,11 +255,7 @@ def test_sfizz_callback_key_pressure_keeps_a_zero_depth_requester(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip(
-            'Direct pressure qualification requires the pinned sfizz MIDI probe'
-        )
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'poly-pressure-zero-depth-{request.node.callspec.id}'
     folder.mkdir()
     rate = harness.RATE
@@ -323,9 +307,7 @@ def test_flex_volume_shares_the_direct_callback_pressure_source(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Flexible envelope qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'flex-poly-pressure-{curve}'
     folder.mkdir()
     rate = harness.RATE
@@ -373,9 +355,7 @@ def test_numbered_lfo_rate_uses_the_first_requesting_key(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Numbered LFO rate qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'lfo-rate-poly-pressure-{depth_enabled}'
     folder.mkdir()
     rate = harness.RATE
@@ -451,9 +431,7 @@ def test_generator_depth_uses_the_first_requesting_key(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Generator depth qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'{generator}-depth-poly-pressure-{target}-{channels}'
     folder.mkdir()
     rate = harness.RATE
@@ -545,9 +523,7 @@ def test_filter_and_eq_depth_share_callback_key_pressure(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Filter and EQ depth qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'{generator}-depth-poly-pressure-{target}'
     folder.mkdir()
     rate = harness.RATE
@@ -635,9 +611,7 @@ def test_lfo_part_controls_preserve_callback_timing(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('LFO qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'{prefix}-rate-depth-cc{cc}-{crosses_zero}'
     folder.mkdir()
     rate = harness.RATE
@@ -764,9 +738,7 @@ def test_pinned_legacy_poly_pressure_interpolates_each_held_key(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Legacy LFO qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'legacy-poly-pressure-{request.node.callspec.id}'
     folder.mkdir()
     rate = harness.RATE
@@ -851,9 +823,7 @@ def test_numbered_signed_amplitude_depth_uses_the_callback_cc_trajectory(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Amplitude depth qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'amplitude-depth-callback-{block}-{composite}'
     folder.mkdir()
     rate = harness.RATE
@@ -955,9 +925,7 @@ def test_direct_gain_uses_the_callback_cc_trajectory(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Direct gain CC qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'direct-gain-callback-{block}-{case}'
     folder.mkdir()
     rate = harness.RATE
@@ -1032,9 +1000,7 @@ def test_direct_pitch_uses_the_callback_cc_trajectory(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Direct pitch CC qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'direct-pitch-callback-{block}-{case}'
     folder.mkdir()
     rate = harness.RATE
@@ -1138,9 +1104,7 @@ def test_direct_spatial_uses_the_callback_cc_trajectory(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip('Direct spatial CC qualification requires the pinned sfizz probe')
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'direct-spatial-callback-{block}-{case}'
     folder.mkdir()
     rate = harness.RATE
@@ -1231,11 +1195,7 @@ def test_direct_spectral_ccs_use_the_callback_trajectory(
     reference_paths: tuple[Path, Path, Path, Path],
     request: pytest.FixtureRequest,
 ) -> None:
-    probe = request.config.getoption('--sfizz-pressure-probe')
-    if not probe:
-        pytest.skip(
-            'Direct filter and EQ qualification requires the pinned sfizz probe'
-        )
+    probe = harness.require_probe(request.config, 'pressure')
     folder = reference_paths[3] / f'direct-spectral-cc-{block}-{case}'
     folder.mkdir()
     rate = harness.RATE
