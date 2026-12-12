@@ -1,5 +1,7 @@
 """Read SFZ files and seal their local sample assets."""
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from functools import cache
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
@@ -10,7 +12,6 @@ from reccy.runtime.asset_sets import (
     AssetPreparationError,
     PackageManifest,
     publish_directory,
-    write_package,
 )
 from reccy.runtime.assets import AssetCacheError, ObjectIdentity
 from ufor.samples.metadata import AudioMetadata
@@ -211,26 +212,25 @@ def _acquire(
     sample_base = entry.parent if library_root is not None else None
     files: dict[str, ObjectIdentity] = {}
 
-    def stage(name: str, stream: BinaryIO, identity: ObjectIdentity) -> None:
-        if staging is not None:
-            write_package(
-                staging, {name: stream}, PackageManifest(files={name: identity})
-            )
-            files[name] = identity
+    @contextmanager
+    def acquire(target: Path, name: str) -> Generator[tuple[BinaryIO, ObjectIdentity]]:
+        member = (staging, name) if staging is not None else None
+        with snapshot(root, target, package_member=member) as (stream, identity):
+            if staging is not None:
+                files[name] = identity
+            yield stream, identity
 
     @cache
     def load(reference: str) -> str:
         target = _included_file(patch_directory, reference)
         try:
-            with snapshot(root, target) as (stream, identity):
-                stage(str(entry.parent / reference), stream, identity)
+            with acquire(target, str(entry.parent / reference)) as (stream, _):
                 return stream.read().decode('utf-8-sig')
         except AssetCacheError as error:
             raise ValueError(f'Cannot read SFZ include {reference}: {error}') from error
 
     try:
-        with snapshot(root, root / entry) as (stream, identity):
-            stage(str(entry), stream, identity)
+        with acquire(root / entry, str(entry)) as (stream, _):
             text = stream.read().decode('utf-8-sig')
     except AssetCacheError as error:
         raise ValueError(f'Cannot read SFZ patch {path}: {error}') from error
@@ -248,7 +248,9 @@ def _acquire(
             ):
                 raise ValueError(f'{path}:{issue.location.line}: {issue.reason}')
     references = sample_paths(source, sample_base=sample_base)
-    if files.keys() & set(references):
+    del text
+    load.cache_clear()
+    if any(r in files for r in references):
         raise ValueError('SFZ source conflicts with a sample path')
     assets: dict[str, AudioMetadata] = {}
     failures: list[AssetFailure] = []
@@ -260,9 +262,10 @@ def _acquire(
             )
             raise ValueError(f'SFZ sample escapes the {boundary}: {reference}')
         try:
-            with snapshot(root, sample) as (stream, identity):
-                assets[reference] = inspect_audio(stream, reference, identity=identity)
-                stage(reference, stream, identity)
+            with acquire(sample, reference) as (stream, identity):
+                metadata = inspect_audio(stream, reference, identity=identity)
+                if staging is None:
+                    assets[reference] = metadata
         except (OSError, AssetCacheError) as error:
             failures.append(AssetFailure(label=reference, error=type(error).__name__))
     if failures:

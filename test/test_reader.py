@@ -1276,11 +1276,14 @@ def test_read_sfz_imports_explicitly_accepted_filter_lfo(tmp_path: Path) -> None
     assert any(r.source == 'filter-lfo' for r in slot.modulation.routes)
 
 
-def test_sample_snapshot_survives_source_replacement(tmp_path: Path) -> None:
+@pytest.mark.parametrize('channels', [1, 4])
+def test_sample_snapshot_survives_source_replacement(
+    tmp_path: Path, channels: int
+) -> None:
     from safaz.assets import inspect_audio, open_sample, read_audio_metadata
 
     sample = tmp_path / 'sample.wav'
-    _write_wav(sample)
+    _write_wav(sample, channels=channels)
     original = sample.read_bytes()
     before = read_audio_metadata(sample)
     with open_sample(sample) as stream:
@@ -1289,6 +1292,30 @@ def test_sample_snapshot_survives_source_replacement(tmp_path: Path) -> None:
     assert metadata == before
     assert metadata.sha256 == sha256(original).hexdigest()
     assert metadata.byte_length == len(original)
+
+
+def test_small_import_and_package_need_no_separate_scratch_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tempfile
+
+    from reccy.runtime.asset_sets import verify_package
+
+    from safaz.reader import package
+
+    patch = tmp_path / 'patch.sfz'
+    patch.write_text('#include "part.sfzh"')
+    (tmp_path / 'part.sfzh').write_text('<region> sample=one.wav')
+    _write_wav(tmp_path / 'one.wav')
+    monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path / 'unavailable'))
+    assert read(patch, resolve_includes=True).complete
+
+    # A larger sample must also fit directly into the package staging area.
+    _write_wav(tmp_path / 'one.wav', channels=4)
+    destination = tmp_path / 'package'
+    manifest = package(patch, destination, resolve_includes=True)
+    verify_package(destination, manifest)
+    assert set(manifest.files) == {'patch.sfz', 'part.sfzh', 'one.wav'}
 
 
 @pytest.mark.skipif(os.name != 'posix', reason='POSIX descriptor limits and FIFOs')

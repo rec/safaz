@@ -1,8 +1,11 @@
-"""Read and seal existing audio assets for Ufor sample instruments."""
+"""Read and seal existing audio assets for uFor sample instruments."""
 
+import os
 import struct
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+from hashlib import sha256
+from io import BufferedReader, BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import BinaryIO
@@ -10,14 +13,17 @@ from typing import BinaryIO
 import soundfile
 from reccy.runtime.asset_sets import stream_identity
 from reccy.runtime.assets import (
-    AssetStore,
+    AssetCacheError,
     ObjectIdentity,
-    SourceKind,
-    source_fingerprint,
+    _open_file_beneath,
+    open_verified_file,
 )
+from ufor.assets import RelativeFileLocation
 from ufor.samples.metadata import AudioMetadata, EmbeddedLoop
 
 from .model import MultipleLoops
+
+_MEMORY_LIMIT = 256 * 1024
 
 
 def read_audio_metadata(path: Path) -> AudioMetadata:
@@ -34,19 +40,58 @@ def open_sample(path: Path) -> Generator[BinaryIO]:
 
 
 @contextmanager
-def snapshot(root: Path, path: Path) -> Generator[tuple[BinaryIO, ObjectIdentity]]:
-    """Open a verified copy through the authorized root, keeping subpaths confined."""
-    with TemporaryDirectory(prefix='safaz-sample-') as directory:
-        store = AssetStore(Path(directory), credential_scope='local')
-        entry = store.import_file(
-            root,
-            path.relative_to(root).as_posix(),
-            maximum_bytes=max(1, path.stat().st_size),
-            source_key=source_fingerprint({'path': str(path)}, {}, None, {}),
-            source_kind=SourceKind.local_file,
-        )
-        with store.open_entry(entry.id) as stream:
-            yield stream, entry.object
+def snapshot(
+    root: Path, path: Path, *, package_member: tuple[Path, str] | None = None
+) -> Generator[tuple[BinaryIO, ObjectIdentity]]:
+    """Read one bounded snapshot. Package staging must be new and private."""
+    with ExitStack() as stack:
+        # Keep reccy's confined, nonblocking open without creating a persistent
+        # asset store, lease and access records for a single-use snapshot.
+        with _open_file_beneath(root, path.relative_to(root).as_posix()) as source:
+            size = os.fstat(source.fileno()).st_size
+            if package_member is None and size <= _MEMORY_LIMIT:
+                data = source.read(size + 1)
+                if len(data) > size:
+                    raise AssetCacheError(f'Asset grew during acquisition: {path}')
+                identity = ObjectIdentity(
+                    sha256=sha256(data).hexdigest(), length=len(data)
+                )
+                stream = stack.enter_context(BufferedReader(BytesIO(data)))
+            else:
+                if package_member is None:
+                    directory = Path(
+                        stack.enter_context(TemporaryDirectory(prefix='safaz-sample-'))
+                    )
+                    name = 'snapshot'
+                else:
+                    directory, name = package_member
+                    RelativeFileLocation(path=name)
+                target = directory / name
+                if any(
+                    p.is_symlink()
+                    for p in target.parents
+                    if p.is_relative_to(directory)
+                ):
+                    raise ValueError(f'Unsafe package destination: {name}')
+                target.parent.mkdir(parents=True, exist_ok=True)
+                digest = sha256()
+                length = 0
+                with target.open('xb') as output:
+                    while block := source.read(min(65536, size - length + 1)):
+                        length += len(block)
+                        if length > size:
+                            raise AssetCacheError(
+                                f'Asset grew during acquisition: {path}'
+                            )
+                        digest.update(block)
+                        output.write(block)
+                identity = ObjectIdentity(sha256=digest.hexdigest(), length=length)
+                stream = stack.enter_context(
+                    open_verified_file(
+                        directory, name, identity, trusted_immutable=True
+                    )
+                )
+        yield stream, identity
 
 
 def inspect_audio(
