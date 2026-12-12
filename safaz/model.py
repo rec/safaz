@@ -3,6 +3,7 @@
 from typing import Annotated, Literal
 
 from pydantic import Field
+from reccy.checks import Outcome, Report, Result
 from ufor import base
 from ufor.interface import ScoreReference
 from ufor.performance_binding import PerformanceBindingScore
@@ -60,9 +61,27 @@ class SfzCompileResult(base.Model):
     )
     unimplemented: list[UnimplementedFeature] = Field(default_factory=list)
 
+    def readiness(self) -> Report:
+        """A usable partial import may still lose features."""
+        return Report(
+            required=['instrument'],
+            results=[
+                Result(
+                    key='instrument',
+                    outcome=Outcome.passed
+                    if self.instrument is not None
+                    else Outcome.failed,
+                    detail='Instrument available'
+                    if self.instrument is not None
+                    else 'No instrument produced',
+                ),
+                _coverage(self.unimplemented),
+            ],
+        )
+
     @property
     def complete(self) -> bool:
-        return not self.unimplemented
+        return _coverage(self.unimplemented).outcome == Outcome.passed
 
 
 class SfzExportResult(base.Model):
@@ -71,7 +90,15 @@ class SfzExportResult(base.Model):
 
     @property
     def complete(self) -> bool:
-        return not self.unimplemented
+        return _coverage(self.unimplemented).outcome == Outcome.passed
+
+
+def _coverage(features: list[UnimplementedFeature]) -> Result:
+    return Result(
+        key='coverage',
+        outcome=Outcome.failed if features else Outcome.passed,
+        detail=f'{len(features)} unsupported features',
+    )
 
 
 class ParsedOpcode(base.Model):

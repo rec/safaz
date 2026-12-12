@@ -785,6 +785,9 @@ def test_read_sfz_reports_unimplemented_features(
 
     assert not result.complete
     assert (result.instrument is not None) is has_instrument
+    report = result.readiness()
+    assert report.ok is has_instrument
+    assert [r.key for r in report.warnings] == ['coverage']
     assert len(result.unimplemented) == 1
     feature = result.unimplemented[0]
     assert isinstance(feature.location, SfzLocation)
