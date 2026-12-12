@@ -79,7 +79,6 @@ include libsndfile. For source builds, see the
 [installation instructions](https://python-soundfile.readthedocs.io/en/latest/#installation).
 Save patches as UTF-8. Match sample filename case exactly for portability.
 
-- [Resolve import diagnostics](doc/import-status.md)
-- [Choose conversion options](doc/conversion.md)
-- [Look up an opcode](doc/sfz-support.md)
-- [Check prerelease coverage](doc/prerelease.md)
+- [Using safaz](doc/index.md)
+- [Resolve conversion diagnostics](doc/diagnostics.md)
+- [Look up an opcode](conformance/sfz-support.md)

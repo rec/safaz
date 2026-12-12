@@ -313,7 +313,7 @@ def test_sfz_registry_covers_the_pinned_standard_and_generates_its_table() -> No
     assert registry.opcode_support('ampeg_attack_oncc7')[0] == (
         registry.Support.controller_binding
     )
-    assert Path('doc/sfz-support.md').read_text() == registry.support_table()
+    assert Path('conformance/sfz-support.md').read_text() == registry.support_table()
 
 
 def test_sfz_random_range_round_trips_without_selection() -> None:
