@@ -4,7 +4,19 @@
         <loc>https://rec.github.io/safaz/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/safaz/conversion/</loc>
+        <loc>https://rec.github.io/safaz/diagnostics/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/safaz/export/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/safaz/import/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/safaz/libraries/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/safaz/midi/</loc>
       </url>
       <url>
         <loc>https://rec.github.io/safaz/reference/safaz/</loc>
@@ -16,7 +28,25 @@
         <loc>https://rec.github.io/safaz/reference/safaz/compiler/</loc>
       </url>
       <url>
+        <loc>https://rec.github.io/safaz/reference/safaz/effect_buses/</loc>
+      </url>
+      <url>
         <loc>https://rec.github.io/safaz/reference/safaz/exporter/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/safaz/reference/safaz/filter_envelope/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/safaz/reference/safaz/filters/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/safaz/reference/safaz/flex_envelope/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/safaz/reference/safaz/generated/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/safaz/reference/safaz/loop_crossfade/</loc>
       </url>
       <url>
         <loc>https://rec.github.io/safaz/reference/safaz/model/</loc>
@@ -28,12 +58,18 @@
         <loc>https://rec.github.io/safaz/reference/safaz/parser/</loc>
       </url>
       <url>
+        <loc>https://rec.github.io/safaz/reference/safaz/polyphony/</loc>
+      </url>
+      <url>
         <loc>https://rec.github.io/safaz/reference/safaz/reader/</loc>
       </url>
       <url>
         <loc>https://rec.github.io/safaz/reference/safaz/registry/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/safaz/sfz-support/</loc>
+        <loc>https://rec.github.io/safaz/reference/safaz/release/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/safaz/reference/safaz/spatial/</loc>
       </url>
 </urlset>
