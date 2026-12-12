@@ -8,8 +8,15 @@ from ufor.interface import ScoreReference
 from ufor.performance_binding import PerformanceBindingScore
 from ufor.samples import processing
 from ufor.samples.instrument import SampleInstrumentScore
+from ufor.samples.metadata import EmbeddedLoop
 
 from .spatial import canonical_pan_routes
+
+
+class MultipleLoops(EmbeddedLoop):
+    """First RIFF loop and the number of records in its validated table."""
+
+    count: int
 
 
 class SfzLocation(base.Model):

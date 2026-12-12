@@ -2,6 +2,10 @@
 
 ## Resolution log
 
+- Fixed 6, 9 and 11. Both containers validate loop counts and payload sizes
+  with bounded reads. Parse-wide budgets cover repeated and empty includes,
+  nested macros, substitutions and generated text.
+
 - Fixed 1–5. The reader and mapping regressions cover controller spelling,
   unresolved packages, unsafe exports, region identity and comment handling.
   Import and export now deduplicate diagnostics in insertion order, sample

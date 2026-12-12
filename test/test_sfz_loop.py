@@ -74,7 +74,7 @@ def test_unknown_embedded_wav_loop_type_is_diagnosed() -> None:
     )
 
     assert not result.complete
-    assert result.unimplemented[0].reason == 'WAV smpl loop type 3 is not implemented'
+    assert result.unimplemented[0].reason == 'RIFF smpl loop type 3 is not implemented'
 
 
 def test_sfz_default_velocity_excludes_note_off() -> None:

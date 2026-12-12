@@ -44,6 +44,18 @@ from .registry import (
 PreprocessorResponse = Literal['line', 'sfizz_inline']
 
 
+class _ExpansionBudget:
+    def __init__(self) -> None:
+        self.visits = MAX_INCLUDE_VISITS
+        self.substitutions = MAX_SUBSTITUTIONS
+        self.characters = MAX_EXPANSION_CHARACTERS
+
+    def consume(self, count: int, location: str) -> None:
+        self.characters -= count
+        if self.characters < 0:
+            raise ValueError(f'{location}: SFZ expansion character limit exceeded')
+
+
 def parse(
     text: str,
     *,
@@ -55,12 +67,15 @@ def parse(
     if preprocessor_response not in ('line', 'sfizz_inline'):
         raise ValueError(f'Unknown SFZ preprocessor response: {preprocessor_response}')
     inline = preprocessor_response == 'sfizz_inline'
+    budget = _ExpansionBudget()
     source_lines: list[SourceLine] = []
     if include_loader is not None:
-        text, source_lines = _expand_includes(text, source_name, include_loader, inline)
+        text, source_lines = _expand_includes(
+            text, source_name, include_loader, inline, budget
+        )
     else:
         text = COMMENTS.sub(_blank_comment, text)
-    regions, control_opcodes, curves, effects, issues = _parse(text, inline)
+    regions, control_opcodes, curves, effects, issues = _parse(text, inline, budget)
     metadata, slots, metadata_issues = _metadata(text, regions)
     if not regions and not issues:
         raise ValueError('SFZ file contains no regions')
@@ -232,6 +247,7 @@ def _locate_feature(
 def _parse(
     text: str,
     inline: bool,
+    budget: _ExpansionBudget,
 ) -> tuple[
     list[ParsedRegion],
     list[ParsedOpcode],
@@ -337,10 +353,12 @@ def _parse(
         if current is None:
             raise ValueError(f'SFZ opcode outside a header: {opcode}')
         value = _expand_variables(
-            text[match.end() : end].strip(), variables, line, inline
+            text[match.end() : end].strip(), variables, line, inline, budget
         )
         name = (
-            _expand_variables(opcode, variables, line, inline) if inline else opcode
+            _expand_variables(opcode, variables, line, inline, budget)
+            if inline
+            else opcode
         ).lower()
         if inline and IDENTIFIER.fullmatch(name) is None:
             raise ValueError(f'Invalid SFZ opcode name {name!r} on line {line}')
@@ -432,7 +450,11 @@ def _blank_comment(match: re.Match[str]) -> str:
 
 
 def _expand_includes(
-    text: str, source_name: str, loader: Callable[[str], str], inline: bool
+    text: str,
+    source_name: str,
+    loader: Callable[[str], str],
+    inline: bool,
+    budget: _ExpansionBudget,
 ) -> tuple[str, list[SourceLine]]:
     output: list[str] = []
     locations: list[SourceLine] = []
@@ -441,7 +463,9 @@ def _expand_includes(
     def include(match: re.Match[str], chain: tuple[str, ...], line: int) -> None:
         name = chain[-1]
         try:
-            reference = _expand_variables(match.group(1), variables, line, inline)
+            reference = _expand_variables(
+                match.group(1), variables, line, inline, budget
+            )
         except ValueError as error:
             raise ValueError(f'{name}:{line}: {error}') from error
         path = str(PurePosixPath(reference.replace('\\', '/')))
@@ -456,6 +480,9 @@ def _expand_includes(
             raise ValueError(f'{name}:{line}: SFZ include cycle: {ancestry}')
         if len(chain) >= 32:
             raise ValueError(f'{name}:{line}: SFZ include depth exceeds 32')
+        budget.visits -= 1
+        if budget.visits < 0:
+            raise ValueError(f'{name}:{line}: SFZ include visit limit exceeded')
         try:
             child = loader(path)
         except (KeyError, OSError) as error:
@@ -464,6 +491,7 @@ def _expand_includes(
             ) from error
         except ValueError as error:
             raise ValueError(f'{name}:{line}: {error}') from error
+        budget.consume(len(child), f'{name}:{line}')
         expand(child, (*chain, path))
 
     def expand(contents: str, chain: tuple[str, ...]) -> None:
@@ -489,6 +517,7 @@ def _expand_includes(
                             f'{name}:{line}: expected a quoted SFZ include path'
                         )
                     if visible[start : prefix.start()].strip():
+                        budget.consume(start, f'{name}:{line}')
                         output.append(
                             ' ' * start + authored[start : prefix.start()] + '\n'
                         )
@@ -496,6 +525,7 @@ def _expand_includes(
                     include(match, chain, line)
                     start = match.end()
                 if start == 0 or visible[start:].strip():
+                    budget.consume(start, f'{name}:{line}')
                     output.append(' ' * start + authored[start:] + '\n')
                     locations.append(SourceLine(file=name, line=line))
                 continue
@@ -623,7 +653,11 @@ def _check_directive_suffix(text: str, location: str) -> None:
 
 
 def _expand_variables(
-    value: str, variables: dict[str, str], line: int, inline: bool
+    value: str,
+    variables: dict[str, str],
+    line: int,
+    inline: bool,
+    budget: _ExpansionBudget,
 ) -> str:
     pattern = INLINE_VARIABLE if inline else VARIABLE
 
@@ -640,6 +674,12 @@ def _expand_variables(
                 raise ValueError(f'Undefined SFZ variable {name} on line {line}')
             if name in pending:
                 raise ValueError(f'Recursive SFZ variable {name} on line {line}')
+            if len(pending) >= 64:
+                raise ValueError(f'SFZ variable depth exceeds 64 on line {line}')
+            budget.substitutions -= 1
+            if budget.substitutions < 0:
+                raise ValueError(f'SFZ substitution limit exceeded on line {line}')
+            budget.consume(len(variables[name]) + len(raw) - len(name), f'line {line}')
             return expand(variables[name] + raw[len(name) :], (*pending, name))
 
         return pattern.sub(replace, text)
@@ -647,6 +687,9 @@ def _expand_variables(
     return expand(value, ())
 
 
+MAX_INCLUDE_VISITS = 16_384
+MAX_SUBSTITUTIONS = 1_000_000
+MAX_EXPANSION_CHARACTERS = 64 * 1024 * 1024
 NOTES = {'c': 0, 'd': 2, 'e': 4, 'f': 5, 'g': 7, 'a': 9, 'b': 11}
 NOTE = re.compile(r'([A-Ga-g])([#b]?)(-?\d+)')
 TOKEN = re.compile(r'<([A-Za-z_][A-Za-z0-9_]*)>|([A-Za-z_][A-Za-z0-9_]*)=')

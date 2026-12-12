@@ -75,6 +75,7 @@ from .generated import (
 )
 from .loop_crossfade import DEFAULT_CROSSFADE_SECONDS, pre_entry_crossfade_frames
 from .model import (
+    MultipleLoops,
     ParsedOpcode,
     ParsedRegion,
     SfzCompileResult,
@@ -3602,6 +3603,16 @@ def _playback(
             mode = 'one_shot'
     embedded_loop = None if reversed_stream else metadata.embedded_loop
     if (
+        isinstance(embedded_loop, MultipleLoops)
+        and (mode is None or mode.startswith('loop_'))
+        and ('loop_start' not in values or 'loop_end' not in values)
+    ):
+        _add_unimplemented(
+            unimplemented,
+            declarations['sample'],
+            f'Only the first of {embedded_loop.count} embedded RIFF loops is imported',
+        )
+    if (
         embedded_loop is not None
         and embedded_loop.loop_type not in (0, 1, 2)
         and 'loop_type' not in values
@@ -3614,7 +3625,7 @@ def _playback(
         _add_unimplemented(
             unimplemented,
             declarations['sample'],
-            f'WAV smpl loop type {embedded_loop.loop_type} is not implemented',
+            f'RIFF smpl loop type {embedded_loop.loop_type} is not implemented',
         )
         embedded_loop = None
         if mode is not None:

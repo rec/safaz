@@ -12,6 +12,8 @@ from reccy.runtime.asset_sets import stream_identity
 from reccy.runtime.assets import AssetStore, SourceKind, source_fingerprint
 from ufor.samples.metadata import AudioMetadata, EmbeddedLoop
 
+from .model import MultipleLoops
+
 
 def read_audio_metadata(path: Path) -> AudioMetadata:
     """Read decoded layout plus embedded loop metadata when supported."""
@@ -47,7 +49,7 @@ def inspect_audio(stream: BinaryIO, label: str) -> AudioMetadata:
     loop = None
     loop_known = False
     if info.format in ('WAV', 'WAVEX'):
-        loop = _wav_loop(stream, label)
+        loop = _wav_loop(stream, label, identity.length)
         loop_known = True
     elif info.format == 'FLAC' and stream.read(4) == b'fLaC':
         loop = _flac_loop(stream, label, identity.length)
@@ -65,7 +67,7 @@ def inspect_audio(stream: BinaryIO, label: str) -> AudioMetadata:
     )
 
 
-def _wav_loop(fp: BinaryIO, label: str) -> EmbeddedLoop | None:
+def _wav_loop(fp: BinaryIO, label: str, file_size: int) -> EmbeddedLoop | None:
     if fp.read(4) not in (b'RIFF', b'RF64'):
         return None
     fp.seek(4, 1)
@@ -76,7 +78,9 @@ def _wav_loop(fp: BinaryIO, label: str) -> EmbeddedLoop | None:
             raise ValueError(f'Truncated WAV chunk header in {label}')
         name, size = struct.unpack('<4sI', header)
         if name == b'smpl':
-            return _read_smpl_chunk(label, fp.read(size))
+            if size > file_size - fp.tell():
+                raise ValueError(f'Truncated WAV smpl chunk in {label}')
+            return _read_smpl_chunk(label, fp, size)
         if name == b'data' and size == 0xFFFFFFFF:
             return None
         fp.seek(size + size % 2, 1)
@@ -99,22 +103,30 @@ def _flac_loop(fp: BinaryIO, label: str, file_size: int) -> EmbeddedLoop | None:
             chunk_size = int.from_bytes(fp.read(4), 'little')
             if chunk_size > size - 12:
                 raise ValueError(f'Truncated FLAC RIFF smpl chunk in {label}')
-            return _read_smpl_chunk(label, fp.read(min(chunk_size, 60)))
+            return _read_smpl_chunk(label, fp, chunk_size)
         if header[0] & 0x80:
             return None
         fp.seek(block_end)
 
 
-def _read_smpl_chunk(path: str, data: bytes) -> EmbeddedLoop | None:
+def _read_smpl_chunk(path: str, fp: BinaryIO, size: int) -> EmbeddedLoop | None:
+    data = fp.read(min(size, 60))
     if len(data) < 36:
         raise ValueError(f'Truncated RIFF smpl chunk in {path}')
     loop_count = struct.unpack_from('<I', data, 28)[0]
     if not loop_count:
         return None
-    if len(data) < 60:
+    if size < 36 + 24 * loop_count or len(data) < 60:
         raise ValueError(f'Truncated RIFF smpl loop in {path}')
     loop_type = struct.unpack_from('<I', data, 40)[0]
     start, inclusive_end = struct.unpack_from('<II', data, 44)
+    if loop_count > 1:
+        return MultipleLoops(
+            start_frame=start,
+            end_frame=inclusive_end + 1,
+            loop_type=loop_type,
+            count=loop_count,
+        )
     return EmbeddedLoop(
         start_frame=start, end_frame=inclusive_end + 1, loop_type=loop_type
     )

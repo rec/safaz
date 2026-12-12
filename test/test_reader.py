@@ -434,6 +434,34 @@ def test_read_sfz_inspects_flac_loop_metadata(tmp_path: Path, metadata: str) -> 
         assert (loop.start_frame, loop.end_frame) == (100, 200)
 
 
+def test_multiple_embedded_loops_and_explicit_override(tmp_path: Path) -> None:
+    sample = tmp_path / 'two.wav'
+    _write_wav(sample, loop=(100, 199))
+    data = bytearray(sample.read_bytes())
+    chunk = data.index(b'smpl')
+    struct.pack_into('<I', data, chunk + 36, 2)
+    sample.write_bytes(data)
+    patch = tmp_path / 'two.sfz'
+    patch.write_text('<region> sample=two.wav')
+    with pytest.raises(ValueError, match='Truncated RIFF smpl loop'):
+        read(patch)
+
+    data.extend(data[-24:])
+    struct.pack_into('<I', data, 4, len(data) - 8)
+    struct.pack_into('<I', data, chunk + 4, 84)
+    sample.write_bytes(data)
+    result = read(patch)
+    assert result.instrument is not None
+    assert 'first of 2' in result.unimplemented[0].reason
+    patch.write_text(
+        '<region> sample=two.wav loop_mode=loop_continuous loop_start=50 loop_end=99'
+    )
+    result = read(patch)
+    assert result.complete and result.instrument is not None
+    loop = result.instrument.body.slices[0].loop
+    assert loop is not None and (loop.start_frame, loop.end_frame) == (50, 100)
+
+
 def test_read_sfz_rejects_missing_asset(tmp_path: Path) -> None:
     path = tmp_path / 'missing.sfz'
     path.write_text('<region> sample=missing.wav loop_mode=no_loop')
@@ -1389,6 +1417,41 @@ def test_sample_filename_with_literal_hash_round_trips(
     restored = read(output, preprocessor_response='sfizz_inline')
     assert restored.complete and restored.instrument is not None
     assert restored.instrument.assets == result.instrument.assets
+
+
+def test_include_budget_counts_empty_leaves_and_repeated_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from safaz import parser
+
+    monkeypatch.setattr(parser, 'MAX_INCLUDE_VISITS', 2)
+    files = {'branch': '#include "leaf"\n#include "leaf"', 'leaf': ''}
+    with pytest.raises(ValueError, match='branch:2: SFZ include visit'):
+        parser.parse('#include "branch"', include_loader=files.__getitem__)
+    monkeypatch.setattr(parser, 'MAX_EXPANSION_CHARACTERS', 20)
+    files['leaf'] = '<region> sample=a'
+    with pytest.raises(ValueError, match='root:2: SFZ expansion'):
+        parser.parse(
+            '#include "leaf"\n#include "leaf"',
+            source_name='root',
+            include_loader=files.__getitem__,
+        )
+
+
+def test_macro_budget_is_shared_by_regions_and_reset_for_each_parse(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from safaz import parser
+
+    monkeypatch.setattr(parser, 'MAX_SUBSTITUTIONS', 3)
+    text = '#define $a x\n#define $b $a$a\n<region> sample=$b'
+    with pytest.raises(ValueError, match='substitution limit exceeded on line 4'):
+        parser.parse(text + '\n<region> sample=$a')
+    assert parser.sample_paths(parser.parse(text)) == ['xx']
+    chain = ''.join(f'#define $a{i} $a{i + 1}\n' for i in range(65))
+    monkeypatch.setattr(parser, 'MAX_SUBSTITUTIONS', 100)
+    with pytest.raises(ValueError, match='depth exceeds 64'):
+        parser.parse(chain + '<region> sample=$a0')
 
 
 @pytest.mark.parametrize('extra', ['', '<region> sample=a.wav'])

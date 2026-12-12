@@ -476,6 +476,11 @@ opcode written `p$An` expands to `pan` when `$A` is `a`, even if `$An` is define
 Export writes the compiled regions into one SFZ document. Other preprocessing
 directives and vendor opcodes retain diagnostics.
 
+Each parse allows 32 nested files including the main patch, 16,384 include
+visits, 64 nested variable references and one million substitutions. Included
+text, inline alignment padding and macro replacement text share a budget of
+67,108,864 characters. Repeated includes count each time, even when cached.
+
 ## Static filter responses
 
 `read()` and `compile_instrument()` accept
