@@ -3,6 +3,7 @@ import struct
 import wave
 from fractions import Fraction
 from hashlib import sha256
+from io import BytesIO
 from math import sqrt
 from pathlib import Path
 
@@ -433,6 +434,33 @@ def test_read_sfz_inspects_flac_loop_metadata(tmp_path: Path, metadata: str) -> 
     else:
         assert loop is not None
         assert (loop.start_frame, loop.end_frame) == (100, 200)
+
+
+def test_wav_loop_inspection_bounds_sampler_data_reads(tmp_path: Path) -> None:
+    from safaz.assets import inspect_audio
+
+    sample = tmp_path / 'loop.wav'
+    _write_wav(sample, loop=(100, 199))
+    data = bytearray(sample.read_bytes())
+    chunk = data.index(b'smpl')
+    tail = 1024 * 1024
+    data.extend(bytes(tail))
+    struct.pack_into('<I', data, 4, len(data) - 8)
+    struct.pack_into('<I', data, chunk + 4, 60 + tail)
+    struct.pack_into('<I', data, chunk + 40, tail)
+
+    class RecordingStream(BytesIO):
+        def read(self, size: int = -1) -> bytes:
+            if self.tell() == chunk + 8:
+                assert 0 <= size <= 60
+            return super().read(size)
+
+    metadata = inspect_audio(RecordingStream(data), sample.name)
+    assert metadata.embedded_loop is not None
+    assert metadata.embedded_loop.end_frame == 200
+    struct.pack_into('<I', data, chunk + 4, 62 + tail)
+    with pytest.raises(ValueError, match='Truncated WAV smpl chunk'):
+        inspect_audio(RecordingStream(data), sample.name)
 
 
 def test_multiple_embedded_loops_and_explicit_override(tmp_path: Path) -> None:
