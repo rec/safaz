@@ -492,6 +492,9 @@ def support_table() -> str:
         'Conflicting initial values remain diagnosed. Export with a MIDI binding '
         'preserves exact 7-bit defaults.',
         '',
+        '`loprog` and `hiprog` select inclusive MIDI programs 0 through 127 '
+        'with a MIDI binding. Program 0 is active at startup.',
+        '',
         '`lochanaft` and `hichanaft` use the latest MIDI channel pressure '
         'through a part control with a MIDI binding. Both 7-bit endpoints '
         'are inclusive. The matching release history profile is required '
@@ -742,6 +745,7 @@ PARSABLE_OPCODES = {
     'hichanaft',
     'hikey',
     'hipolyaft',
+    'hiprog',
     'hirand',
     'hivel',
     'key',
@@ -749,6 +753,7 @@ PARSABLE_OPCODES = {
     'lochanaft',
     'lokey',
     'lopolyaft',
+    'loprog',
     'lorand',
     'loop_end',
     'loop_count',
@@ -915,6 +920,8 @@ CONDITIONAL_BINDING_OPCODES = {
     'hichanaft',
     'lopolyaft',
     'hipolyaft',
+    'loprog',
+    'hiprog',
     'xf_cccurve',
     'lochan',
     'hichan',

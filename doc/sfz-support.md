@@ -44,6 +44,8 @@ Export with the MIDI binding preserves the verified bend curve.
 
 `set_ccN` imports under `<control>` as a named-control default, including sustain for CC 64. It remains classified as `controller_binding`: without an explicit MIDI binding request or a shared channel range, the default is retained with a diagnostic. Conflicting initial values remain diagnosed. Export with a MIDI binding preserves exact 7-bit defaults.
 
+`loprog` and `hiprog` select inclusive MIDI programs 0 through 127 with a MIDI binding. Program 0 is active at startup.
+
 `lochanaft` and `hichanaft` use the latest MIDI channel pressure through a part control with a MIDI binding. Both 7-bit endpoints are inclusive. The matching release history profile is required for either release trigger.
 `lopolyaft` and `hipolyaft` use the same bounds and release profiles, with the latest pressure tracked separately for each part and key.
 

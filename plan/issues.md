@@ -2,6 +2,11 @@
 
 ## Resolution log
 
+- Fixed 15. Optional uFor and enge bindings carry Program Change. The
+  combined jRhodes3c patch imports all 150 regions without diagnostics.
+  An offline trace selects mono, stereo, silence and mono for programs
+  0, 1, 2 and 0. A separate pinned sfizz fixture checks startup and changes.
+
 - Fixed 12–14. The three sfizz clients check output closure, bound requests
   and reject truncated events. The reference harness checks source provenance
   once per worker and enforces each selected comparison's probe requirements.

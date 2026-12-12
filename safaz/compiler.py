@@ -733,7 +733,12 @@ def compile_instrument(
     has_key_pressure = has_key_pressure_control or any(
         s.key_pressure is not None for s in slots
     )
-    if (has_bend or has_pressure or has_key_pressure) and binding is not None:
+    has_program = any(
+        c.control == 'program' for s in slots for c in s.control_conditions
+    )
+    if (
+        has_bend or has_pressure or has_key_pressure or has_program
+    ) and binding is not None:
         binding = binding.model_copy(
             update={
                 'body': binding.body.model_copy(
@@ -748,6 +753,9 @@ def compile_instrument(
                                     if has_pressure
                                     else None,
                                     'polyphonic_pressure': has_key_pressure,
+                                    'program_change': 'program'
+                                    if has_program
+                                    else None,
                                 }
                             )
                             for m in binding.body.midi
@@ -825,6 +833,11 @@ def compile_instrument(
                                 )
                             }
                             if has_bend
+                            else {}
+                        )
+                        | (
+                            {'program': controls.ControlDeclaration()}
+                            if has_program
                             else {}
                         )
                         | (
@@ -1875,32 +1888,40 @@ def _slot(
                     )
         else:
             kwargs['control_conditions'] = conditions
-    for family, kind in (('chanaft', 'channel'), ('polyaft', 'polyphonic')):
+    for family, kind in (
+        ('chanaft', 'channel pressure'),
+        ('polyaft', 'polyphonic pressure'),
+        ('prog', 'program'),
+    ):
         lower, upper = f'lo{family}', f'hi{family}'
-        pressure = [declarations[n] for n in (lower, upper) if n in values]
-        if not pressure:
+        bounds = [declarations[n] for n in (lower, upper) if n in values]
+        if not bounds:
             continue
         reason = None
         if not midi_available:
-            reason = f'SFZ {kind} pressure needs a MIDI binding'
+            reason = f'SFZ {kind} needs a MIDI binding'
         elif release_trigger and not release_history:
-            reason = 'SFZ release pressure needs a matching release history profile'
+            reason = (
+                'SFZ release program needs a matching release history profile'
+                if family == 'prog'
+                else 'SFZ release pressure needs a matching release history profile'
+            )
         elif control_trigger is not None or values.get('trigger') not in (
             None,
             'attack',
             'release',
             'release_key',
         ):
-            reason = f'SFZ {kind} pressure condition needs a note or profiled release'
+            reason = f'SFZ {kind} condition needs a note or profiled release'
         else:
             low = _integer(values.get(lower, '0'), lower, minimum=0, maximum=127)
             high = _integer(values.get(upper, '127'), upper, minimum=0, maximum=127)
             if low > high:
-                reason = f'SFZ {kind} pressure requires an increasing range'
-            elif family == 'chanaft':
+                reason = f'SFZ {kind} requires an increasing range'
+            elif family != 'polyaft':
                 conditions.append(
                     selection.ControlCondition(
-                        control='channel-pressure',
+                        control='program' if family == 'prog' else 'channel-pressure',
                         minimum_value=low / 127,
                         maximum_value=high / 127,
                     )
@@ -1911,7 +1932,7 @@ def _slot(
                     minimum=low / 127, maximum=high / 127
                 )
         if reason is not None:
-            for opcode in pressure:
+            for opcode in bounds:
                 _add_unimplemented(unimplemented, opcode, reason)
     if 'seq_length' in values or 'seq_position' in values:
         if (sequence_counter == 'reject' and control_trigger is None) or values.get(

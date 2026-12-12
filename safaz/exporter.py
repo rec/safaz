@@ -380,6 +380,7 @@ def write(
         controllers,
         bend_control,
         pressure_control,
+        program_control,
         polyphonic_pressure,
         control_lines,
         global_lines,
@@ -492,7 +493,13 @@ def write(
         )
         conditions.extend(
             _controller_conditions(
-                slot, controllers, pressure_control, i, issues, release_history
+                slot,
+                controllers,
+                pressure_control,
+                program_control,
+                i,
+                issues,
+                release_history,
             )
         )
         if (key_pressure := slot.key_pressure) is not None:
@@ -1526,7 +1533,9 @@ def _midi_export(
     document: SampleInstrumentScore,
     binding: PerformanceBindingScore | None,
     issues: list[UnimplementedFeature],
-) -> tuple[dict[str, int], str | None, str | None, bool, list[str], list[str]]:
+) -> tuple[
+    dict[str, int], str | None, str | None, str | None, bool, list[str], list[str]
+]:
     settings = document.body.settings
     if binding is None:
         if settings.controls != {'sustain': controls.ControlDeclaration()}:
@@ -1536,7 +1545,7 @@ def _midi_export(
                 settings.controls,
                 'Named instrument controls require an external SFZ input binding',
             )
-        return {}, None, None, False, [], []
+        return {}, None, None, None, False, [], []
     midi = binding.body.midi[0]
     channels = sorted(midi.channels)
     if (
@@ -1557,7 +1566,7 @@ def _midi_export(
             binding,
             'SFZ needs contiguous MIDI channels and unscaled CC bindings',
         )
-        return {}, None, None, False, [], []
+        return {}, None, None, None, False, [], []
     numbers = {c.control: c.number for c in midi.controllers}
     if settings.key_pressure_control is not None and (
         settings.key_pressure_control in numbers
@@ -1573,7 +1582,7 @@ def _midi_export(
             settings.key_pressure_control,
             'SFZ key pressure must be separate from other MIDI controls',
         )
-        return {}, None, None, False, [], []
+        return {}, None, None, None, False, [], []
     bend_control = None
     if (bend := midi.pitch_bend) is not None:
         if (
@@ -1603,10 +1612,29 @@ def _midi_export(
             'SFZ channel pressure needs a separate unipolar control with zero default',
         )
         pressure_control = None
+    program_control = midi.program_change
+    if program_control is not None and (
+        settings.controls.get(program_control) != controls.ControlDeclaration()
+        or program_control in numbers
+        or program_control
+        in (bend_control, pressure_control, settings.key_pressure_control)
+    ):
+        _issue(
+            issues,
+            'midi_binding',
+            program_control,
+            'SFZ programs need a separate unipolar control with zero default',
+        )
+        program_control = None
     result: dict[str, int] = {}
     defaults: list[str] = []
     for name, declaration in settings.controls.items():
-        if name in (bend_control, pressure_control, settings.key_pressure_control):
+        if name in (
+            bend_control,
+            pressure_control,
+            program_control,
+            settings.key_pressure_control,
+        ):
             continue
         number = numbers.get(name)
         if name == 'sustain' and declaration == controls.ControlDeclaration():
@@ -1685,6 +1713,7 @@ def _midi_export(
         result,
         bend_control,
         pressure_control,
+        program_control,
         midi.polyphonic_pressure,
         defaults,
         global_lines,
@@ -1695,27 +1724,29 @@ def _controller_conditions(
     slot: Slot,
     controllers: dict[str, int],
     pressure_control: str | None,
+    program_control: str | None,
     index: int,
     issues: list[UnimplementedFeature],
     release_history: bool,
 ) -> list[Opcode]:
     result: list[Opcode] = []
     for i, condition in enumerate(slot.control_conditions):
-        if condition.control == pressure_control:
-            pressure = _condition_range(
-                condition.minimum_value, condition.maximum_value
-            )
+        if condition.control in (pressure_control, program_control):
+            program = condition.control == program_control
+            suffix = 'prog' if program else 'chanaft'
+            kind = 'program' if program else 'channel pressure'
+            bounds = _condition_range(condition.minimum_value, condition.maximum_value)
             if (
-                pressure is not None
+                bounds is not None
                 and (slot.trigger == enums.TriggerKind.start or release_history)
-                and sum(c.control == pressure_control for c in slot.control_conditions)
+                and sum(c.control == condition.control for c in slot.control_conditions)
                 == 1
             ):
-                low, high = pressure
+                low, high = bounds
                 result.extend(
                     [
-                        Opcode(name='lochanaft', value=str(low)),
-                        Opcode(name='hichanaft', value=str(high)),
+                        Opcode(name=f'lo{suffix}', value=str(low)),
+                        Opcode(name=f'hi{suffix}', value=str(high)),
                     ]
                 )
             else:
@@ -1723,8 +1754,7 @@ def _controller_conditions(
                     issues,
                     f'body.slots[{index}].control_conditions[{i}]',
                     condition,
-                    'SFZ channel pressure needs one 7-bit range '
-                    'on a note or profiled release',
+                    f'SFZ {kind} needs one 7-bit range on a note or profiled release',
                 )
             continue
         bounds = _controller_range(condition, controllers)

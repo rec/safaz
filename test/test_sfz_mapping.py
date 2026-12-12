@@ -307,6 +307,58 @@ def test_inherited_diagnostic_is_reported_once_per_declaration() -> None:
     assert [i.location.opcode for i in result.unimplemented] == ['cutoff']
 
 
+def test_program_ranges_select_one_layer_and_round_trip() -> None:
+    request = SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    )
+    text = (
+        '<global> hiprog=0 <region> sample=sample.wav '
+        '<global> loprog=1 hiprog=1 <region> sample=sample.wav'
+    )
+    assert not _compile(text).complete
+    result = _compile(text, midi_binding=request)
+    assert result.complete and result.binding and result.instrument
+    assert result.binding.body.midi[0].program_change == 'program'
+    exported = exporter.write(result.instrument, midi_binding=result.binding)
+    assert exported.complete
+    restored = _compile(exported.contents, midi_binding=request)
+    assert (
+        restored.complete and restored.instrument and restored.binding == result.binding
+    )
+    for instrument in (result.instrument, restored.instrument):
+        prepared = trace.prepare(
+            instrument.body,
+            [
+                Trigger(tick=0, ordinal=0, part='main', trigger_id='mono', key=60),
+                ControlChange(
+                    tick=1,
+                    ordinal=1,
+                    part='main',
+                    scope='part',
+                    control='program',
+                    value=1 / 127,
+                ),
+                Trigger(tick=1, ordinal=2, part='main', trigger_id='stereo', key=60),
+                ControlChange(
+                    tick=2,
+                    ordinal=3,
+                    part='main',
+                    scope='part',
+                    control='program',
+                    value=2 / 127,
+                ),
+                Trigger(tick=2, ordinal=4, part='main', trigger_id='silent', key=60),
+            ],
+            seed=1,
+        )
+        starts = [
+            a.template for a in prepared.actions if isinstance(a, trace.VoiceStart)
+        ]
+        assert starts == ['region-1', 'region-2']
+
+
 def test_sfz_controller_condition_uses_part_cc_and_midi_binding() -> None:
     result = _compile(
         '<region> sample=sample.wav key=60 locc74=64 hicc74=127',

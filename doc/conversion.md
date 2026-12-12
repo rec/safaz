@@ -1123,6 +1123,13 @@ Regenerate the support catalog with
 
 ## Performance bindings
 
+For program-selected instruments, request a MIDI binding and pass the returned
+binding to export. `loprog` and `hiprog` are inclusive, defaulting to 0 and
+127. The part starts on program 0. For example, `hiprog=0` selects the first
+layer at startup and `loprog=1 hiprog=1` selects another after Program Change
+1. The binding delivers the program number divided by 127 to the part's
+`program` control. All bound channels share that part's latest value.
+
 SFZ import can return a `ufor.performance_binding.PerformanceBindingScore`
 alongside the instrument when the caller supplies
 `safaz.model.SfzMidiBindingRequest` with the destination instrument reference,

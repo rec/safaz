@@ -79,6 +79,7 @@ int main(int argc, char** argv)
                 case 'n': sfizz_send_note_on(synth, offset, first, second); break;
                 case 'f': sfizz_send_note_off(synth, offset, first, second); break;
                 case 'c': sfizz_send_cc(synth, offset, first, second); break;
+                case 'P': sfizz_send_program_change(synth, offset, first); break;
                 case 'w': sfizz_send_pitch_wheel(synth, offset, first); break;
                 case 'p': sfizz_send_channel_aftertouch(synth, offset, first); break;
                 case 'k': sfizz_send_poly_aftertouch(synth, offset, first, second); break;
