@@ -31,8 +31,8 @@ pass the returned binding to export.
   modulated source windows, and sample delays have separate qualification
   limits. Mixed one-shot regions with delayed note-offs remain diagnosed.
 - The candidate scope leaves out generated sources, effects and bus routing,
-  beat-synchronized controls, and vendor extensions. The [SFZ plan](../plan/sfz.md)
-  records experimental profiles and remaining limitations.
+  beat-synchronized controls, and vendor extensions. See the
+  [remaining work](../plan/plans.md).
 - An unknown opcode or an unsupported use of a known opcode can yield a
   partial instrument. Check `result.complete` and inspect
   `result.unimplemented` before using it. SFZ diagnostics retain the source
