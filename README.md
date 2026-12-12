@@ -1,93 +1,85 @@
 # safaz
 
 safaz reads and writes SFZ instruments using [uFor](https://github.com/rec/ufor)
-as the native instrument format. It preserves supported musical behavior and
-reports unsupported features with precise source locations or native model
-paths.
+as the native instrument format. It reports unsupported features at the
+source location on import and the native model path on export.
+
+## Convert a library patch
+
+Suppose `Library/Programs/Glass.sfz` uses `sample=../Samples/Glass.wav`.
+Set the library root to the directory containing both folders. The exported
+patch references `Samples/Glass.wav`, so save it **at the library root**.
+For a standalone patch, use its own directory as the root.
 
 ```python
 from pathlib import Path
 
 from safaz.exporter import write
+from safaz.model import SfzMidiBindingRequest
 from safaz.reader import read
 from ufor.codec import score_toml
+from ufor.interface import ScoreReference
 
-result = read(Path('Glass.sfz'))
+root = Path('Library')
+patch = root / 'Programs' / 'Glass.sfz'
+result = read(
+    patch,
+    library_root=root,
+    resolve_includes=True,
+    midi_binding=SfzMidiBindingRequest(
+        instrument=ScoreReference(path='instrument.toml'),
+        part='main',
+        repeated_key_release='oldest',
+    ),
+)
+for issue in result.unimplemented:
+    print(issue.location, issue.value, issue.reason)
+
 if result.complete and result.instrument is not None:
-    Path('instrument.toml').write_text(score_toml(result.instrument), encoding='utf-8')
-    exported = write(result.instrument)
+    exported = write(
+        result.instrument,
+        midi_binding=result.binding,
+        effect_routing=result.effect_routing,
+        initial_cc7_gain_db=result.initial_cc7_gain_db,
+        fast_note_pool_slots=result.fast_note_pool_slots,
+    )
+    for issue in exported.unimplemented:
+        print(issue.location, issue.reason)
+    if exported.complete:
+        (root / 'instrument.toml').write_text(score_toml(result.instrument), encoding='utf-8')
+        (root / 'Glass-export.sfz').write_text(exported.contents, encoding='utf-8')
 ```
 
-Check `complete` and inspect `unimplemented` before accepting an import or
-export. Import seals existing audio assets; it does not rewrite them. The file
-reader defaults to 48 kHz stereo output, with explicit rate/layout options.
-Imported instruments explicitly select `body.pan_law="sfizz"`, including its
-mathematical mono/stereo compensation. Native-law instruments receive an
-export diagnostic because their pan/balance behavior cannot be silently
-preserved as this SFZ convention. The selector does not reproduce sfizz's
-lookup, architecture or timing defects.
+Choose unused output names. The example writes both files only after both
+conversions succeed. A partial result can still contain an instrument or
+export text. Inspect each diagnostic before deciding whether a loss is
+acceptable. Missing files and malformed values can raise exceptions.
 
-For conversion without file I/O, use `safaz.parser.parse`,
-`safaz.parser.sample_paths`, and `safaz.compiler.compile_instrument` with
-caller-supplied `ufor.samples.metadata.AudioMetadata` facts.
-`safaz.exporter.write` returns text without writing files.
+Enable `resolve_includes` for quoted `#include` directives. Request a MIDI
+binding for program changes, channel selection or controller input.
+Keep the binding with the instrument for playback. Pass the returned
+metadata back to export to preserve effect returns, startup gain and
+note limits when those options were used.
 
-Static two-pole filter responses can be imported with
-`read(Path('Glass.sfz'), filter_response='sfizz_rbj')`. The default diagnoses
-them without importing a filter. Accepted responses use native filtering after
-amplitude, matching the sfizz voice pipeline; see the
-[filter conversion rules](doc/conversion.md#static-filter-responses).
+## Copy a patch with its samples
 
-uFor owns generic instrument definitions, controller bindings, and preparation.
-safaz owns SFZ rules, compatibility diagnostics, sample-file inspection, tests,
-and documentation. Rendering and live device access belong to consuming
-applications.
+To keep the original SFZ bytes and folder layout, use the same paths as above
+and a new destination. Packaging stops if it cannot resolve an include.
 
-safaz supports Linux, Windows, and macOS with Python 3.13 or newer. SFZ files
-are read as UTF-8, with an optional BOM; save exported text with
-`Path('output.sfz').write_text(exported.contents, encoding='utf-8')`.
-Both slash and backslash sample separators are accepted and stored as portable
-relative paths using slashes. Match filename case exactly so instruments also
-work on case-sensitive filesystems.
+```python
+from safaz.reader import package
 
-For libraries with patches in `Programs/` and samples in a sibling `Samples/`
-directory, pass `library_root=Path('library')` to `read` or `package`. Sample
-paths resolve from the patch directory and stay inside the supplied root,
-including after symlink resolution. Imported asset paths and exported SFZ
-sample references are relative to the library root. Packaging keeps the
-original patch and sample layout.
+manifest = package(patch, Path('Glass-copy'), library_root=root, resolve_includes=True)
+```
 
-SoundFile wheels bundle libsndfile for the supported Linux, Windows, and macOS
-platforms. Source installations need a system libsndfile installation; see
-the [SoundFile installation instructions](https://python-soundfile.readthedocs.io/en/latest/#installation).
-The symlink containment test requires Windows Developer Mode or symlink
-privileges and skips only when Windows reports that privilege is unavailable.
+## Requirements and guides
 
-- [Conversion contract](doc/conversion.md)
-- [Opcode support](doc/sfz-support.md)
-- [File-backed SFZ prerelease scope and verification](doc/prerelease.md)
-- [Remaining work](plan/sfz.md)
+Use Python 3.13 or newer on Linux, Windows or macOS. SoundFile wheels
+include libsndfile. For source builds, see the
+[installation instructions](https://python-soundfile.readthedocs.io/en/latest/#installation).
+Save patches as UTF-8. Match sample filename case exactly for portability.
 
-Development uses `uv sync`, `uv run pytest`, `uv run ruff check safaz test`, and
-`uv run ty check safaz`. Tests default to serial execution because worker startup
-costs more than it saves for this suite. Use
-`uv run --locked pytest -n 4 --dist=worksteal` to check parallel isolation.
-Regenerate regression baselines separately with `-n 0`. Run one full suite at a
-time when also verifying uFor or enge; their workers share the same CPU budget.
-The manual [cross-platform workflow](.github/workflows/test.yml) checks both
-serial execution and four workers on Linux, Windows, and macOS.
-See [test performance](doc/test-performance.md) for measurements and worker choices.
-
-The optional [reference suite](reference_test/README.md) compares imported
-playback against a pinned, unmodified sfizz client. Its separate manual workflow
-preserves mismatches as failure evidence; it does not imply playback equivalence.
-
-The implementation and tests were extracted from uFor
-and recs; this project retains their MIT license and copyright notices.
-
-Local SFZ reads now snapshot each sample before inspecting its hash, decoded
-metadata, and embedded loops. Missing samples are reported together before
-compilation. `safaz.reader.package(source, destination)` copies an SFZ and its
-sample dependencies into a verified new directory, preserving their bytes and
-relative layout. It returns a reccy `PackageManifest`; an existing destination
-is never replaced. This operation does not render audio or require enge.
+- [Resolve import diagnostics](doc/import-status.md)
+- [Choose conversion options](doc/conversion.md)
+- [Look up an opcode](doc/sfz-support.md)
+- [Check prerelease coverage](doc/prerelease.md)

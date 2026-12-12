@@ -2,6 +2,25 @@
 
 ## Resolution log
 
+All 15 numbered findings are resolved. The original findings below refer to
+the audited revision and preserve reproduction steps.
+
+- Cost and maintainability. The polyphony check sweeps key boundaries per
+  trigger and counts inclusive MIDI velocity ranges. For 128 single-key slots
+  and a limit of one, the best of three local timings fell from 560 ms to
+  0.42 ms. This measures the check alone. Region compilation names its
+  response arguments. Channel labels and binary32 rounding each have one
+  implementation.
+- Public names. Keep the existing release policy imports to avoid breaking
+  clients. The module now describes all of its playback policies. Neither
+  uFor nor enge uses `read_audio_metadata` directly, but it remains a useful
+  public entry point and has a snapshot equivalence test.
+- Documentation. The README example was checked with a sibling sample
+  directory, including export and packaging. The guide separates include
+  and sample roots, distinguishes static volume from modulation limits and
+  links to diagnostic help. Historical qualification and measurements live
+  under `plan/`.
+
 - Fixed 15. Optional uFor and enge bindings carry Program Change. The
   combined jRhodes3c patch imports all 150 regions without diagnostics.
   An offline trace selects mono, stereo, silence and mono for programs
@@ -25,6 +44,8 @@
   unresolved packages, unsafe exports, region identity and comment handling.
   Import and export now deduplicate diagnostics in insertion order, sample
   paths use ordered keys, and the unused preprocessor pattern is gone.
+
+## Original review
 
 Reviewed main at `0fe031a` on 2026-12-12. Start with silent changes to
 instruments and incomplete packages. The next group covers stalls, resource

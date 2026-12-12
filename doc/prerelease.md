@@ -38,39 +38,3 @@ pass the returned binding to export.
   `result.unimplemented` before using it. SFZ diagnostics retain the source
   file, line, column, and opcode where available, including expanded includes.
   Invalid syntax and malformed values can raise errors instead.
-
-## Reproduce the candidate checks
-
-The wheel is built from this checkout for review. The qualification uses
-the revisions in [uv.lock](../uv.lock), including uFor
-`7d485b2f6c435e6996510a93031fe57c2e9499ab`, enge
-`12af5f6596c94929c521e5190762134983391936`, and the repository's pinned
-sfizz sources at `f5c6e29f23b8057867c08e88f5f6ac6738baa30b`.
-Use an environment prepared from that lockfile when installing the candidate.
-The [reference setup guide](../reference_test/README.md) defines the renderer
-and MIDI probe paths. Use a fresh reference output directory for each run.
-
-```text
-uv sync --frozen --group reference --no-editable
-uv build --wheel --out-dir dist
-uv pip install --reinstall --no-deps dist/safaz-0.3.0rc1-py3-none-any.whl
-.venv/bin/pytest -q -n 0 test
-.venv/bin/pytest -q -n 2 --dist loadfile --require-reference --sfizz-source SFIZZ_SOURCE --sfizz-build SFIZZ_BUILD --sfizz-render SFIZZ_EXECUTABLE --sfizz-pressure-probe MIDI_PROBE --sfizz-envelope-probe ENVELOPE_PROBE --reference-output RESULTS reference_test/test_controller_trigger_source.py reference_test/test_release_key_reference.py reference_test/test_logical_release_survivor_source.py reference_test/test_sustain_loop_release_source.py reference_test/test_direct_amplitude_pan_pressure.py reference_test/test_flex_pitch_pan_depth.py
-```
-
-The unit suite includes unknown and unsupported opcodes with source locations
-from the main document and included files. Reference qualification uses the
-installed wheel and runs at most two workers, with the unit and reference
-suites run sequentially.
-
-## Candidate results
-
-On arm64 macOS 14.5 with Python 3.13.12, the installed wheel passed all
-1,072 unit tests and all 157 selected pinned-sfizz reference tests. The
-reference run took 65 seconds with two workers. Ruff, formatting, type
-checking, pyupgrade, and the lockfile check passed. The candidate results
-cover this local environment.
-
-## Additional work beyond the prompt
-
-None.

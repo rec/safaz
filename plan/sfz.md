@@ -8,7 +8,7 @@ only. A standard opcode classification is not a claim of complete support.
 ## Current qualification
 
 The bounded filter-envelope implementation was approved on 2026-11-14 and now
-spans uFor, enveLFO, enge and safaz. See [the design](../doc/filter-envelope-design.md),
+spans uFor, enveLFO, enge and safaz. See [the design](filter-envelope-design.md),
 [remaining envelope work](filter-envelope.md) and the reference findings.
 
 ## Remaining feature priorities

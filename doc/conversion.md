@@ -1,35 +1,19 @@
-# SFZ conversion contract
+# SFZ conversion choices
 
-The canonical format, models, examples and schema now live in uFor:
+Start with the [file conversion example](../README.md#convert-a-library-patch).
+Use the [opcode catalog](sfz-support.md) to find which options a patch needs.
+Choose the same profiles on import and export where applicable.
 
-- [Instrument format](https://github.com/rec/ufor/blob/main/doc/instrument-format.md)
-- [Envelope and LFO semantics](https://github.com/rec/ufor/blob/main/doc/modulation-format.md)
-- [Native conversion fixture](../conformance/instrument.json)
-- [Score schema](https://github.com/rec/ufor/blob/main/schema/scores.json)
+## Convert in memory
 
-`ufor.samples.instrument.SampleInstrumentScore` is the common root. It owns sealed
-audio assets, native timebases, output layout and a typed sample-instrument body.
-Slots reference named slices and explicit channel maps. `ufor.samples` owns the
-musical declarations; `ufor.envelope`, `ufor.lfo` and `ufor.modulation` provide
-their shared control definitions. The old Recsam classes and `format_version`
-root are removed, with no forwarding modules or compatibility reader.
+Use [parse and sample_paths](../safaz/parser.py) to list the samples in
+SFZ text. Supply measured audio metadata for those paths to
+[compile_instrument](../safaz/compiler.py). Pass the resulting
+[uFor instrument](https://github.com/rec/ufor/blob/main/doc/instrument-format.md)
+and conversion metadata to [write](../safaz/exporter.py) to obtain SFZ text.
+These steps perform no file I/O.
 
-## SFZ and application ownership
-
-Use `safaz.parser.parse`, `safaz.parser.sample_paths`,
-`safaz.compiler.compile_instrument`, and `safaz.exporter.write`.
-`parser.py` handles source text
-and metadata, `compiler.py` builds the native instrument, `exporter.py` writes
-representable SFZ, and `model.py` holds their shared result and diagnostic
-types. This split does not change the SFZ conversion rules below.
-
-`safaz.parser.parse(text)` produces parsed regions and diagnostics.
-`sample_paths(source)` lists safe relative sample references.
-`compile_instrument(source, name=..., title=..., assets=..., output_timebase=...,
-output_channels=...)` accepts `ufor.samples.metadata.AudioMetadata` facts
-supplied by the caller and produces a `SampleInstrumentScore` where possible.
-All of these operations are pure. Unsupported opcodes retain source locations;
-missing or malformed required data fails explicitly.
+## Amplitude envelopes and sample repeats
 
 SFZ's DAHDSR becomes four on-segments and a captured release stage. Delay/attack/
 hold curves are 0; decay retains curve -5. Release captures the observed level,
@@ -170,6 +154,12 @@ retain their target through tempo changes, and cancel at a seek or physical
 note-off. Authored events on a deferred start's frame run first. The pinned
 sfizz build has no handler for these opcodes. Pass the map to enge's sampler
 `prepare_trace`. A prepared sampler supplies its output sample rate.
+
+## Gain and pan
+
+Static region `volume` accepts any finite dB value on import and export.
+Check levels before playback. [EQ](#eq) and
+[live volume modulation](#live-pitch-and-volume-cc-modulation) have separate limits.
 
 Imported channel maps are identity or the standard mono-to-stereo law.
 Each imported instrument selects `body.pan_law="sfizz"`. Mono `pan` and stereo
@@ -365,13 +355,10 @@ use native `body.slots[...]` / `body.settings...` paths. A partial export must
 not be treated as complete. The historical `recs` metadata comment namespace
 remains understood. Its version-2 metadata uses the native name/title fields.
 
-`safaz.reader.read(path)` is the application adapter. It checks resolved path
-containment, reads/decodes metadata, inspects embedded RIFF `smpl` loops in WAV
-and native FLAC files, hashes the existing file, and passes those facts to the
-compiler. Its explicit file-reader default is 48 kHz stereo output; callers may
-select another supported output layout/rate.
-It does not generate audio. `safaz.reader` and `safaz.assets` own file acquisition
-and asset inspection.
+The file reader defaults to 48 kHz stereo output. Each sample's digest,
+layout and embedded loop data come from one snapshot. WAV and FLAC files
+with multiple RIFF loops produce a diagnostic when the patch relies on
+the embedded loop. Set explicit loop bounds to choose the intended range.
 
 ## Generated sources
 
@@ -455,9 +442,13 @@ and apply to include paths. Assembly keeps the same region and inheritance
 state across file boundaries. Sample and `default_path` resolution still
 uses the main SFZ directory.
 
-The local adapter rejects absolute paths, parent traversal, escaping symlinks,
-cycles, and missing files. Package publication preserves every resolved include
-and sample byte-for-byte. The pure parser can resolve the same layout through
+Include paths cannot be absolute, contain parent traversal or escape the main
+patch directory through a symlink. Missing files and include cycles stop loading.
+For samples, `library_root` allows paths such as `../Samples/key.wav` that
+remain inside the library. Without it, samples must stay inside the patch
+directory. Save exported text at the library root when one was supplied.
+Packaging preserves the original patch, includes and samples byte-for-byte.
+The pure parser can resolve the same layout through
 `parse(text, include_loader=inventory.__getitem__, source_name="instrument.sfz")`.
 
 Select `preprocessor_response="sfizz_inline"` in `parse`, `read`, or `package`
@@ -1114,12 +1105,7 @@ filter and can be rebuilt by the importer. Re-import with `sfizz_rbj`,
 decimal values in the original frame buckets. Positive decay times below the
 floor export at the floor, and attack from 100 percent exports as zero because
 its native duration is zero. A shape, route, or combination that cannot be
-recreated retains a diagnostic. See the
-[design and audit](filter-envelope-design.md) and
-[qualification findings](../reference_test/findings.md).
-
-Regenerate the support catalog with
-`uv run --no-editable python doc/generate-support.py`.
+recreated retains a diagnostic.
 
 ## Performance bindings
 
@@ -1127,7 +1113,8 @@ For program-selected instruments, request a MIDI binding and pass the returned
 binding to export. `loprog` and `hiprog` are inclusive, defaulting to 0 and
 127. The part starts on program 0. For example, `hiprog=0` selects the first
 layer at startup and `loprog=1 hiprog=1` selects another after Program Change
-1. The binding delivers the program number divided by 127 to the part's
+1 (program 2 in a one-based MIDI interface such as Middy). The binding
+delivers the SFZ program number divided by 127 to the part's
 `program` control. All bound channels share that part's latest value.
 
 SFZ import can return a `ufor.performance_binding.PerformanceBindingScore`

@@ -14,7 +14,7 @@ Ordinary Segment interpolation is reused. The first version excludes normalized
 markers, repeated playback, indefinite holds and nesting in Stages. enge exposes
 the stage through named modulation Envelopes; its voice-amplitude policy rejects
 captured stages. The current SFZ contract is in
-[conversion](conversion.md#filter-envelopes).
+[conversion](../doc/conversion.md#filter-envelopes).
 
 ## Problem and evidence
 

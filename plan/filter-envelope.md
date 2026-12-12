@@ -1,7 +1,7 @@
 # Remaining filter-envelope work
 
 The bounded implementation was approved on 2026-11-14. Its contract and
-ownership are recorded in [the design](../doc/filter-envelope-design.md) and
+ownership are recorded in [the design](filter-envelope-design.md) and
 [conversion documentation](../doc/conversion.md#filter-envelopes).
 
 ## Remaining work
