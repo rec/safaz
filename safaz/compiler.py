@@ -4,6 +4,7 @@ import re
 from collections.abc import Collection
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
+from itertools import pairwise
 from math import isfinite, log10, prod
 from pathlib import PurePosixPath
 from typing import Literal
@@ -2992,9 +2993,11 @@ def _slot(
     if generators:
         kwargs['envelfos'] = generators
     if routes:
-        kwargs['modulation'] = dict(
-            sources=sources, parameters=parameters, routes=routes
-        )
+        kwargs['modulation'] = {
+            'sources': sources,
+            'parameters': parameters,
+            'routes': routes,
+        }
         kwargs['bindings'] = bindings
     note_fades = _crossfades(
         values,
@@ -5216,9 +5219,7 @@ def _controller_crossfades(
 
 def _interpolated_velocity_curve(points: dict[int, float]) -> list[float]:
     result = [0.0] * 128
-    ordered = sorted(points.items())
-    pairs = zip(ordered, ordered[1:], strict=False)
-    for (start, start_value), (end, end_value) in pairs:
+    for (start, start_value), (end, end_value) in pairwise(sorted(points.items())):
         for velocity in range(start, end + 1):
             fraction = (velocity - start) / (end - start)
             result[velocity] = start_value + fraction * (end_value - start_value)
