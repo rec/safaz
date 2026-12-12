@@ -10,7 +10,7 @@ exclude-newer-span = "P1W"
 overrides = [
     { name = "envelfo", git = "ssh://git@github.com/rec/envelfo.git?rev=1395d15a27a04d339767ed3eefd2ff3719f354a1" },
     { name = "middy", git = "ssh://git@github.com/rec/middy.git?rev=145a4808b4829782f260ed5afced53793f6a030f" },
-    { name = "reccy", git = "https://github.com/rec/reccy.git?rev=56b5cf8ad4922d197fe160e9ee9522126c72a8e5" },
+    { name = "reccy", git = "https://github.com/rec/reccy.git?rev=7aef624ab633d3086e42a1a998a4808eea06a61d" },
     { name = "ufor", git = "ssh://git@github.com/rec/ufor.git?rev=1762369f613ef6df630c0724144a688f2c97d6f6" },
 ]
 
@@ -533,8 +533,8 @@ wheels = [
 
 [[package]]
 name = "reccy"
-version = "0.2.1"
-source = { git = "https://github.com/rec/reccy.git?rev=56b5cf8ad4922d197fe160e9ee9522126c72a8e5#56b5cf8ad4922d197fe160e9ee9522126c72a8e5" }
+version = "0.2.2"
+source = { git = "https://github.com/rec/reccy.git?rev=7aef624ab633d3086e42a1a998a4808eea06a61d#7aef624ab633d3086e42a1a998a4808eea06a61d" }
 dependencies = [
     { name = "pint" },
     { name = "pydantic" },
@@ -597,7 +597,7 @@ reference = [
 [package.metadata]
 requires-dist = [
     { name = "pydantic", specifier = ">=2.13.4" },
-    { name = "reccy", git = "https://github.com/rec/reccy.git?rev=56b5cf8ad4922d197fe160e9ee9522126c72a8e5" },
+    { name = "reccy", git = "https://github.com/rec/reccy.git?rev=7aef624ab633d3086e42a1a998a4808eea06a61d" },
     { name = "soundfile" },
     { name = "ufor", git = "ssh://git@github.com/rec/ufor.git?rev=1762369f613ef6df630c0724144a688f2c97d6f6" },
 ]
