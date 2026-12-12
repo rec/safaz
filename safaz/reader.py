@@ -18,7 +18,7 @@ from .assets import inspect_audio, open_sample
 from .compiler import compile_instrument
 from .flex_envelope import FlexEnvelopeResponse
 from .generated import GeneratedSourceResponse
-from .model import SfzCompileResult, SfzMidiBindingRequest
+from .model import SfzCompileResult, SfzLocation, SfzMidiBindingRequest
 from .modulators import (
     CcCrossfadeResponse,
     DirectKeyPressureResponse,
@@ -223,6 +223,12 @@ def package(
             include_loader=load if resolve_includes else None,
             preprocessor_response=preprocessor_response,
         )
+        for issue in source.unimplemented:
+            if (
+                isinstance(issue.location, SfzLocation)
+                and issue.location.opcode == '#include'
+            ):
+                raise ValueError(f'{path}:{issue.location.line}: {issue.reason}')
         references = sample_paths(source, sample_base=sample_base)
         if {str(entry), *includes} & set(references):
             raise ValueError('SFZ source conflicts with a sample path')

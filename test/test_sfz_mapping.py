@@ -273,6 +273,40 @@ def test_sfz_sticky_keyswitches_select_regions_and_clear_on_unmapped_key() -> No
     assert prepared.snapshots[-1].selection.articulations == {'main': None}
 
 
+@pytest.mark.parametrize('name', ['$take.wav', '$1.wav', ' a.wav', 'a.wav '])
+def test_export_diagnoses_sample_names_changed_by_parsing(name: str) -> None:
+    result = _compile('<region> sample=sample.wav')
+    assert result.instrument is not None
+    raw = result.instrument.model_dump(mode='json')
+    raw['assets'][0]['location']['path'] = name
+    exported = exporter.write(SampleInstrumentScore.model_validate(raw))
+    assert not exported.complete
+    assert 'sample=' not in exported.contents
+    assert any('unsafe in portable SFZ' in i.reason for i in exported.unimplemented)
+
+
+def test_padded_cc_bounds_override_in_source_order() -> None:
+    result = _compile(
+        '<global> locc74=1 hicc074=120 <region> sample=sample.wav locc074=64 hicc74=90',
+        midi_binding=SfzMidiBindingRequest(
+            instrument=ScoreReference(path='instrument.toml'),
+            part='main',
+            repeated_key_release='newest',
+        ),
+    )
+    assert result.complete and result.instrument is not None
+    (condition,) = result.instrument.body.slots[0].control_conditions
+    assert condition.control == 'cc-74'
+    assert (condition.minimum_value, condition.maximum_value) == (64 / 127, 90 / 127)
+
+
+def test_inherited_diagnostic_is_reported_once_per_declaration() -> None:
+    result = _compile(
+        '<global> cutoff=500 <region> sample=sample.wav <region> sample=sample.wav'
+    )
+    assert [i.location.opcode for i in result.unimplemented] == ['cutoff']
+
+
 def test_sfz_controller_condition_uses_part_cc_and_midi_binding() -> None:
     result = _compile(
         '<region> sample=sample.wav key=60 locc74=64 hicc74=127',

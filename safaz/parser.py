@@ -1,4 +1,4 @@
-"""Lossless SFZ text parsing and metadata inspection."""
+"""Parse SFZ regions with inherited opcodes and source metadata."""
 
 import json
 import re
@@ -58,8 +58,10 @@ def parse(
     source_lines: list[SourceLine] = []
     if include_loader is not None:
         text, source_lines = _expand_includes(text, source_name, include_loader, inline)
-    metadata, slots, metadata_issues = _metadata(text)
+    else:
+        text = COMMENTS.sub(_blank_comment, text)
     regions, control_opcodes, curves, effects, issues = _parse(text, inline)
+    metadata, slots, metadata_issues = _metadata(text, regions)
     if not regions and not issues:
         raise ValueError('SFZ file contains no regions')
     return SfzSource(
@@ -80,7 +82,7 @@ def sample_paths(
     source: SfzSource, *, sample_base: PurePosixPath | None = None
 ) -> list[str]:
     """Return unique portable file references for the caller to inspect and seal."""
-    result: list[str] = []
+    result: dict[str, None] = {}
     for index, region in enumerate(source.regions, 1):
         samples = [o.value for o in region.opcodes if o.opcode == 'sample']
         if not samples:
@@ -88,9 +90,8 @@ def sample_paths(
         if samples[-1].startswith('*'):
             continue
         path = sample_reference(region, samples[-1], sample_base=sample_base)
-        if path not in result:
-            result.append(path)
-    return result
+        result[path] = None
+    return list(result)
 
 
 def sample_reference(
@@ -119,6 +120,7 @@ def sample_reference(
 
 def _metadata(
     text: str,
+    regions: list[ParsedRegion],
 ) -> tuple[
     dict[str, object] | None, dict[int, dict[str, object]], list[UnimplementedFeature]
 ]:
@@ -126,7 +128,9 @@ def _metadata(
     slots: dict[int, dict[str, object]] = {}
     issues: list[UnimplementedFeature] = []
     pending: tuple[dict[str, object], int] | None = None
-    region = 0
+    first_region: dict[int, int] = {}
+    for index, region in enumerate(regions, 1):
+        first_region.setdefault(region.line, index)
     for line_number, line in enumerate(text.splitlines(), 1):
         stripped = line.strip()
         match = RECS_METADATA.fullmatch(stripped)
@@ -165,6 +169,10 @@ def _metadata(
                     ) from None
                 instrument = parsed.model_dump(exclude={'version'})
             else:
+                if pending is not None:
+                    raise ValueError(
+                        f'Duplicate slot data on lines {pending[1]} and {line_number}'
+                    )
                 if not isinstance(data, dict):
                     raise ValueError('Recs slot metadata must be a JSON object')
                 try:
@@ -177,11 +185,9 @@ def _metadata(
             continue
         if not stripped or stripped.startswith('//'):
             continue
-        if '<region>' in stripped:
-            region += stripped.count('<region>')
-            if pending is not None:
-                slots[region] = pending[0]
-                pending = None
+        if pending is not None and line_number in first_region:
+            slots[first_region[line_number]] = pending[0]
+            pending = None
         elif pending is not None:
             raise ValueError(
                 f'Recs slot metadata on line {pending[1]} must precede a region'
@@ -234,7 +240,6 @@ def _parse(
     list[UnimplementedFeature],
 ]:
     unimplemented: list[UnimplementedFeature] = []
-    text = BLOCK_COMMENT.sub(_blank_comment, text)
     text = LINE_COMMENT.sub('', text)
     text, definitions = _remove_preprocessors(text, unimplemented, inline)
 
@@ -421,6 +426,8 @@ def _add_unimplemented(
 
 
 def _blank_comment(match: re.Match[str]) -> str:
+    if match.group().startswith('//'):
+        return match.group()
     return ''.join('\n' if c == '\n' else ' ' for c in match.group())
 
 
@@ -464,7 +471,7 @@ def _expand_includes(
         lines = contents.splitlines()
         if not lines:
             return
-        without_blocks = BLOCK_COMMENT.sub(_blank_comment, '\n'.join(lines))
+        without_blocks = COMMENTS.sub(_blank_comment, '\n'.join(lines))
         lines = without_blocks.split('\n')
         directives = LINE_COMMENT.sub('', without_blocks).split('\n')
         for line, (authored, visible) in enumerate(
@@ -645,15 +652,16 @@ NOTE = re.compile(r'([A-Ga-g])([#b]?)(-?\d+)')
 TOKEN = re.compile(r'<([A-Za-z_][A-Za-z0-9_]*)>|([A-Za-z_][A-Za-z0-9_]*)=')
 INLINE_TOKEN = re.compile(r'<([A-Za-z_][A-Za-z0-9_]*)>|([A-Za-z_][A-Za-z0-9_$]*)=')
 IDENTIFIER = re.compile(r'[A-Za-z0-9_]+')
-BLOCK_COMMENT = re.compile(r'/\*.*?\*/', re.DOTALL)
+COMMENTS = re.compile(r'//[^\n]*|/\*.*?\*/', re.DOTALL)
 LINE_COMMENT = re.compile(r'//.*$', re.MULTILINE)
-PREPROCESSOR = re.compile(r'^\s*#', re.MULTILINE)
 DEFINE = re.compile(r'(\$[A-Za-z_][A-Za-z0-9_]*)\s+(.+)')
 DEFINE_LINE = re.compile(r'#\s*define\s+' + DEFINE.pattern)
 DEFINE_WORD = re.compile(r'#\s*define[ \t]+(\$[A-Za-z0-9_]+)[ \t]+(\S+)')
 INCLUDE_DIRECTIVE = re.compile(r'#\s*include(?:\s|$)')
 INCLUDE_LINE = re.compile(r'#\s*include\s+"([^"]+)"')
-UNRESOLVED_INCLUDE_REASON = 'Vendor-specific #include preprocessing is not implemented'
+UNRESOLVED_INCLUDE_REASON = (
+    'SFZ #include requires an include loader or resolve_includes=True'
+)
 INLINE_NAME = r'(define|include)(?![A-Za-z_0-9])'
 INLINE_DIRECTIVE = re.compile('#' + INLINE_NAME)
 DELIMITED_INLINE_DIRECTIVE = re.compile(r'(?<![^ \t])#' + INLINE_NAME)

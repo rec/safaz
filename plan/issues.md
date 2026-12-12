@@ -1,5 +1,12 @@
 # safaz audit
 
+## Resolution log
+
+- Fixed 1–5. The reader and mapping regressions cover controller spelling,
+  unresolved packages, unsafe exports, region identity and comment handling.
+  Import and export now deduplicate diagnostics in insertion order, sample
+  paths use ordered keys, and the unused preprocessor pattern is gone.
+
 Reviewed main at `0fe031a` on 2026-12-12. Start with silent changes to
 instruments and incomplete packages. The next group covers stalls, resource
 exhaustion and access to changing files. Each entry gives a way to check a fix.

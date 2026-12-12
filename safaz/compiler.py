@@ -865,7 +865,7 @@ def compile_instrument(
             | source.instrument_metadata
         )
     unimplemented = [_locate_feature(f, source.source_lines) for f in unimplemented]
-    unimplemented.sort(key=_sfz_issue_position)
+    unimplemented = sorted(dict.fromkeys(unimplemented), key=_sfz_issue_position)
     return SfzCompileResult(
         instrument=document,
         binding=binding if document is not None else None,
@@ -1564,6 +1564,10 @@ def _slot(
     last_playback_mode_opcode = None
     for position, item in enumerate(region.opcodes):
         opcode = OPCODE_ALIASES.get(item.opcode, item.opcode)
+        if condition := CONTROLLER_CONDITION.fullmatch(
+            opcode
+        ) or CONTROLLER_CROSSFADE.fullmatch(opcode):
+            opcode = f'{condition[1]}cc{int(condition[2])}'
         if eq_name := EQUALIZER_BAND.fullmatch(opcode):
             number, field = eq_name.groups()
             opcode = f'eq{int(number)}_{field.replace("velto", "vel2")}'
