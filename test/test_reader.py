@@ -1,3 +1,4 @@
+import os
 import struct
 import wave
 from fractions import Fraction
@@ -1258,6 +1259,87 @@ def test_sample_snapshot_survives_source_replacement(tmp_path: Path) -> None:
         metadata = inspect_audio(stream, 'sample.wav')
     assert metadata.sha256 == sha256(original).hexdigest()
     assert metadata.byte_length == len(original)
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='POSIX descriptor limits and FIFOs')
+def test_asset_reads_finish_without_fifo_writers_or_many_descriptors(
+    tmp_path: Path,
+) -> None:
+    from multiprocessing import get_context
+
+    process = get_context('spawn').Process(target=_check_asset_limits, args=(tmp_path,))
+    process.start()
+    process.join(20)
+    if process.is_alive():
+        process.kill()
+        process.join()
+        pytest.fail('Asset acquisition stalled')
+    assert process.exitcode == 0
+
+
+def _check_asset_limits(root: Path) -> None:
+    import resource
+
+    from reccy.runtime.asset_sets import verify_package
+
+    from safaz.reader import package
+
+    os.mkfifo(root / 'pipe')
+    patch = root / 'patch.sfz'
+    with pytest.raises(ValueError, match='Cannot read SFZ patch'):
+        read(root / 'pipe')
+    patch.write_text('#include "pipe"')
+    with pytest.raises(ValueError, match='Cannot read SFZ include'):
+        read(patch, resolve_includes=True)
+    patch.write_text('<region> sample=pipe')
+    with pytest.raises(ValueError, match='Cannot read SFZ sample'):
+        read(patch)
+
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (min(32, soft), hard))
+    for index in range(40):
+        _write_wav(root / f'{index}.wav')
+    patch.write_text(''.join(f'<region> sample={i}.wav\n' for i in range(40)))
+    assert read(patch).complete
+    destination = root / 'packed'
+    manifest = package(patch, destination)
+    assert len(manifest.files) == 41
+    verify_package(destination, manifest)
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='POSIX symlink replacement')
+@pytest.mark.parametrize('publish', [False, True])
+def test_sample_parent_swap_cannot_leave_library(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, publish: bool
+) -> None:
+    from reccy.runtime.asset_sets import AssetPreparationError
+
+    from safaz.reader import package
+
+    library = tmp_path / 'library'
+    folder = library / 'samples'
+    outside = tmp_path / 'outside'
+    _write_wav(folder / 'sample.wav')
+    _write_wav(outside / 'sample.wav', channels=2)
+    patch = library / 'patch.sfz'
+    patch.write_text('<region> sample=samples/sample.wav')
+    resolve = Path.resolve
+
+    def swap(path: Path, strict: bool = False) -> Path:
+        target = resolve(path, strict=strict)
+        if path == folder / 'sample.wav' and not folder.is_symlink():
+            folder.rename(library / 'original')
+            folder.symlink_to(outside, target_is_directory=True)
+        return target
+
+    monkeypatch.setattr(Path, 'resolve', swap)
+    if publish:
+        with pytest.raises(AssetPreparationError, match='samples/sample.wav'):
+            package(patch, tmp_path / 'packed')
+        assert not (tmp_path / 'packed').exists()
+    else:
+        with pytest.raises(ValueError, match='samples/sample.wav'):
+            read(patch)
 
 
 def test_read_reports_all_missing_samples(tmp_path: Path) -> None:

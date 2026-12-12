@@ -2,6 +2,11 @@
 
 ## Resolution log
 
+- Fixed 7, 8 and 10. Patch, include and sample acquisition use reccy's
+  confined nonblocking opens. Each verified snapshot is closed after
+  inspection and optional staging. Inspection reuses the measured identity.
+  Regression cases cover a swapped parent, FIFOs and a 32-descriptor limit.
+
 - Fixed 6, 9 and 11. Both containers validate loop counts and payload sizes
   with bounded reads. Parse-wide budgets cover repeated and empty includes,
   nested macros, substitutions and generated text.

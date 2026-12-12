@@ -9,7 +9,12 @@ from typing import BinaryIO
 
 import soundfile
 from reccy.runtime.asset_sets import stream_identity
-from reccy.runtime.assets import AssetStore, SourceKind, source_fingerprint
+from reccy.runtime.assets import (
+    AssetStore,
+    ObjectIdentity,
+    SourceKind,
+    source_fingerprint,
+)
 from ufor.samples.metadata import AudioMetadata, EmbeddedLoop
 
 from .model import MultipleLoops
@@ -17,29 +22,39 @@ from .model import MultipleLoops
 
 def read_audio_metadata(path: Path) -> AudioMetadata:
     """Read decoded layout plus embedded loop metadata when supported."""
-    with open_sample(path) as stream:
-        return inspect_audio(stream, str(path))
+    with snapshot(path.parent, path) as (stream, identity):
+        return inspect_audio(stream, str(path), identity=identity)
 
 
 @contextmanager
 def open_sample(path: Path) -> Generator[BinaryIO]:
     """Snapshot a local sample once, bounded by its observed file length."""
+    with snapshot(path.parent, path) as (stream, _):
+        yield stream
+
+
+@contextmanager
+def snapshot(root: Path, path: Path) -> Generator[tuple[BinaryIO, ObjectIdentity]]:
+    """Open a verified copy through the authorized root, keeping subpaths confined."""
     with TemporaryDirectory(prefix='safaz-sample-') as directory:
         store = AssetStore(Path(directory), credential_scope='local')
         entry = store.import_file(
-            path.parent,
-            path.name,
+            root,
+            path.relative_to(root).as_posix(),
             maximum_bytes=max(1, path.stat().st_size),
             source_key=source_fingerprint({'path': str(path)}, {}, None, {}),
             source_kind=SourceKind.local_file,
         )
         with store.open_entry(entry.id) as stream:
-            yield stream
+            yield stream, entry.object
 
 
-def inspect_audio(stream: BinaryIO, label: str) -> AudioMetadata:
+def inspect_audio(
+    stream: BinaryIO, label: str, *, identity: ObjectIdentity | None = None
+) -> AudioMetadata:
     """Inspect decoded facts and loop metadata from the same verified snapshot."""
-    identity = stream_identity(stream)
+    if identity is None:
+        identity = stream_identity(stream)
     try:
         info = soundfile.info(stream)
     except soundfile.LibsndfileError as e:
