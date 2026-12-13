@@ -3,7 +3,7 @@ revision = 3
 requires-python = ">=3.13"
 
 [options]
-exclude-newer = "2026-12-06T13:08:00.068444Z"
+exclude-newer = "2026-12-06T13:08:34.062946Z"
 exclude-newer-span = "P1W"
 
 [manifest]
@@ -588,7 +588,7 @@ wheels = [
 
 [[package]]
 name = "safaz"
-version = "0.3.0"
+version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "pydantic" },

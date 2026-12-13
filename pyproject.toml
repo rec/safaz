@@ -1,6 +1,6 @@
 [project]
 name = "safaz"
-version = "0.3.0"
+version = "0.4.0"
 description = "🍃 SFZ import and export for uFor instruments 🍃"
 readme = "README.md"
 license = "MIT"
