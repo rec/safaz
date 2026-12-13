@@ -25,7 +25,7 @@ from ufor.samples.source import (
     BandLimitedSource,
     NoiseSource,
     OscillatorPairSource,
-    PitchedGeneratedSource,
+    SilenceSource,
     SineSource,
     UnisonSource,
     generated_input_channels,
@@ -888,7 +888,10 @@ def _region(
                 'generated_source_response="sfizz_fixed_phase"',
             )
             return None
-        if isinstance(slot.source, PitchedGeneratedSource):
+        if isinstance(
+            slot.source,
+            (SineSource, BandLimitedSource, UnisonSource, OscillatorPairSource),
+        ):
             pitched_source = True
             waveform = (
                 'sine' if isinstance(slot.source, SineSource) else slot.source.waveform
@@ -966,8 +969,16 @@ def _region(
                 return None
             sample = noise_sample
             oscillator_multi = 3 if slot.source.stereo else None
-        else:
+        elif isinstance(slot.source, SilenceSource):
             sample = '*silence'
+        else:
+            _issue(
+                issues,
+                f'{path}.source',
+                slot.source,
+                f'Generated source {slot.source.kind!r} has no SFZ representation',
+            )
+            return None
         if slot.random_phase:
             oscillator_phase = -1.0
         source_channels = len(generated_input_channels(slot.source))

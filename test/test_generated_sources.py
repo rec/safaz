@@ -6,6 +6,7 @@ import pytest
 from ufor.events import Release, Trigger
 from ufor.instrument_trace import VoiceRetirement
 from ufor.interface import ScoreReference
+from ufor.samples import source
 from ufor.samples.instrument import (
     GeneratedSampleSlot,
     SampleInstrumentScore,
@@ -173,6 +174,38 @@ def test_generated_export_diagnoses_inexact_native_sine_phase(tmp_path: Path) ->
         for i in result.unimplemented
     )
     assert 'sample=*sine' not in result.contents
+
+
+def test_generated_export_reports_unrepresentable_wavetable(tmp_path: Path) -> None:
+    if (wavetable_source := getattr(source, 'WavetableSource', None)) is None:
+        pytest.skip('Wavetable sources require uFor 0.4.0')
+
+    with wave.open(str(tmp_path / 'cycle.wav'), 'wb') as audio:
+        audio.setparams((1, 2, 48000, 48000, 'NONE', 'not compressed'))
+        audio.writeframes(bytes(2 * 48000))
+    sfz = tmp_path / 'wavetable.sfz'
+    sfz.write_text('<region> sample=*sine key=69\n<region> sample=cycle.wav key=70\n')
+    profile = 'portable_band_limited'
+    imported = read(sfz, generated_source_response=profile)
+    assert imported.complete and imported.instrument is not None, imported.unimplemented
+    document = imported.instrument
+    tone, sample = document.body.slots
+    assert isinstance(tone, GeneratedSampleSlot)
+    assert isinstance(sample, SampleSlot)
+    wavetable = tone.model_copy(
+        update={'source': wavetable_source(cycles=[sample.slice])}
+    )
+    candidate = document.model_copy(
+        update={'body': document.body.model_copy(update={'slots': [wavetable, sample]})}
+    )
+    result = write(candidate, generated_source_response=profile)
+
+    assert not result.complete
+    (issue,) = result.unimplemented
+    assert issue.location == InstrumentLocation(path='body.slots[0].source')
+    assert issue.reason == "Generated source 'wavetable' has no SFZ representation"
+    assert 'sample=cycle.wav' in result.contents
+    assert 'sample=*silence' not in result.contents
 
 
 @pytest.mark.parametrize(
